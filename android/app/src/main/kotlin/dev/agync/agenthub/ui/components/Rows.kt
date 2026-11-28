@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
+import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.AskText
 import dev.agync.agenthub.model.EventKind
 import dev.agync.agenthub.model.FeedEvent
@@ -154,7 +155,9 @@ fun AskRow(
       }
     },
   ) {
-    FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (ask.kind == AskKind.Question && verbs.isNotEmpty()) {
+      NowAnswers(ask.agent, AnswerOptions.of(verbs), onVerb, onOpen)
+    } else FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       verbs.forEachIndexed { i, v ->
         val primary = ask.kind == AskKind.Approval && i == 0
         HubButton(v, { onVerb(v) }, kind = if (primary) ButtonKind.Primary else ButtonKind.Default, contentDescription = verbDescription(ask, v))

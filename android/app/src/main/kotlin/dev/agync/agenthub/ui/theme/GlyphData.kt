@@ -24,6 +24,7 @@ internal val GLYPH_SVG: Map<String, String> = mapOf(
   "refresh" to "<path d=\"M19 12a7 7 0 1 1-2.1-5\"/><path d=\"M19 4.5V9h-4.5\"/>",
   "chevr" to "<path d=\"m9.5 6 6 6-6 6\"/>",
   "chevd" to "<path d=\"m6 9.5 6 6 6-6\"/>",
+  "star" to "<path d=\"m12 3.8 2.5 5.2 5.7.8-4.1 4 1 5.7-5.1-2.7-5.1 2.7 1-5.7-4.1-4 5.7-.8Z\"/>",
   "chevu" to "<path d=\"m6 14.5 6-6 6 6\"/>",
   "laptop" to "<rect x=\"5\" y=\"5.5\" width=\"14\" height=\"10\" rx=\"1\"/><path d=\"M3 18.5h18\"/>",
   "agent" to "<rect x=\"3.5\" y=\"5\" width=\"17\" height=\"14\" rx=\"1.5\"/><path d=\"m7.5 10 2.5 2.5L7.5 15M12.5 15h4\"/>",

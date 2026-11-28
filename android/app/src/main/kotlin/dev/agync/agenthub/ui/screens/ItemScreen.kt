@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.semantics.Role
@@ -42,6 +43,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.agync.agenthub.data.Refusal
+import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.AskStatus
@@ -50,6 +52,7 @@ import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.ui.components.FactList
 import dev.agync.agenthub.ui.components.FactValue
 import dev.agync.agenthub.ui.components.HubRow
+import dev.agync.agenthub.ui.components.OpenAnswers
 import dev.agync.agenthub.ui.components.QueuedLine
 import dev.agync.agenthub.ui.theme.ActionBar
 import dev.agync.agenthub.ui.theme.Banner
@@ -186,6 +189,7 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
   val device = deviceWord()
   var note by rememberSaveable(ask.id) { mutableStateOf("") }
   var reply by rememberSaveable(ask.id, noteVersion) { mutableStateOf("") }
+  val replyFocus = remember { FocusRequester() }
   // What the person ticked. Nothing is granted unless they tick it, and only a requested project can be ticked.
   var granted by remember(ask.id) { mutableStateOf(emptySet<String>()) }
   val name = ask.enrolment?.machine ?: ask.agent
@@ -287,6 +291,9 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
         if (wide && ask.kind == AskKind.Approval) {
           HubField(note, { note = it }, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp), hint = "Note for ${ask.tool ?: ask.agent}, optional", textStyle = Hub.type.meta.copy(fontSize = 15.sp), minHeight = 48.dp, description = "Note for ${ask.agent}")
         }
+        if (ask.kind == AskKind.Question && ask.answers.isNotEmpty()) {
+          OpenAnswers(ask.agent, AnswerOptions.of(ask.answers), a.onAnswer, if (wide) null else { { replyFocus.requestFocus() } }, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp).widthIn(max = 640.dp))
+        }
         if (wide && ask.kind == AskKind.Idea) {
           Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             HubField(reply, { reply = it }, Modifier.weight(1f), hint = "Add a note", description = "Note on the idea", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), onAction = { if (reply.isNotBlank()) a.onNote(reply) })
@@ -324,7 +331,7 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
             HubButton("Decline", { a.onDecline(note) }, Modifier.widthIn(min = 140.dp), size = ButtonSize.Large, contentDescription = "Decline ${ask.agent}: ${ask.sentence}")
             HubButton("Approve", { a.onApprove(note) }, Modifier.widthIn(min = 140.dp), kind = ButtonKind.Primary, size = ButtonSize.Large, contentDescription = "Approve ${ask.agent}: ${ask.sentence}")
           }
-          AskKind.Question -> ask.answers.forEach { ans -> HubButton(ans, { a.onAnswer(ans) }, Modifier.widthIn(min = 140.dp), size = ButtonSize.Large, contentDescription = "Answer ${ask.agent}: $ans") }
+          AskKind.Question -> Unit
           AskKind.Joining -> {
             HubButton("Refuse", { a.onAdmit(false, name, emptySet()) }, Modifier.widthIn(min = 140.dp), size = ButtonSize.Large)
             HubButton("Approve", { a.onAdmit(true, name, granted) }, Modifier.widthIn(min = 140.dp), kind = ButtonKind.Primary, size = ButtonSize.Large)
@@ -347,12 +354,9 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
     }
     when (ask.kind) {
       AskKind.Question -> {
-        if (ask.answers.size in 1..3) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          ask.answers.forEach { ans -> HubButton(ans, { a.onAnswer(ans) }, Modifier.weight(1f), contentDescription = "Answer ${ask.agent}: $ans") }
-        }
         Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
           HubField(
-            reply, { reply = it }, Modifier.weight(1f), hint = "Or write a reply", description = "Reply to ${ask.agent}",
+            reply, { reply = it }, Modifier.weight(1f), hint = "Or write a reply", description = "Reply to ${ask.agent}", focus = replyFocus,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), onAction = { if (reply.isNotBlank()) a.onAnswer(reply) },
           )
           Box(Modifier.size(52.dp).border(1.dp, c.lineStrong, ControlShape), contentAlignment = Alignment.Center) {

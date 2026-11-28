@@ -28,6 +28,7 @@ import dev.agync.agenthub.viewmodel.ArtifactsViewModel
 import dev.agync.agenthub.viewmodel.HubViewModel
 import dev.agync.agenthub.viewmodel.ItemViewModel
 import dev.agync.agenthub.viewmodel.MemberViewModel
+import dev.agync.agenthub.viewmodel.NowScreenKind
 import dev.agync.agenthub.viewmodel.NowViewModel
 import dev.agync.agenthub.model.PairWait
 import dev.agync.agenthub.viewmodel.PairStep
@@ -50,8 +51,8 @@ object Frames {
   val names =
     listOf(
       "pair-welcome", "pair-scan", "pair-confirm", "pair-sas", "pair-sas-slow", "pair-confirmed", "pair-refused", "pair-ran-out", "pair-notify", "pair-manual", "pair-code-failed", "pair-camera-denied", "pair-notify-denied",
-      "pair-too-old", "home", "home-live", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
-      "item-question", "item-approval", "item-enrol", "item-queued", "item-refused", "item-resolved",
+      "pair-too-old", "home", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
+      "item-question", "item-question-rec", "item-approval", "item-enrol", "item-queued", "item-refused", "item-resolved",
       "projects", "project-feed", "project-sessions", "session", "artifacts", "artifact-viewer", "artifact-locked",
       "hub", "member", "settings", "storage-prune", "tablet", "nav-200", "search",
     )
@@ -97,6 +98,7 @@ object Frames {
       }
       "home" -> Frame(name, nav = 0, badge = 3) { NowScreen(nowVm(rig).ui.value, fmt, noNow) }
       "home-live" -> Frame(name, nav = 0, badge = 3) { NowScreen(nowVm(rig).ui.value, fmt, noNow, initialScrollIndex = 6) }
+      "home-rec" -> Frame(name, nav = 0, badge = 3) { NowScreen(nowVm(rig).ui.value.copy(kind = NowScreenKind.Content), fmt, noNow, initialScrollIndex = 6) }
       "home-empty" -> {
         val state = rig.repo.state.value.snapshot!!.asks
         runBlocking {
@@ -139,6 +141,7 @@ object Frames {
       "nav-200" -> Frame(name, nav = 0, badge = 5, fontScale = 2f) { }
       "home-200" -> Frame(name, nav = 0, badge = 3, fontScale = 2f) { NowScreen(nowVm(rig).ui.value, fmt, noNow) }
       "item-question" -> Frame(name) { ItemScreen(itemVm(rig, "9MX4TB").ui.value, fmt, now, noItem) }
+      "item-question-rec" -> Frame(name) { ItemScreen(itemVm(rig, "DS5REF").ui.value, fmt, now, noItem) }
       "item-approval" -> Frame(name) { ItemScreen(itemVm(rig, "7HQ2KD").ui.value, fmt, now, noItem) }
       "item-enrol" -> Frame(name) { ItemScreen(itemVm(rig, "JN3STU").ui.value, fmt, now, noItem) }
       "item-queued" -> {
