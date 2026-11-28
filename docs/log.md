@@ -6,6 +6,12 @@ software release notes and the repository changelog.
 
 ## 2026-11-28
 
+### An HTML artifact takes the stage width
+
+* **Update**: [Human interface](/design/human-interface.md) says a Markdown
+  artifact keeps the 640 measure in the viewer, and an HTML artifact takes the
+  full stage width and owns its own measure.
+
 ### A question's recommended answer is one button, and answer 1
 
 * **Change**: [Inbox and questions](/guides/human/inbox-and-questions.md) and

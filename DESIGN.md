@@ -1069,8 +1069,9 @@ Projects register, Members and access, Connect, and the knowledge base.
   raw, and the `c` key's hint where the aside is drawn. Over the document a
   line gives the version's state (Published in the ok tone with a check,
   Encrypted with a lock, or Being written) and when it was saved with its
-  label. The document is the 640 measure on the stage's left edge, at 15/1.6
-  ink with a 28px title and 17px section heads; framed by the app, the page
+  label. A Markdown document is the 640 measure on the stage's left edge, at
+  15/1.6 ink with a 28px title and 17px section heads; an HTML document takes
+  the full stage width and owns its own measure; framed by the app, the page
   drops its own read-only thread and its own gutter. The version control opens
   the list of versions as a menu hung under its trigger when a mouse or pen
   opens it, with no scrim, and as a bottom sheet over a scrim when a touch does
