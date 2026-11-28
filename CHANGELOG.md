@@ -4,6 +4,13 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.22.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.21.0...agent-hub-v1.22.0) (2026-11-28)
+
+
+### Features
+
+* **web:** open an ask on Now only when it is selected ([22981a9](https://github.com/agync/agent-hub/commit/22981a913d9e1750b02f511fffe59bff9f3d0160))
+
 ## [1.21.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.20.0...agent-hub-v1.21.0) (2026-11-28)
 
 
