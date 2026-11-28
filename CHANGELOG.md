@@ -4,6 +4,15 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.23.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.22.0...agent-hub-v1.23.0) (2026-11-28)
+
+
+### Features
+
+* **android:** fold a question's recommended answer into one button ([8deb7cb](https://github.com/agync/agent-hub/commit/8deb7cb2407b5cbea740a1854208adf86b78db78))
+* **mcp:** tell agents to mark the option they recommend ([f40ec1d](https://github.com/agync/agent-hub/commit/f40ec1d93004b21761f2fbcae8a26fe271833bef))
+* **web:** fold a question's recommended answer into one button ([899caa2](https://github.com/agync/agent-hub/commit/899caa257421a93dd0c61266615c946e327bcfb2))
+
 ## [1.22.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.21.0...agent-hub-v1.22.0) (2026-11-28)
 
 
