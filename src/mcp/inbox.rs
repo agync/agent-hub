@@ -32,7 +32,10 @@ impl HubServer {
     #[tool(description = "Post a question to the human and open its thread. \
                        Optional `options` offer 2 to 6 suggested answers the \
                        human can pick with one tap; the answer's body is then \
-                       the picked option's text, or the human's own words. Pass \
+                       the picked option's text, or the human's own words. End \
+                       the option you recommend with \" (recommended)\": the \
+                       human sees it as the marked pick, and the answer \
+                       returned is the option as written. Pass \
                        expires_in_seconds (60 to 2592000) when you can only wait \
                        so long: if no one has answered by then, the hub closes \
                        the question with no answer, recorded as the hub's and \
