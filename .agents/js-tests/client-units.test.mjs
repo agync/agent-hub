@@ -7,7 +7,7 @@ import { SUBJECT_MAX, expiredWords, formatEventSummary, stageSubject, subjectAnd
 import { deadlineWords, untilCompact } from "../../web/time.mjs";
 import { displayTitle, terms, wikiPreview } from "../../web/search.mjs";
 import { anchorQuote } from "../../web/comments.mjs";
-import { optionsAttr, optionsFrom, questionOptions } from "../../web/dom.mjs";
+import { answerOptions, optionsAttr, optionsFrom, questionOptions } from "../../web/dom.mjs";
 import { composer } from "../../web/composer.mjs";
 import { eventRow } from "../../web/now.mjs";
 
@@ -313,12 +313,78 @@ describe("questionOptions", () => {
   });
 });
 
+describe("answerOptions", () => {
+  it("strips a trailing (recommended) and marks that option, keeping the value as written", () => {
+    expect(answerOptions({ options: ["Ship it (recommended)", "Hold"] })).toEqual([
+      { value: "Ship it (recommended)", label: "Ship it", recommended: true },
+      { value: "Hold", label: "Hold", recommended: false },
+    ]);
+  });
+
+  it("puts the pick first and leaves the other options in the agent's order", () => {
+    const marked = answerOptions({ options: ["Hold", "Ship it (recommended)", "Wait", "Drop"] });
+    expect(marked.map((o) => o.label)).toEqual(["Ship it", "Hold", "Wait", "Drop"]);
+    expect(marked.map((o) => o.value)).toEqual(["Ship it (recommended)", "Hold", "Wait", "Drop"]);
+    expect(marked.map((o) => o.recommended)).toEqual([true, false, false, false]);
+  });
+
+  it("keeps the agent's order when no option is the pick", () => {
+    expect(answerOptions({ options: ["B", "A", "C"] }).map((o) => o.value)).toEqual(["B", "A", "C"]);
+  });
+
+  it("reads the suffix without regard to case or the space around it", () => {
+    const options = ["A (Recommended)", "B (RECOMMENDED) ", "C(recommended)"];
+    expect(answerOptions({ options }).map((o) => o.label)).toEqual(["A", "B", "C"]);
+  });
+
+  it("marks only the first match", () => {
+    const marked = answerOptions({ options: ["One (recommended)", "Two (Recommended)", "Three"] });
+    expect(marked.map((o) => o.recommended)).toEqual([true, false, false]);
+    expect(marked[1].label).toBe("Two");
+  });
+
+  it("reads the suffix only at the end of an option", () => {
+    const [middle] = answerOptions({ options: ["Use (recommended) mode", "Other"] });
+    expect(middle).toEqual({ value: "Use (recommended) mode", label: "Use (recommended) mode", recommended: false });
+  });
+
+  it("keeps a label when stripping would leave nothing", () => {
+    const [only] = answerOptions({ options: ["(recommended)", "Other"] });
+    expect(only.label).toBe("(recommended)");
+    expect(only.recommended).toBe(true);
+  });
+
+  it("marks nothing when no option carries the suffix, and offers nothing without options", () => {
+    expect(answerOptions({ options: ["Yes", "No"] }).some((o) => o.recommended)).toBe(false);
+    expect(answerOptions({})).toEqual([]);
+    expect(answerOptions(null)).toEqual([]);
+  });
+});
+
 describe("composer quick answers", () => {
   const picks = (element) => [...element.querySelectorAll(".composer-options button")];
 
   it("draws no quick answers when none are offered", () => {
     const { element } = composer({ label: "Your answer", send: async () => {} });
     expect(element.querySelector(".composer-options")).toBeNull();
+  });
+
+  it("lists the pick first with its mark, numbered from 1, and sends the option as written", async () => {
+    const sent = [];
+    const { element } = composer({
+      label: "Your answer",
+      options: ["Drop it", "Keep it (recommended)", "Park it"],
+      numbered: true,
+      send: async (body) => sent.push(body),
+    });
+    const quick = picks(element).filter((pick) => !pick.classList.contains("composer-own"));
+    expect(quick.map((pick) => pick.querySelector(".composer-option-label").textContent)).toEqual(["Keep it", "Drop it", "Park it"]);
+    expect(quick.map((pick) => pick.dataset.screenKey)).toEqual(["1", "2", "3"]);
+    expect(quick[0].textContent).toContain("rec");
+    expect(quick[0].textContent).not.toContain("(recommended)");
+    quick[0].click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(sent).toEqual(["Keep it (recommended)"]);
   });
 
   it("sends a picked option's text once, however often it is pressed", async () => {

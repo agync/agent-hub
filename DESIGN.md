@@ -222,7 +222,8 @@ holds the bare paths and inline markup only.
 
 The build's set carries the twelve except `key` and `link`, neither of which a
 screen draws, and keeps `close`, `send` and `clock`, a face and two hands, which
-marks an ask on Now that can wait. A check holds that no two names draw the same
+marks an ask on Now that can wait, and `star`, a five-point line star that marks
+the answer an agent recommended, always beside the word "rec". A check holds that no two names draw the same
 path and that no drawn glyph is unused.
 
 ## Layout: the shell
@@ -476,10 +477,12 @@ verb beside a field remains the defect the label rule came from.
   phone the verbs are always shown.
 - An ask on Now is its sentence, which is the link that opens the item, then
   two lines: the answers (a question's suggested answers, Approve and Decline,
-  Resolve and Clear) on the first, and Open and Reply on a bottom line,
-  right-aligned, as smaller outlined secondaries. A question with no suggested
-  answers keeps Reply as its primary on the first line. On a phone the lines
-  run on under the time column, which holds only the first line's clock.
+  Resolve and Clear) on the first, and Open on a bottom line, right-aligned,
+  as a smaller outlined secondary. A question's suggested answers are the
+  answer block described under Needs you, with Reply as its last row. A question
+  with no suggested answers keeps Reply as its primary on the first line. On a
+  phone the lines run on under the time column, which holds only the first
+  line's clock.
 - An empty note is prose: left-aligned on the pane's gutter, never centred.
   Connect is the one question on its screen and starts at the top of the
   stage on the same gutter, as every other screen's column does.
@@ -780,7 +783,20 @@ structure, not to line length.
   under them as the free-text path.
   On an opened item each quick answer names its number key, 1 to 9, on the
   button, hidden from assistive technology so the button is named by the
-  answer alone; a row's composer on Now and the feed stage names none.
+  answer alone; a row's composer on the feed stage names none. Now's Reply opens
+  the composer without them, since the answers are already in the row above it.
+  An option an agent ends with "(recommended)", in any case, is drawn without
+  that suffix and carries the pick's mark: a line star and the word "rec" at the
+  right of the label, with "Recommended" in the button's accessible name so the
+  meaning is never the glyph or the colour alone. The text sent is the option as
+  the agent wrote it, suffix included, since the agent compares the answer with
+  the options it posted. Only the first option that carries the suffix is the
+  pick, and the pick is listed first, so it is answer 1, with the other options
+  after it in the agent's order. Under a coarse pointer the quick answers are one bordered list of
+  full-width rows at the 44px target: the number at the left, the words, the
+  mark at the right, the pick tinted in `--action-bg` and first,
+  the others in the order the agent gave, and a last row, "Reply in my own words", that moves the
+  focus to the field. A fine pointer keeps the buttons and draws no such row.
 - **Copy control.** A control whose whole job is to put a string on the
   clipboard is a `--ctl`, 32px, icon button with a `--tap` hit area under a
   coarse pointer, sitting on the row that owns the string. Never a text
@@ -828,14 +844,36 @@ Projects register, Members and access, Connect, and the knowledge base.
     600 and then what it wants, with its verbs at the end of the line: an
     approval's Approve and Decline, a question's suggested answers and Reply,
     an idea's Resolve and Clear. The sentence is the link that opens the item.
-    The answers hold the first action line; Open, which opens the item, and
-    Reply are smaller outlined secondaries on a bottom line of their own,
-    right-aligned, at the compact control size. A question with no suggested
-    answers keeps Reply as its primary on the first line, and only Open is on
-    the bottom line. Only the selected row fills its primary and names its keys
-    on key chips; every other row's verbs are outlines with no chip. On a fine
+    The answers hold the first action line; Open, which opens the item, is a
+    smaller outlined secondary on a bottom line of its own, right-aligned, at
+    the compact control size. A question with no suggested answers keeps Reply
+    as its primary on the first line. Only the selected row fills its primary
+    and names its keys on key chips; every other row's verbs are outlines with
+    no chip. On a fine
     pointer at a desktop width only the selected row draws its verbs at all,
-    as the list rules above say. Under a coarse pointer the two lines are 16px apart so
+    as the list rules above say.
+    **A question's answers** are one block at every width, as wide as the answers'
+    line up to 640. When the agent marked a pick, with "(recommended)" at the end
+    of an option, the pick is one primary-weight button: an accent border on
+    `--action-bg`, its label at the left and the star and "rec" at the right. It
+    keeps that soft fill on every row, selected or not, since it is the one
+    answer a tap should find. Under it a disclosure, "2 other answers, or reply"
+    ("1 other answer, or reply"), with `aria-expanded` and a chevron that turns
+    over, opens in place a bordered list of full-width rows for the other options
+    in the agent's order, numbered from 2, and a last row, "Reply in my own words", which opens
+    Reply. It is closed whenever the screen is drawn, and the state is not kept.
+    When no option is the pick, the same list shows every answer and Reply, with
+    no fold. The rows are drawn at the pointer's size: `--ctl` on a fine pointer,
+    never under 24, and `--tap` on a coarse one. Every label is the button label style for its size, 13/600 at `--ctl` and
+    15/600 at `--tap`, so the pick is told apart by its tint and its mark rather
+    than by weight. Each row names its place, the
+    option's number or "r" for Reply: as a key chip at the right where keys are
+    drawn, and as plain mono numerals at the left where they are not (a coarse
+    pointer or a phone's width), so the order is readable without a keyboard. Each answer
+    sends the option as written. The keys are unchanged and press a control
+    whether or not the fold is open: `1` always answers the pick, `2` to `9` answer
+    the other options in the agent's order, and `r` opens Reply. With no pick the
+    options are numbered `1` to `n` in the agent's order. Open stays the one control on the bottom line. Under a coarse pointer the two lines are 16px apart so
     the 44px hit areas do not overlap. Approve and
     Decline ask in the decision dialog, as everywhere; a suggested answer sends
     at once, as a quick answer does. Once an ask is answered it leaves the
@@ -901,7 +939,9 @@ Projects register, Members and access, Connect, and the knowledge base.
     and nothing floats over the code.
   - **The answer block.** Under a darker rule: an approval's Approve (`a`),
     Decline (`d`) and Snooze 1h (`s`); an idea's Resolve (`e`), Clear and
-    Snooze 1h; a question's composer with its quick answers numbered, and
+    Snooze 1h; a question's composer with its quick answers numbered (under a
+    coarse pointer, the one list of rows described under Quick answers, the
+    pick tinted and first as answer 1, the others in the order given), and
     Snooze 1h at the end of the line under it. Then one line names what opens
     once this is answered: "After you answer, the next item opens: Keep the old
     CSV export?", or "you go back to Now" when nothing else waits. Answering,

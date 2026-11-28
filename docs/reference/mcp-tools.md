@@ -362,7 +362,13 @@ the question's payload as `payload.options`, so `inbox_read`, `inbox_wait`,
 picked option arrives as an ordinary answer whose `body` is the option's text,
 exactly as offered, and the human may write their own reply instead, so an agent
 reads `answer.body` as it always has and compares it with its options when it
-wants to branch. The answer records no separate marker for a pick.
+wants to branch. The answer records no separate marker for a pick. The interface reads an option
+that ends with "(recommended)", in any case, as the agent's own pick: it shows
+the option without the suffix and marks it, and still sends the text as posted.
+The hub does not interpret the suffix, and only the first option that carries it
+is marked. The pick is listed first and takes key `1`; the other options follow
+in the order the agent gave them. The `question_post` tool description tells an
+agent to end the option it recommends with " (recommended)".
 
 ## Identity and access
 

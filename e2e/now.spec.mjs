@@ -68,13 +68,17 @@ test.describe("Now", () => {
     const at = await asks.evaluateAll((rows, want) => rows.findIndex((r) => r.textContent.includes(want)), subject);
     const before = await asks.count();
     await select(row);
-    // Only the selected row fills its primary verb.
-    const filled = await page.locator(".now-ask button[data-now]").evaluateAll((buttons) =>
-      buttons
-        .filter((b) => getComputedStyle(b).backgroundColor !== "rgba(0, 0, 0, 0)")
-        .map((b) => b.closest(".now-ask")?.textContent.includes("now choice check")),
+    // Only the selected row fills its primary verb: the unselected approvals
+    // and ideas draw theirs as outlines, and a question's answers are rows with
+    // no fill of their own.
+    const primaries = await page.locator(".now-ask button.now-pri").evaluateAll((buttons) =>
+      buttons.map((b) => ({
+        selected: b.closest(".now-ask")?.getAttribute("tabindex") === "0",
+        filled: getComputedStyle(b).backgroundColor !== "rgba(0, 0, 0, 0)",
+      })),
     );
-    expect(filled, "a row other than the selected one fills its primary").toEqual([true]);
+    expect(primaries.length, "no other row's primary was there to compare").toBeGreaterThan(0);
+    expect(primaries.filter((p) => p.filled && !p.selected), "a row other than the selected one fills its primary").toEqual([]);
 
     const sent = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith(`/api/v1/questions/${id}/answer`));
     await page.keyboard.press("1");
@@ -84,7 +88,7 @@ test.describe("Now", () => {
     await expect(asks.nth(Math.min(at, before - 2))).toBeFocused();
   });
 
-  test("on a phone the answers hold one line and Open sits right-aligned on the line below", async ({ hub, page }, testInfo) => {
+  test("on a phone the answers are one list and Open sits right-aligned on the line below", async ({ hub, page }, testInfo) => {
     test.skip(testInfo.project.name !== "phone", "the lines under the sentence are a phone's");
     const subject = "now phone verbs";
     await oneOffQuestion(hub, hub.projectId, subject, { options: ["Ship it", "Hold until Monday"] });
@@ -94,26 +98,24 @@ test.describe("Now", () => {
     await expect(row.getByRole("button", { name: "Ship it" })).toBeVisible();
     const placed = await row.evaluate((ask) => {
       const box = (el) => el.getBoundingClientRect();
-      const verbs = [...ask.querySelectorAll(".now-acts > button:not([hidden])")];
+      const answers = box(ask.querySelector(".now-ans"));
       const foot = [...ask.querySelectorAll(".now-foot > *")];
       return {
-        tops: [...new Set(verbs.map((verb) => Math.round(box(verb).top)))],
-        right: Math.max(...verbs.map((verb) => box(verb).right)),
+        right: answers.right,
         edge: box(ask).right,
-        verbsBottom: Math.max(...verbs.map((verb) => box(verb).bottom)),
+        answersBottom: answers.bottom,
         footTops: foot.map((el) => box(el).top),
         footRight: Math.max(...foot.map((el) => box(el).right)),
         foot: foot.map((el) => el.firstChild.textContent.trim()).sort(),
       };
     });
-    expect(placed.tops, "the ask's answers break across lines").toHaveLength(1);
-    expect(placed.right, "the answers run past the row").toBeLessThanOrEqual(placed.edge + 0.5);
-    expect(placed.foot, "Open and Reply are the bottom line").toEqual(["Open", "Reply"]);
-    expect(Math.min(...placed.footTops), "Open is not below the answers").toBeGreaterThanOrEqual(placed.verbsBottom);
+    expect(placed.right, "the answers run past the row").toBeLessThanOrEqual(placed.edge + 1);
+    expect(placed.foot, "Open is the bottom line").toEqual(["Open"]);
+    expect(Math.min(...placed.footTops), "Open is not below the answers").toBeGreaterThanOrEqual(placed.answersBottom);
     expect(placed.edge - placed.footRight, "Open is not right-aligned").toBeLessThanOrEqual(2);
   });
 
-  test("Open and Reply are smaller secondaries on a bottom line, right-aligned", async ({ hub, page }, testInfo) => {
+  test("Open is a smaller secondary on a bottom line, right-aligned, under the answers", async ({ hub, page }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop", "measured on the desktop's pointer");
     const subject = "now bottom line";
     await oneOffQuestion(hub, hub.projectId, subject, { options: ["Ship it", "Hold"] });
@@ -122,18 +124,15 @@ test.describe("Now", () => {
     await select(row);
     const placed = await row.evaluate((ask) => {
       const box = (el) => el.getBoundingClientRect();
-      const answer = box(ask.querySelector('.now-acts button[data-choice]'));
+      const answers = box(ask.querySelector(".now-ans"));
       const foot = [...ask.querySelectorAll(".now-foot > *")].map((el) => ({ label: el.firstChild.textContent.trim(), top: box(el).top, right: box(el).right, height: box(el).height }));
       const main = box(ask.querySelector(".now-body"));
-      return { answer: { bottom: answer.bottom, height: answer.height }, foot, bodyRight: main.right };
+      return { answers: { bottom: answers.bottom }, foot, bodyRight: main.right };
     });
-    expect(placed.foot.map((f) => f.label).sort()).toEqual(["Open", "Reply"]);
-    for (const f of placed.foot) {
-      expect(f.top, `${f.label} is not below the answers`).toBeGreaterThanOrEqual(placed.answer.bottom);
-      expect(f.height, `${f.label} is not the compact size`).toBe(28);
-    }
-    expect(placed.answer.height, "the answers are not larger than the secondaries").toBeGreaterThan(28);
-    expect(placed.bodyRight - Math.max(...placed.foot.map((f) => f.right)), "the bottom line is not right-aligned").toBeLessThanOrEqual(2);
+    expect(placed.foot.map((f) => f.label)).toEqual(["Open"]);
+    expect(placed.foot[0].top, "Open is not below the answers").toBeGreaterThanOrEqual(placed.answers.bottom);
+    expect(placed.foot[0].height, "Open is not the compact size").toBe(28);
+    expect(placed.bodyRight - placed.foot[0].right, "the bottom line is not right-aligned").toBeLessThanOrEqual(2);
   });
 
   test("under a touch pointer the lines are far enough apart that no 44px target overlaps", async ({ hub, browser }, testInfo) => {
@@ -153,7 +152,7 @@ test.describe("Now", () => {
           const mid = (b.top + b.bottom) / 2;
           return { top: mid - h / 2, bottom: mid + h / 2 };
         };
-        const answers = [...ask.querySelectorAll(".now-acts > button:not([hidden])")].map(grown);
+        const answers = [...ask.querySelectorAll(".now-ans button")].filter((b) => b.offsetParent).map(grown);
         const open = grown(ask.querySelector(".now-foot a"));
         return open.top - Math.max(...answers.map((a) => a.bottom));
       });
@@ -659,5 +658,292 @@ test.describe("Now", () => {
     await page.mouse.click(box.x + 4, box.y + 12);
     await expect(row).toHaveAttribute("tabindex", "0");
     expect(await scrolled(), "the tap scrolled the stream").toBe(before);
+  });
+});
+
+// A question's answers: the pick the agent marked "(recommended)" is one
+// button with the rest folded under it, and a question with no pick lists every
+// answer. The label drops the suffix and the mark says it in words, and the
+// text sent is still the option as the agent wrote it.
+test.describe("Now answers", () => {
+  const PICK = "Ship it (recommended)";
+  const POST = (id) => (request) => request.method() === "POST" && request.url().endsWith(`/api/v1/questions/${id}/answer`);
+  const more = (row) => row.getByRole("button", { name: /other answers?, or reply$/ });
+
+  async function asked(hub, subject, options) {
+    const id = await oneOffQuestion(hub, hub.projectId, subject, { options });
+    expect(id, "the question was not posted").toBeTruthy();
+    return id;
+  }
+
+  // A coarse pointer on a phone's width, on its own context.
+  async function touch(browser, hub) {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true });
+    await context.addInitScript((token) => window.localStorage.setItem("hub.token", token), hub.token);
+    return { context, page: await context.newPage() };
+  }
+
+  test("the pick is one button named Recommended, with no suffix and the rest folded", async ({ hub, page }, testInfo) => {
+    const subject = "answers pick fold";
+    const id = await asked(hub, subject, [PICK, "Hold", "Wait for Monday"]);
+    try {
+      await open(page, hub, "#/inbox", "");
+      const row = ask(page, subject);
+      await select(row);
+      const pick = row.getByRole("button", { name: "Ship it Recommended", exact: true });
+      await expect(pick).toBeVisible();
+      await expect(row.locator(".now-acts")).not.toContainText("(recommended)");
+      const toggle = more(row);
+      await expect(toggle).toHaveText("2 other answers, or reply");
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      await expect(row.getByRole("button", { name: "Hold", exact: true })).toBeHidden();
+      await expect(row.getByRole("button", { name: "Reply in my own words" })).toBeHidden();
+
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      await expect(row.getByRole("button", { name: "Hold", exact: true })).toBeVisible();
+      await expect(row.getByRole("button", { name: "Wait for Monday", exact: true })).toBeVisible();
+      await expect(row.getByRole("button", { name: "Reply in my own words" })).toBeVisible();
+
+      const sent = page.waitForRequest(POST(id));
+      await row.getByRole("button", { name: "Wait for Monday", exact: true }).click();
+      expect((await sent).postDataJSON()).toEqual({ body: "Wait for Monday" });
+    } finally {
+      await settle(hub, [id]);
+    }
+  });
+
+  test("tapping the pick answers with the option as written", async ({ hub, page }) => {
+    const subject = "answers pick sends original";
+    const id = await asked(hub, subject, ["Hold", PICK]);
+    try {
+      await open(page, hub, "#/inbox", "");
+      const row = ask(page, subject);
+      await select(row);
+      const sent = page.waitForRequest(POST(id));
+      await row.getByRole("button", { name: "Ship it Recommended", exact: true }).click();
+      expect((await sent).postDataJSON()).toEqual({ body: PICK });
+      await expect(page.locator(".toast-text")).toContainText("Ship it");
+      await expect(page.locator(".toast-text")).not.toContainText("(recommended)");
+    } finally {
+      await settle(hub, [id]);
+    }
+  });
+
+  test("a single other answer is said in the singular", async ({ hub, page }) => {
+    const subject = "answers singular";
+    const id = await asked(hub, subject, ["Hold", "Go (Recommended)"]);
+    try {
+      await open(page, hub, "#/inbox", "");
+      const row = ask(page, subject);
+      await select(row);
+      await expect(more(row)).toHaveText("1 other answer, or reply");
+    } finally {
+      await settle(hub, [id]);
+    }
+  });
+
+  test("with no pick every answer is a row and nothing folds", async ({ hub, page }) => {
+    const subject = "answers no pick";
+    const id = await asked(hub, subject, ["Ship it", "Hold", "Wait"]);
+    try {
+      await open(page, hub, "#/inbox", "");
+      const row = ask(page, subject);
+      await select(row);
+      await expect(more(row)).toHaveCount(0);
+      for (const name of ["Ship it", "Hold", "Wait", "Reply in my own words"]) {
+        await expect(row.getByRole("button", { name, exact: true })).toBeVisible();
+      }
+      const sent = page.waitForRequest(POST(id));
+      await row.getByRole("button", { name: "Hold", exact: true }).click();
+      expect((await sent).postDataJSON()).toEqual({ body: "Hold" });
+    } finally {
+      await settle(hub, [id]);
+    }
+  });
+
+  test("on a desktop 1 answers the pick and 2 to 9 the others in the agent's order, folded or not", async ({ hub, page }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop", "the keys are a desktop's");
+    const first = "answers keys one";
+    const second = "answers keys two";
+    const third = "answers keys three";
+    const a = await asked(hub, first, ["Hold", PICK, "Wait"]);
+    const b = await asked(hub, second, ["Hold", PICK, "Wait"]);
+    const c = await asked(hub, third, ["Hold", PICK, "Wait"]);
+    try {
+      await open(page, hub, "#/inbox", "");
+      await select(ask(page, first));
+      const folded = page.waitForRequest(POST(a));
+      await page.keyboard.press("3");
+      expect((await folded).postDataJSON(), "3 did not answer the last folded option").toEqual({ body: "Wait" });
+
+      await select(ask(page, second));
+      await expect(ask(page, second).getByRole("button", { name: "Hold", exact: true })).toBeHidden();
+      const pick = page.waitForRequest(POST(b));
+      await page.keyboard.press("1");
+      expect((await pick).postDataJSON(), "1 did not answer the pick").toEqual({ body: PICK });
+
+      await select(ask(page, third));
+      const second2 = page.waitForRequest(POST(c));
+      await page.keyboard.press("2");
+      expect((await second2).postDataJSON(), "2 did not answer the first other option").toEqual({ body: "Hold" });
+    } finally {
+      await settle(hub, [a, b, c]);
+    }
+  });
+
+  test("the fold numbers the other answers from 2 after the pick", async ({ hub, page }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop", "the key chips are a desktop's");
+    const subject = "answers fold numbers";
+    const id = await asked(hub, subject, ["Hold", PICK, "Wait"]);
+    try {
+      await open(page, hub, "#/inbox", "");
+      const row = ask(page, subject);
+      await select(row);
+      await more(row).click();
+      const numbers = await row.locator(".now-ans button[data-choice] kbd").evaluateAll((keys) => keys.map((k) => k.textContent));
+      expect(numbers).toEqual(["1", "2", "3"]);
+      const labels = await row.locator(".now-ans button[data-choice]").evaluateAll((buttons) => buttons.map((b) => b.dataset.label));
+      expect(labels).toEqual(["Ship it", "Hold", "Wait"]);
+    } finally {
+      await settle(hub, [id]);
+    }
+  });
+
+  test("r opens the reply field", async ({ hub, page }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop", "the keys are a desktop's");
+    const subject = "answers key r";
+    const id = await asked(hub, subject, [PICK, "Hold"]);
+    try {
+      await open(page, hub, "#/inbox", "");
+      await select(ask(page, subject));
+      await page.keyboard.press("r");
+      await expect(page.getByRole("textbox", { name: "Your answer" })).toBeFocused();
+    } finally {
+      await settle(hub, [id]);
+    }
+  });
+
+  test("the folded rows and the pick keep the fine pointer's sizes", async ({ hub, page }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop", "measured on the desktop's pointer");
+    const subject = "answers fine sizes";
+    const id = await asked(hub, subject, [PICK, "Hold"]);
+    try {
+      await open(page, hub, "#/inbox", "");
+      const row = ask(page, subject);
+      await select(row);
+      await more(row).click();
+      const heights = await row.locator(".now-acts button:visible").evaluateAll((buttons) => buttons.map((b) => Math.round(b.getBoundingClientRect().height)));
+      expect(heights.length).toBeGreaterThanOrEqual(4);
+      for (const height of heights) expect(height, "a control is under the 24px minimum").toBeGreaterThanOrEqual(24);
+    } finally {
+      await settle(hub, [id]);
+    }
+  });
+
+  test("on a phone the pick is one full-width button and the fold opens in place", async ({ hub, browser }, testInfo) => {
+    test.skip(testInfo.project.name !== "phone", "a touch pointer is a phone's");
+    const subject = "answers touch fold";
+    const id = await asked(hub, subject, [PICK, "Hold", "Wait"]);
+    const { context, page } = await touch(browser, hub);
+    try {
+      await open(page, hub, "#/inbox", "");
+      const row = ask(page, subject);
+      const pick = row.getByRole("button", { name: "Ship it Recommended", exact: true });
+      await expect(pick).toBeVisible();
+      const toggle = more(row);
+      await expect(toggle).toHaveAttribute("aria-expanded", "false");
+      const size = async (el) => (await el.boundingBox());
+      const body = await size(row.locator(".now-acts"));
+      const box = await size(pick);
+      expect(box.height, "the pick is under the 44px target").toBeGreaterThanOrEqual(44);
+      expect(box.width, "the pick is not the width of the answers").toBeGreaterThanOrEqual(body.width - 1);
+      expect((await size(toggle)).height).toBeGreaterThanOrEqual(44);
+      const before = (await row.boundingBox()).height;
+      await expect(row.getByRole("button", { name: "Hold", exact: true })).toBeHidden();
+
+      await toggle.click();
+      await expect(toggle).toHaveAttribute("aria-expanded", "true");
+      for (const name of ["Hold", "Wait", "Reply in my own words"]) {
+        const target = row.getByRole("button", { name, exact: true });
+        await expect(target).toBeVisible();
+        const rect = await size(target);
+        expect(rect.height, `${name} is under the 44px target`).toBeGreaterThanOrEqual(44);
+        expect(rect.width, `${name} is not full width`).toBeGreaterThanOrEqual(body.width - 4);
+      }
+      expect((await row.boundingBox()).height, "the fold did not open in place").toBeGreaterThan(before + 100);
+
+      const sent = page.waitForRequest(POST(id));
+      await row.getByRole("button", { name: "Hold", exact: true }).tap();
+      expect((await sent).postDataJSON()).toEqual({ body: "Hold" });
+    } finally {
+      await context.close();
+      await settle(hub, [id]);
+    }
+  });
+
+  test("on a phone an ask with no pick lists every answer at the touch size", async ({ hub, browser }, testInfo) => {
+    test.skip(testInfo.project.name !== "phone", "a touch pointer is a phone's");
+    const subject = "answers touch list";
+    const id = await asked(hub, subject, ["Ship it", "Hold"]);
+    const { context, page } = await touch(browser, hub);
+    try {
+      await open(page, hub, "#/inbox", "");
+      const row = ask(page, subject);
+      await expect(more(row)).toHaveCount(0);
+      for (const name of ["Ship it", "Hold", "Reply in my own words"]) {
+        const rect = await row.getByRole("button", { name, exact: true }).boundingBox();
+        expect(rect.height, `${name} is under the 44px target`).toBeGreaterThanOrEqual(44);
+      }
+    } finally {
+      await context.close();
+      await settle(hub, [id]);
+    }
+  });
+
+  test("an opened ask lists every answer, the pick marked, and sends the option as written", async ({ hub, browser }, testInfo) => {
+    test.skip(testInfo.project.name !== "phone", "a touch pointer is a phone's");
+    const subject = "answers opened list";
+    const id = await asked(hub, subject, ["Hold", PICK, "Wait"]);
+    const { context, page } = await touch(browser, hub);
+    try {
+      await page.goto(`${hub.baseUrl}/#/inbox?open=${encodeURIComponent(id)}`);
+      const group = page.getByRole("group", { name: "Quick answers" });
+      await expect(group).toBeVisible();
+      const pick = group.getByRole("button", { name: "Ship it Recommended", exact: true });
+      await expect(pick).toBeVisible();
+      await expect(group).not.toContainText("(recommended)");
+      const boxes = [];
+      for (const name of ["Ship it Recommended", "Hold", "Wait"]) boxes.push(await group.getByRole("button", { name, exact: true }).boundingBox());
+      expect(boxes[0].y, "the pick is not first").toBeLessThan(boxes[1].y);
+      expect(boxes[1].y).toBeLessThan(boxes[2].y);
+      for (const box of boxes) {
+        expect(box.height).toBeGreaterThanOrEqual(44);
+        expect(box.width, "a row is not the width of the list").toBeGreaterThanOrEqual(boxes[0].width - 1);
+      }
+      const sent = page.waitForRequest(POST(id));
+      await pick.tap();
+      expect((await sent).postDataJSON()).toEqual({ body: PICK });
+    } finally {
+      await context.close();
+      await settle(hub, [id]);
+    }
+  });
+
+  test("an opened ask on a desktop strips the suffix and 1 answers the pick", async ({ hub, page }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop", "the keys are a desktop's");
+    const subject = "answers opened desktop";
+    const id = await asked(hub, subject, ["Hold", PICK]);
+    try {
+      await page.goto(`${hub.baseUrl}/#/inbox?open=${encodeURIComponent(id)}`);
+      const group = page.getByRole("group", { name: "Quick answers" });
+      await expect(group.getByRole("button", { name: "Ship it Recommended", exact: true })).toBeVisible();
+      await expect(group).not.toContainText("(recommended)");
+      const sent = page.waitForRequest(POST(id));
+      await page.keyboard.press("1");
+      expect((await sent).postDataJSON(), "1 did not answer the pick").toEqual({ body: PICK });
+    } finally {
+      await settle(hub, [id]);
+    }
   });
 });

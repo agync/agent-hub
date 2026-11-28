@@ -8,6 +8,7 @@
 // they can see their own words again. Screens build one, put it where the
 // words belong, and hand it the call that sends.
 
+import { answerOptions, esc, recMark } from "./dom.mjs";
 import { glyphSvg } from "./glyphs.mjs";
 
 let sequence = 0;
@@ -87,11 +88,14 @@ export function composer({
 
   // A suggested answer is sent as it reads, through the same send as a typed
   // one, so it is refused, retried and reported the same way.
-  const picks = options.map((option, at) => {
+  /** @type {HTMLButtonElement[]} */
+  const extras = [];
+  const picks = answerOptions({ options }).map((option, at) => {
     const pick = document.createElement("button");
     pick.type = "button";
     pick.className = "composer-option";
-    pick.textContent = option;
+    pick.innerHTML = `<span class="composer-option-label">${esc(option.label)}</span>${option.recommended ? recMark() : ""}`;
+    pick.classList.toggle("is-pick", option.recommended);
     // The key is named on the button and hidden from assistive technology, so
     // the button is named by the answer alone.
     if (numbered && at < 9) {
@@ -101,7 +105,7 @@ export function composer({
       key.textContent = String(at + 1);
       pick.append(key);
     }
-    pick.addEventListener("click", () => submit(option, pick));
+    pick.addEventListener("click", () => submit(option.value, pick));
     return pick;
   });
   if (picks.length) {
@@ -110,6 +114,15 @@ export function composer({
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", "Quick answers");
     group.append(...picks);
+    // Under a coarse pointer the answers are one list and its last row is the
+    // field below, so the way to answer in words is as plain as the answers.
+    const own = document.createElement("button");
+    own.type = "button";
+    own.className = "composer-option composer-own";
+    own.textContent = "Reply in my own words";
+    own.addEventListener("click", () => field.focus());
+    group.append(own);
+    extras.push(own);
     form.append(group);
   }
   form.append(row, hint, error);
@@ -155,7 +168,7 @@ export function composer({
     sending = state;
     field.readOnly = state;
     button.disabled = state;
-    for (const pick of picks) pick.disabled = state;
+    for (const pick of [...picks, ...extras]) pick.disabled = state;
     form.setAttribute("aria-busy", String(state));
   }
 

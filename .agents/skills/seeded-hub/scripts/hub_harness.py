@@ -959,7 +959,7 @@ def seed_identity(port: int, tokens: dict[str, str]) -> dict[str, str]:
         port,
         laptop,
         "question_post",
-        {"project_id": PROJECT_ID, "subject": "Cut the 1.4 branch today?", "options": ["Cut it", "Wait for Monday"]},
+        {"project_id": PROJECT_ID, "subject": "Cut the 1.4 branch today?", "options": ["Cut it (recommended)", "Wait for Monday"]},
         4,
     )
     member_call(
