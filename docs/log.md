@@ -4,6 +4,18 @@ This log tracks the evolution of the knowledge base: page additions,
 deprecations, and structural refactors. It is deliberately decoupled from
 software release notes and the repository changelog.
 
+## 2026-11-28
+
+### Now's asks open on selection
+
+* **Change**: [Human interface](/design/human-interface.md) and
+  [Inbox and questions](/guides/human/inbox-and-questions.md) describe an ask
+  on a desktop as one line until it is selected, a click or `j` and `k`
+  opening it, an unselected ask showing only its receipt's first line and its
+  deadline, and the opening line's margin listing three live sessions with a
+  link to the rest.
+* **Update**: The Now screenshots are recaptured.
+
 ## 2026-11-27
 
 ### Phones screen follows the pairing

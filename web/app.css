@@ -7635,9 +7635,11 @@ dialog.dialog-project-delete {
 .now-sum { font-size: var(--t-17); line-height: 1.45; letter-spacing: -0.01em; color: var(--ink); max-width: 620px; text-wrap: pretty; }
 .now-sum b { font-weight: 600; }
 .now-rest { color: var(--ink-3); }
-.now-mar-label { display: block; margin: 0 0 var(--s-2); }
-.now-who { font-size: var(--t-13); color: var(--ink); }
-.now-node { margin-top: var(--s-1); font-family: var(--font-mono); font-size: var(--t-12); color: var(--ink-3); }
+.now-mar-head { display: flex; align-items: baseline; gap: var(--s-3); margin: 0 0 var(--s-1); min-width: 0; }
+.now-mar-label { display: block; margin: 0 0 var(--s-1); }
+.now-mar-head .now-mar-label { flex: none; margin: 0; }
+.now-who { display: flex; align-items: baseline; gap: var(--s-3); font-size: var(--t-13); color: var(--ink); }
+.now-node { min-width: 0; margin-left: auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--font-mono); font-size: var(--t-12); color: var(--ink-3); }
 
 /* A tier: its label over a darker rule, a sub-note, and its one verb. */
 .now-t > .now-main {
@@ -7715,17 +7717,29 @@ dialog.dialog-project-delete {
 .now-hints span { display: inline-flex; align-items: center; gap: var(--s-1); }
 /* A key is named only where pressing it acts. The map presses the selected
    row's controls and no other row's, so a verb's chip is drawn on the selected
-   ask alone. The chip is hidden, not removed, so its width is held on every
-   row and choosing a row never rewraps the verbs. */
+   ask alone. */
 .now-row:not([tabindex="0"]) :is(.now-acts, .now-foot) kbd { visibility: hidden; }
-/* On a fine pointer an ask shows its verbs only when it is the selected row,
-   under the pointer, or holds focus. The rest keep their place in the line,
-   so a row is the same height whichever is selected. The verbs always take
-   their own line, so every ask is the same height whether its sentence is
-   short or long. */
+/* On a fine pointer an ask is one line until it is selected: its verbs and
+   its foot take no space on any other row, and the pointer only tints a row.
+   Selecting a row opens it downward, its verbs on a line of their own. They
+   fade in only on a row the reader chose, so a paint or a refresh that
+   selects a row draws it open at once. */
 @media (pointer: fine) and (min-width: 720px) {
   .now-ask .now-acts { display: flex; margin: var(--s-2) 0 0 0; }
-  .now-row.now-ask:not([tabindex="0"], :hover, :focus-within) :is(.now-acts, .now-foot) { visibility: hidden; }
+  .now-row.now-ask:not([tabindex="0"]) :is(.now-acts, .now-foot) { display: none; }
+  /* Its receipt folds to its first line, what it is and where, and its
+     deadline, so no urgency is folded away; the rest opens with the row. On a
+     narrow stage, where the first line is dropped, only a deadline is left. */
+  .now-row.now-ask:not([tabindex="0"]) .now-rc > .now-r:not(.now-r-kind, .now-r-due) { display: none; }
+  .now-row.now-ask:not([tabindex="0"]) .now-rc:not(:has(.now-r-due)) { display: none; }
+  .now-row.now-ask:not([tabindex="0"]) .now-rc > .now-r-due:not(.now-r-due + .now-r-due)::before { content: none; }
+  .now-row.now-ask.is-chosen[tabindex="0"] :is(.now-acts, .now-foot) { transition: opacity 120ms ease-out; }
+  @starting-style {
+    .now-row.now-ask.is-chosen[tabindex="0"] :is(.now-acts, .now-foot) { opacity: 0; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .now-row.now-ask.is-chosen[tabindex="0"] :is(.now-acts, .now-foot) { transition: none; }
 }
 /* The keys that move and open have nothing to act on in a stream with no row.
    The artifacts list draws its rows on the same class. */
@@ -7804,7 +7818,13 @@ dialog.dialog-project-delete {
   .now-lr { grid-template-columns: minmax(0, 680px) minmax(240px, 300px); column-gap: calc(2 * var(--s-6)); }
   .now-mar { border-left: 1px solid var(--line); padding-left: var(--s-5); margin-left: calc(-1 * var(--s-6)); }
   .now-sum { font-size: var(--t-22); line-height: 1.42; }
-  .now-intro > .now-mar { display: block; padding-top: calc(var(--s-6) + var(--s-2)); }
+  /* Working now runs on beside the tier line under the opening line, whose
+     margin is empty, so the opening row takes the line's own height. It runs
+     no further than leaves --s-6 above the first receipt, so the two never
+     read as one list. */
+  .now-intro > .now-mar { display: block; padding-top: calc(var(--s-6) + var(--s-2)); margin-bottom: calc(-1 * var(--s-4) - var(--s-3)); }
+  /* It is drawn over the tier line's empty margin, so its links take the press. */
+  .now-intro { position: relative; z-index: 1; }
   /* Both cells take the row's height, so a receipt starts level with its row
      and the two hairlines under them meet. The first receipt line holds the
      sentence's 24px line, so their first lines share a middle. */
@@ -7818,6 +7838,8 @@ dialog.dialog-project-delete {
   .now-r + .now-r::before { content: none; }
   .now-rc > .now-r:first-child { min-height: 24px; }
   .now-r-kind { display: inline-flex; color: var(--ink-2); font-weight: 500; }
+  /* An unselected ask's receipt keeps its first line in the margin. */
+  .now-row.now-ask:not([tabindex="0"]) .now-rc:not(:has(.now-r-due)) { display: flex; }
   .now-row:where(:not(.arts-row))[tabindex="0"], .now-row:where(:not(.arts-row)):hover { background: transparent; box-shadow: none; }
   .now-row:where(:not(.arts-row))[tabindex="0"]::before { content: none; }
   .now-row:where(:not(.arts-row))[tabindex="0"] > .now-main {
@@ -9860,20 +9882,25 @@ button:is(.member-grant-open, .member-revoke-btn):not([disabled]):not(.primary):
 .comment-author .by-r { margin-inline-start: var(--s-1); font-weight: 400; }
 .wiki-comment-author .by-r { margin-inline-start: var(--s-2); }
 
-/* Now's margin: the live sessions, a session in 600 over its project and who is
-   in it. Children are folded into the parent's "+3 subagents". */
-.now-live { list-style: none; margin: var(--s-3) 0 0; padding: 0; display: flex; flex-direction: column; gap: var(--s-3); }
-.now-live-row { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
+/* Now's margin: the live sessions, one line each, a session in 600 and then
+   its project and agents in mono, children counted as "+3". A line that does
+   not fit ends in an ellipsis; the row's title carries the whole of it. */
+.now-live { list-style: none; margin: var(--s-1) 0 0; padding: 0; display: flex; flex-direction: column; }
+.now-live-row { display: flex; align-items: baseline; gap: var(--s-2); min-width: 0; white-space: nowrap; }
 .now-live-name {
-  display: inline-flex; align-items: center; min-height: 24px;
-  font-size: var(--t-13); font-weight: 600; color: var(--ink); text-decoration: none; overflow-wrap: anywhere;
+  display: block; flex: 0 1 auto; min-width: 0; line-height: 24px; overflow: hidden; text-overflow: ellipsis;
+  font-size: var(--t-13); font-weight: 600; color: var(--ink); text-decoration: none;
 }
 .now-live-name:hover { text-decoration: underline; }
-.now-live-meta { font-size: var(--t-12); color: var(--ink-3); overflow-wrap: anywhere; }
-.now-live-more { font-size: var(--t-12); color: var(--ink-3); }
-.now-live + .now-node { margin-top: var(--s-4); }
+.now-live-meta { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--t-12); color: var(--ink-3); }
+.now-live-more {
+  display: inline-flex; align-items: center; min-height: 24px; margin-left: auto; white-space: nowrap;
+  font-size: var(--t-13); color: var(--ink-2); text-decoration: underline;
+  text-decoration-color: var(--line-strong); text-underline-offset: 3px;
+}
 @media (pointer: coarse) {
-  .now-live-name { min-height: var(--tap); }
+  .now-live-name { line-height: var(--tap); }
+  .now-live-more { min-height: var(--tap); }
 }
 
 /* The Who menu rides the Group menu's component. Nothing chosen, the trigger is

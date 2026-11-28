@@ -59,6 +59,10 @@ function declaration(node, css) {
  * something different under a media query, and a gate that ignored it would
  * read a phone-only rule as the desktop one.
  */
+// An at-rule's context is its prelude. One with no prelude, such as
+// `@starting-style`, is named by itself.
+const context = (atrule) => (atrule.prelude ? csstree.generate(atrule.prelude).trim() : `@${atrule.name}`);
+
 export function rules(name) {
   const { ast, css } = sheet(name);
   const found = [];
@@ -75,8 +79,8 @@ export function rules(name) {
           .map((selector) => selector.trim())
           .filter(Boolean),
         selectorText: csstree.generate(node.prelude).trim(),
-        atRules: this.atrule ? [csstree.generate(this.atrule.prelude).trim()] : [],
-        media: this.atrule ? csstree.generate(this.atrule.prelude).trim() : null,
+        atRules: this.atrule ? [context(this.atrule)] : [],
+        media: this.atrule ? context(this.atrule) : null,
         declarations,
         line: node.loc?.start?.line ?? null,
       });

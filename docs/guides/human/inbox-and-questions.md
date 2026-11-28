@@ -17,7 +17,7 @@ appear on their project's feed.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/screens/now-desktop-dark.png">
-  <img src="../../assets/screens/now-desktop-light.png" alt="Now showing what needs you, each ask with its verbs at the end of its line.">
+  <img src="../../assets/screens/now-desktop-light.png" alt="Now showing what needs you, the selected ask open with its verbs under it.">
 </picture>
 
 ## The tiers
@@ -26,9 +26,13 @@ Now opens with one sentence that says who needs you and for what, and then
 reads in three tiers:
 
 - **Needs you**, with its count. Each ask is a sentence, the agent first and
-  then what it wants, with its verbs under it. Click the sentence, or press Open
-  on the line below the answers, to read the item in full. The selected row
-  fills its primary verb; on a keyboard it also shows the keys it answers to. Once you answer, the selection moves to the next ask.
+  then what it wants. On a desktop an ask is one line until you select it:
+  click the row, or move to it with `j` and `k`, and it opens with its verbs
+  under it; click it again to close it. On a phone every ask shows its verbs.
+  Click the sentence, or press Open on the line below the answers, to read the
+  item in full. The selected row fills its primary verb; on a keyboard it also
+  shows the keys it answers to. Once you answer, the selection moves to the
+  next ask.
 - **Since you looked**, grouped by project: what is new above each project's
   read cursor, and finished work you have not read. **Mark seen** marks all of
   it read.
