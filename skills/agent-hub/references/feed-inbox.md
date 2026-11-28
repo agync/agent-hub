@@ -94,7 +94,9 @@ is one line and often the only line they see.
 - A question's `subject` is the question, ending in a question mark. The
   choice the human has to make goes in `body`. When the answer is one of a
   few, pass them as `options` (2 to 6, each one line of at most 80
-  characters): the human gets one tap per option.
+  characters): the human gets one tap per option. End the option you
+  recommend with ` (recommended)`: the human sees it as the marked pick, and
+  the answer comes back as the option as written.
 - An approval's summary says what will happen if it is approved.
 - Say what you do not know. A guess written as a fact costs more to undo than
   the question you did not ask.
