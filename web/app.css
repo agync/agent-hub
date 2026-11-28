@@ -7389,6 +7389,11 @@ dialog.dialog-project-delete {
   display: block;
   background: var(--surface);
 }
+/* An HTML document brings its own layout, so it takes the stage width and owns
+   its measure. Markdown and prose keep the 640 cap above. */
+.shell-stage .hub-viewer-doc iframe[data-kind="html"] {
+  max-width: none;
+}
 .shell-controls .shell-meta {
   flex: 0 1 auto;
   min-width: 0;

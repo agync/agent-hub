@@ -265,7 +265,7 @@ export async function artifactStage(id, projectId, version = null, listing = nul
   // The artifact's own host page. It carries the document and, for a protected
   // artifact, the gate and the client-side decryptor, so the app never renders
   // agent bytes in its own origin.
-  const body = `<div class="hub-viewer-doc">${docmeta}<iframe id="hub-frame" sandbox="allow-scripts" data-pass="${esc(
+  const body = `<div class="hub-viewer-doc">${docmeta}<iframe id="hub-frame" sandbox="allow-scripts" data-kind="${esc(current.kind)}" data-pass="${esc(
     pass,
   )}" title="${esc(current.title || slug)}" src="${esc(frameSrc(id, shown, theme, pass))}"></iframe>${strip}</div>`;
 

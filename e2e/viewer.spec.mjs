@@ -534,6 +534,42 @@ test.describe("the artifact frame's layout", () => {
   });
 });
 
+test.describe("the artifact document's measure", () => {
+  test.use({ viewport: { width: 1920, height: 1080 } });
+
+  async function publish(hub, kind, content) {
+    const session = await newSession(hub);
+    const published = await toolCall(hub, session, "artifact_publish", {
+      project_id: hub.projectId,
+      title: `Measure ${kind}`,
+      kind,
+      content,
+    });
+    return structured(published).artifact_id;
+  }
+
+  test("an HTML document fills the stage and a Markdown document keeps 640", async ({ hub, page }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop", "the measure is asked of the desktop stage");
+    const html = await publish(hub, "html", "<!doctype html><html><body><h1>Board</h1><table><tr><td>a</td></tr></table></body></html>");
+    const md = await publish(hub, "markdown", "# Notes\n\nA paragraph of prose.");
+
+    await page.goto(`${hub.baseUrl}/#/artifacts/${html}?project=${hub.projectId}`);
+    const frame = page.locator(".shell-stage #hub-frame");
+    await expect(frame).toBeVisible();
+    const stage = await page.locator(".shell-stage .hub-viewer-doc").boundingBox();
+    const wide = await frame.boundingBox();
+    expect(wide.width, "an HTML document stayed in the 640 column").toBeGreaterThan(640);
+    // The doc box pads 16px each side, so the frame fills what the padding leaves.
+    expect(wide.width, "an HTML document did not fill the stage").toBeGreaterThanOrEqual(stage.width - 40);
+
+    await page.goto(`${hub.baseUrl}/#/artifacts/${md}?project=${hub.projectId}`);
+    await expect(frame).toHaveAttribute("data-kind", "markdown");
+    await expect(frame).toBeVisible();
+    const narrow = await frame.boundingBox();
+    expect(narrow.width, "a Markdown document outgrew the 640 measure").toBeLessThanOrEqual(640);
+  });
+});
+
 test.describe("the artifact viewer tells the truth about its comments and its lock", () => {
   test("a thread on a newer version is stamped as such and not counted against this one", async ({ hub, page }, testInfo) => {
     const session = await newSession(hub);

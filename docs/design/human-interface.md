@@ -475,9 +475,10 @@ the project and the artifacts list as links and the copy glyph after it, then
 the version control and Copy raw, each a 32px band control on a fine pointer
 and answering to a 44 by 44 target under a coarse one. A line over the
 document says whether the version is published, encrypted or being written,
-and when it was saved. The document keeps a 640 measure on the stage's left
-edge. The aside draws each thread as one card: the passage under a copper rule,
-the comment, and the later comments on the same passage as replies under it. The version control opens
+and when it was saved. A Markdown document keeps a 640 measure on the stage's
+left edge; an HTML document takes the full stage width and owns its
+measure. The aside draws each thread as one card: the passage under a copper
+rule, the comment, and the later comments on the same passage as replies under it. The version control opens
 the version sheet with whole-save history, and a version an agent is holding
 live is listed there, labelled as being written, while the stage carries a 34px
 live band above the document naming that agent, with follow or pause and the
