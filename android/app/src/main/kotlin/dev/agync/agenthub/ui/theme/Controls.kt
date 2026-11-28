@@ -283,6 +283,7 @@ fun HubField(
   description: String? = null,
   /** What the keyboard's action key does: send, search, done. */
   onAction: (() -> Unit)? = null,
+  focus: FocusRequester = remember { FocusRequester() },
 ) {
   val c = Hub.colors
   val source = remember { MutableInteractionSource() }
@@ -305,7 +306,6 @@ fun HubField(
       }
     }
   }
-  val focus = remember { FocusRequester() }
   val keyboard = LocalSoftwareKeyboardController.current
   // The field fills its box, and a tap anywhere in the box focuses it: it used to be as wide as its text.
   val field = Modifier.fillMaxWidth().focusRequester(focus).semantics { if (description != null) contentDescription = description }

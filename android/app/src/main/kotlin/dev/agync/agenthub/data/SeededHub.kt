@@ -103,7 +103,7 @@ class SeededHub(
       id = "DS5REF", kind = AskKind.Question, agent = "docs-sweep", sentence = "Which section should the API reference live under?",
       prose = "Both fit. Reference keeps it next to the CLI pages; Guides puts it beside the tutorials.",
       project = "docs-site", tool = "opencode", machine = "desktop", askedAt = ago(112),
-      answers = listOf("Reference", "Guides"), receipts = Receipts("docs-sweep", 9, null, null, null, "DS5REF"),
+      answers = listOf("Reference (recommended)", "Guides"), receipts = Receipts("docs-sweep", 9, null, null, null, "DS5REF"),
     ),
   )
 
