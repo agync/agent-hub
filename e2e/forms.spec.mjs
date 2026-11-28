@@ -51,6 +51,12 @@ const ALLOWED = [
   ".dialog-del-actions button",
   // A tab shares the width of the strip that holds it.
   ".projects-tab-btn",
+  // A question's answers are rows of one list, the pick and the fold's
+  // disclosure included, each as wide as the list, and its quick answers on a
+  // coarse pointer are the same list.
+  ".now-ans > button",
+  ".now-list button",
+  ".composer-options .composer-option",
 ];
 
 // The action rows the coarse-pointer rule is about: a dialog's or a form's

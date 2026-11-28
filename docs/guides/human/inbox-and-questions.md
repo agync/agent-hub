@@ -55,8 +55,9 @@ it, so a command is copied whole.
 
 Under the body is your answer: an approval's **Approve** and **Decline**, an
 idea's **Resolve** and **Clear**, or a question's suggested answers, numbered
-so `1`, `2` and so on press them, above its reply field. **Snooze 1h** is there
-too. One line says which item opens after you answer, and it does: answering,
+so `1`, `2` and so on press them, above its reply field. On a phone the
+answers are one list of full-width rows, ending in **Reply in my own words**.
+**Snooze 1h** is there too. One line says which item opens after you answer, and it does: answering,
 deciding or snoozing takes you straight to it, or back to Now when nothing else
 waits. Below that, the thread lists the ask and every reply on it.
 
@@ -68,11 +69,20 @@ other asks from the same session or project.
 ## Questions
 
 A question asks you something and lands as an action item. A question may
-suggest answers: they are buttons at the end of its line on Now, and above the
-composer when you open it. Pressing one sends it as the reply body, with no
+suggest answers: they sit under its sentence on Now, and above the composer
+when you open it. Pressing one sends it as the reply body, with no
 confirmation. **Reply** opens a composer under the row, and you can always
 write your own answer instead. The answer lands on the question's thread and
 closes it.
+
+An agent that has a preference ends that option with "(recommended)". The
+suffix is not shown: the option reads as its own words with a star and "rec"
+beside it, and it is the one button on Now, with the other answers folded under
+**2 other answers, or reply**. Key `1` always answers the recommendation, `2`
+to `9` answer the other options in the order the agent gave them without
+opening the fold, and `r` opens **Reply**. A question with no recommendation
+lists every answer as a row, numbered `1` upward in the agent's order. Whichever you
+press, the reply body is the option exactly as the agent wrote it.
 
 If you answer while offline, the reply is queued in the browser and sent when
 the connection returns; the queue survives a reload and is flushed in the

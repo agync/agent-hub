@@ -6,6 +6,21 @@ software release notes and the repository changelog.
 
 ## 2026-11-28
 
+### A question's recommended answer is one button, and answer 1
+
+* **Change**: [Inbox and questions](/guides/human/inbox-and-questions.md) and
+  [Human interface](/design/human-interface.md) describe a question's answers
+  on Now as one primary button for the option an agent ends with
+  "(recommended)", marked with a star and "rec", with the other answers and
+  Reply folded under a disclosure, and as a plain list of rows when no option
+  is recommended. An opened ask on a phone lists its answers as rows.
+  The pick is listed first and answered by `1`, the other options follow in the
+  agent's order.
+* **Update**: [MCP tools](/reference/mcp-tools.md) says how the interface reads
+  the suffix and that the answer sent is the option as posted, and the
+  `question_post` description and the agent skill tell agents to end the option
+  they recommend with " (recommended)".
+
 ### Now's asks open on selection
 
 * **Change**: [Human interface](/design/human-interface.md) and

@@ -31,6 +31,9 @@ export const GLYPH_PATHS = {
   overflow:
     '<g fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></g>',
   resolve: '<path d="M 5 12l5 5 9-9"/>',
+  // The agent's pick among a question's answers: a five-point star in line,
+  // drawn beside the word "rec" so the mark is never the glyph alone.
+  star: '<path d="M 12 3.5l2.6 5.4 5.9.8-4.3 4.2 1 5.9L12 17l-5.2 2.8 1-5.9L3.5 9.7l5.9-.8z"/>',
   // Three sheets laid on one another: the artifacts, every version of each.
   // The rail draws it for Artifacts and the list for its earlier tier.
   stack: '<path d="M 12 3.5l8.5 4.5-8.5 4.5L3.5 8z"/><path d="M 3.5 12l8.5 4.5 8.5-4.5"/><path d="M 3.5 16l8.5 4.5 8.5-4.5"/>',

@@ -63,8 +63,9 @@ const COMPOSERS = [
     empty: "Write a reply to send it.",
     open: async (page, hub) => {
       await page.goto(`${hub.baseUrl}/#/inbox`);
-      // A question's Reply sits at the end of its line on Now.
-      await page.locator(".now-ask").getByRole("button", { name: "Reply", exact: true }).first().click();
+      // A question's Reply is its last answer row on Now, or its one button
+      // when it suggests none.
+      await page.locator(".now-ask").getByRole("button", { name: /^Reply( in my own words)?$/ }).first().click();
     },
   },
   {

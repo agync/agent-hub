@@ -6,7 +6,7 @@
 
 import { api } from "./api.mjs";
 import { bylineOf, foldSessions, liveCountText } from "./author.mjs";
-import { esc, glyph, kindMark, kindName, main, optionsAttr, paint, projectName, questionOptions, stale } from "./dom.mjs";
+import { answerOptions, esc, glyph, kindMark, kindName, main, paint, projectName, recMark, stale } from "./dom.mjs";
 import { EMPTY_COPY, emptyStateHTML } from "./empty.mjs";
 import { formatEventSummary } from "./feed.mjs";
 import { glyphSvg } from "./glyphs.mjs";
@@ -102,6 +102,42 @@ function askReceipts(item, snoozedUntil) {
 
 const kbd = (key) => `<kbd aria-hidden="true">${esc(key)}</kbd>`;
 
+// A question's suggested answers. Each is a control that answers with the
+// option as the agent wrote it. The keys follow the order answerOptions gives:
+// the pick is 1 and the others follow in the agent's order. When the agent
+// marked a pick it is one button, the other answers and Reply are folded under
+// a disclosure, and 2 to 9 still answer a folded option without opening it.
+// With no pick every answer is a row, and Reply is the last of them.
+function answerList(item, options) {
+  const id = esc(item.event_id);
+  const summary = esc(item.summary);
+  const choose = (option, at, cls, inner) =>
+    `<button type="button" class="${cls}" data-now="choose" data-id="${id}" data-summary="${summary}" data-key="${at + 1}" data-choice="${esc(option.value)}" data-label="${esc(option.label)}">${inner}</button>`;
+  const row = (option, at) =>
+    choose(
+      option,
+      at,
+      "now-opt",
+      `<span class="now-opt-n" aria-hidden="true">${at + 1}</span><span class="now-opt-label">${esc(option.label)}</span>${kbd(at + 1)}`,
+    );
+  const reply = `<button type="button" class="now-opt now-opt-reply" data-now="reply" data-id="${id}" data-summary="${summary}" data-key="r"><span class="now-opt-n" aria-hidden="true">r</span><span class="now-opt-label">Reply in my own words</span>${kbd("r")}</button>`;
+  const pickAt = options.findIndex((option) => option.recommended);
+  if (pickAt < 0) {
+    return `<span class="now-ans"><span class="now-list" role="group" aria-label="Answers">${options.map(row).join("")}${reply}</span></span>`;
+  }
+  const rest = options.map((option, at) => (at === pickAt ? "" : row(option, at))).join("");
+  const others = options.length - 1;
+  const list = `now-fold-${esc(item.event_id)}`;
+  const pick = choose(
+    options[pickAt],
+    pickAt,
+    "now-pick",
+    `<span class="now-opt-label">${esc(options[pickAt].label)}</span>${recMark()}${kbd(pickAt + 1)}`,
+  );
+  const toggle = `<button type="button" class="now-fold" data-now="more" aria-expanded="false" aria-controls="${list}"><span>${others} other ${others === 1 ? "answer" : "answers"}, or reply</span>${glyphSvg("chevronDown", { size: 16, strokeWidth: 1.8 })}</button>`;
+  return `<span class="now-ans">${pick}${toggle}<span class="now-list" id="${list}" role="group" aria-label="Other answers" hidden>${rest}${reply}</span></span>`;
+}
+
 // The verbs at the end of an ask's line. The first is the primary, which only
 // the focused row fills. Each button names the keys that press it.
 function askActions(item, snoozedUntil) {
@@ -115,14 +151,13 @@ function askActions(item, snoozedUntil) {
   if (item.kind === "approval") {
     verbs.push(button("approve", "Approve", "1 a", "", true), button("decline", "Decline", "2"));
   } else if (item.kind === "question") {
-    const options = questionOptions(item.payload).slice(0, 9);
-    options.forEach((option, at) => {
-      verbs.push(button("choose", option, String(at + 1), ` data-choice="${esc(option)}"`, at === 0));
-    });
-    const reply = `<button type="button" class="${options.length ? "now-sec" : "now-pri"}" data-now="reply" data-id="${id}" data-summary="${summary}" data-key="${options.length ? "r" : "1 r"}"${optionsAttr(item.payload)}>Reply${kbd(options.length ? "r" : "1")}</button>`;
-    // With suggested answers Reply is a secondary, on the bottom line; with
-    // none it is the one answer and stays first.
-    (options.length ? foot : verbs).push(reply);
+    const options = answerOptions(item.payload).slice(0, 9);
+    if (options.length) verbs.push(answerList(item, options));
+    else {
+      verbs.push(
+        `<button type="button" class="now-pri" data-now="reply" data-id="${id}" data-summary="${summary}" data-key="1 r">Reply${kbd("1")}</button>`,
+      );
+    }
   } else if (item.kind === "idea") {
     verbs.push(button("resolve", "Resolve", "1 e", "", true), button("clear", "Clear", "2"));
   }
@@ -461,6 +496,14 @@ main.addEventListener("click", (event) => {
     button.firstChild.textContent = quietOpen ? "Hide" : "Show";
     return;
   }
+  if (verb === "more") {
+    // The fold opens in place and keeps the focus on its disclosure.
+    const open = button.getAttribute("aria-expanded") !== "true";
+    button.setAttribute("aria-expanded", String(open));
+    const list = document.getElementById(button.getAttribute("aria-controls") || "");
+    if (list) list.hidden = !open;
+    return;
+  }
   if (verb === "seen") work = markSeen(button);
   else if (verb === "approve") work = approve(id, summary).then(() => focusAskAt(index));
   else if (verb === "decline") work = declineApproval(id, summary).then(() => focusAskAt(index));
@@ -468,7 +511,7 @@ main.addEventListener("click", (event) => {
     next();
     work = answerWith(id, button.dataset.choice).then(async (queued) => {
       await render();
-      toast(queued ? "Queued, will send when online." : `Answered ${named(summary, id)} with \u201c${button.dataset.choice}\u201d, recorded on the feed.`);
+      toast(queued ? "Queued, will send when online." : `Answered ${named(summary, id)} with \u201c${button.dataset.label || button.dataset.choice}\u201d, recorded on the feed.`);
     });
   } else if (verb === "reply") {
     work = answer(id, button, { onSent: () => focusAskAt(index) });

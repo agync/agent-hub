@@ -264,11 +264,17 @@ three chips, All, Needs you and Since you looked, each with its count.
   the agent first and then what it wants, with the verbs at the end of the
   line: Approve and Decline, a question's suggested answers and Reply, an
   idea's Resolve and Clear. The sentence opens the item. The answers take the
-  first action line; Open and Reply are smaller secondaries on a bottom line,
+  first action line; Open is a smaller secondary on a bottom line,
   right-aligned. A question with no suggested answers keeps Reply as its
-  primary on the first line. On a desktop an ask is one line until it is
-  selected, and selecting it opens it downward: its verbs, with the primary
-  filled and a key chip on each, and the Open and Reply line under them. A
+  primary on the first line. A question's suggested answers are one block: when
+  the agent marked its pick by ending an option with "(recommended)", the pick
+  is a single button marked with a star and "rec" and answered by `1`, and the
+  other answers and Reply sit folded under "2 other answers, or reply",
+  numbered from 2 in the agent's order; with no pick, every
+  answer is a row, with Reply last. The suffix is dropped from the label and the
+  answer sent is the option as the agent wrote it. On a desktop an ask is one
+  line until it is selected, and selecting it opens it downward: its verbs, with the primary
+  filled and a key chip on each, and the Open line under them. A
   click on a row opens it and closes the one that was open, a second click
   closes it, and `j` and `k` open the row they reach. Hover only tints a row.
   On a phone the verbs are always shown. A suggested answer is the agent's own words, so
@@ -316,8 +322,9 @@ body as markdown, then the answer block and the thread.
 
 The answer block holds the verbs with their keys (Approve `a`, Decline `d`,
 Snooze 1h `s` for an approval; a question's quick answers numbered 1, 2 and so
-on above its composer) and one line naming the item that opens once this one
-is answered. Answering, deciding or snoozing opens it, so a reader works
+on above its composer, with the agent's pick first as 1; on a phone one list
+of rows with the pick tinted) and one line naming the item that opens once this
+one is answered. Answering, deciding or snoozing opens it, so a reader works
 through what needs them without going back to Now. A code block in the body
 carries the copy glyph on a row of its own above it. The thread lists the ask
 and the replies on it, each a glyph, the agent and what it said, and the time.

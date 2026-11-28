@@ -1563,6 +1563,28 @@ button.composer-send:not([disabled]):not([aria-disabled="true"]):hover {
   padding: var(--s-2) var(--s-4);
   white-space: normal; overflow-wrap: anywhere; text-align: left; line-height: 1.3;
 }
+/* Under a coarse pointer the answers are one bordered list of full-width rows
+   at the touch size: the number, the words, and the pick's mark at the right,
+   tinted. The last row is the way to answer in words. A fine pointer keeps the
+   buttons and has no such row. */
+.composer-options .composer-option.composer-own { display: none; }
+.composer-option-label { min-width: 0; }
+.composer-option .opt-mark { margin-left: var(--s-2); }
+@media (pointer: coarse) {
+  .composer-options { flex-direction: column; flex-wrap: nowrap; gap: 0; border: 1px solid var(--line-strong); border-radius: var(--r-1); }
+  .item .composer-option, .composer-option {
+    display: flex; align-items: center; justify-content: flex-start; gap: var(--s-3);
+    width: 100%; min-height: var(--tap); padding: var(--s-2) var(--s-3);
+    border: 0; border-top: 1px solid var(--line); border-radius: 0;
+  }
+  .composer-option:first-child { border-top: 0; }
+  .composer-option kbd { order: -1; width: 20px; min-width: 20px; justify-content: center; border: 0; background: transparent; color: var(--ink-3); font-family: var(--font-mono); font-size: var(--t-12); }
+  .composer-option .composer-option-label { flex: 1; }
+  .composer-option.is-pick { background: var(--action-bg); }
+  .composer-options button.composer-option.is-pick:not([disabled]):hover { background: var(--action-bg); }
+  .composer-option:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); outline: none; }
+  .composer-options .composer-option.composer-own { display: flex; color: var(--ink-2); }
+}
 .composer-error { margin: var(--s-1) 0 0; color: var(--ink); font-size: var(--t-13); }
 .composer-error[hidden] { display: none; }
 /* component: relative time */
@@ -7771,6 +7793,56 @@ dialog.dialog-project-delete {
     width: max(100%, var(--tap)); height: max(100%, var(--tap));
     transform: translate(-50%, -50%);
   }
+}
+
+/* A question's answers. The agent's pick is one button with its words at the
+   left and the mark at the right, and the other answers sit folded under a
+   disclosure. With no pick every answer is a row in one bordered list, and
+   Reply is the last row. The drawn box is the pointer's: the control size on a
+   fine pointer, the target on a coarse one. Rows and the pick answer to the
+   whole width of the answers, which a phone's line already is. */
+.now-acts:has(.now-ans) { display: flex; margin-top: var(--s-2); margin-left: 0; }
+.now-ans { display: flex; flex-direction: column; gap: var(--s-2); width: 100%; max-width: 640px; min-width: 0; }
+.now-acts .now-ans > button { width: 100%; justify-content: flex-start; text-align: left; }
+.now-acts .now-pick {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
+  border-color: var(--accent); background: var(--action-bg); color: var(--ink); font-weight: 600;
+}
+.now-acts button.now-pick:not([disabled]):hover { background: var(--action-bg); }
+.now-pick .now-opt-label { flex: 1; min-width: 0; }
+.opt-mark {
+  display: inline-flex; align-items: center; gap: var(--s-1); flex: none;
+  font: 600 var(--t-12)/1 var(--font-mono); color: var(--accent); white-space: nowrap;
+}
+.opt-mark svg { flex: none; }
+.now-acts .now-fold {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s-3);
+  border-color: transparent; padding-inline: var(--s-1) var(--s-2); color: var(--ink-2);
+}
+.now-fold > span { flex: 1; text-align: left; }
+.now-fold svg { flex: none; color: var(--ink-3); }
+.now-fold[aria-expanded="true"] svg { transform: rotate(180deg); }
+.now-list { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line-strong); border-radius: var(--r-1); }
+.now-list[hidden] { display: none; }
+.now-acts .now-list button.now-opt {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--s-2);
+  width: 100%; border: 0; border-top: 1px solid var(--line); border-radius: 0;
+  padding: var(--s-1) var(--s-3); text-align: left;
+}
+.now-acts .now-list button.now-opt:first-child { border-top: 0; }
+.now-acts .now-list button.now-opt:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); outline: none; }
+.now-opt-reply { color: var(--ink-2); }
+.now-opt-n { display: none; font: 400 var(--t-12)/1 var(--font-mono); color: var(--ink-3); text-align: center; }
+.now-ans kbd { justify-self: end; }
+/* The number names the answer's place where no key is drawn: under a coarse
+   pointer and on a phone's width, where the chips are not. */
+@media (pointer: coarse), (max-width: 719px) {
+  .now-opt-n { display: block; }
+  .now-acts .now-list button.now-opt { grid-template-columns: 20px minmax(0, 1fr) auto; }
+  .now-pick kbd { display: none; }
+}
+@media (pointer: coarse) {
+  .now-acts .now-ans > button, .now-acts .now-list button.now-opt { min-height: var(--tap); font-size: var(--t-15); }
 }
 
 /* The selected row sinks to the sunken ground with a copper edge, run out to

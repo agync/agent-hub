@@ -128,6 +128,37 @@ export function questionOptions(payload) {
   return options.filter((option) => typeof option === "string" && option.trim() !== "");
 }
 
+const RECOMMENDED_SUFFIX = /\s*\(recommended\)\s*$/i;
+
+// The answers a question offers, each as the value that is sent and the label
+// that is shown. Agents mark their pick by ending an option with
+// "(recommended)", which the hub stores as part of the text; the label drops
+// it and the mark takes its place. The hub's payload has no field for the
+// pick, so the suffix is the signal. The suffix is dropped from every label
+// that carries it, and only the first such option is the recommendation. The
+// pick comes first, so it is answer 1 wherever answers are numbered, and the
+// other options follow in the order the agent gave them. The value stays the
+// text as written, since the agent compares the answer with the options it
+// sent.
+export function answerOptions(payload) {
+  let found = false;
+  const options = questionOptions(payload).map((value) => {
+    const marked = RECOMMENDED_SUFFIX.test(value);
+    const recommended = marked && !found;
+    if (recommended) found = true;
+    const label = marked ? value.replace(RECOMMENDED_SUFFIX, "") : value;
+    return { value, label: label || value.trim(), recommended };
+  });
+  const pick = options.findIndex((option) => option.recommended);
+  return pick > 0 ? [options[pick], ...options.slice(0, pick), ...options.slice(pick + 1)] : options;
+}
+
+// The pick's mark: a star and "rec" drawn, "Recommended" spoken, so the meaning
+// is not carried by the glyph or the colour. Whoever draws it puts it after
+// the label, inside the control that answers.
+export const recMark = () =>
+  `<span class="opt-mark" aria-hidden="true">${glyphSvg("star", { size: 14, strokeWidth: 1.8 })}rec</span><span class="sr-only"> Recommended</span>`;
+
 // The options carried on a Reply control, for the composer it opens. The
 // attribute is absent when there is nothing to offer.
 export const optionsAttr = (payload) => {
