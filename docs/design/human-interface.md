@@ -266,11 +266,12 @@ three chips, All, Needs you and Since you looked, each with its count.
   idea's Resolve and Clear. The sentence opens the item. The answers take the
   first action line; Open and Reply are smaller secondaries on a bottom line,
   right-aligned. A question with no suggested answers keeps Reply as its
-  primary on the first line. On a desktop only the selected row shows its
-  verbs, with the primary filled and a key chip on each; the row under the
-  pointer or holding focus shows them as outlines with no chips, and the rest
-  show none, so a row keeps its height whichever is selected. On a phone
-  the verbs are always shown. A suggested answer is the agent's own words, so
+  primary on the first line. On a desktop an ask is one line until it is
+  selected, and selecting it opens it downward: its verbs, with the primary
+  filled and a key chip on each, and the Open and Reply line under them. A
+  click on a row opens it and closes the one that was open, a second click
+  closes it, and `j` and `k` open the row they reach. Hover only tints a row.
+  On a phone the verbs are always shown. A suggested answer is the agent's own words, so
   a long one wraps onto further lines inside the column rather than running
   past the screen's edge. The control row names the move and open keys once. Once an
   ask is answered the selection moves to the next. An ask
@@ -279,7 +280,10 @@ three chips, All, Needs you and Since you looked, each with its count.
   and is not counted in the badge.
 - **Receipts** sit beside each row in a margin on a wide stage, level with the
   row: the event id, the session the ask came from, the artifact it points at
-  and its deadline, each id a link to what it names. On a narrow stage and on a
+  and its deadline, each id a link to what it names. On a desktop an
+  unselected ask shows only the receipt's first line and its deadline; the
+  rest opens with the row. The opening line's margin
+  lists the first three live sessions and links the rest to Sessions. On a narrow stage and on a
   phone they are one mono line under the sentence.
 - **Since you looked** is what is above each project's read cursor, and
   finished work still unread, grouped by project. Mark seen moves every cursor
@@ -292,7 +296,7 @@ three chips, All, Needs you and Since you looked, each with its count.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/screens/now-desktop-dark.png">
-  <img src="../assets/screens/now-desktop-light.png" alt="Now at desktop width: the opening line, what needs you with each ask's verbs, and the receipts in the margin.">
+  <img src="../assets/screens/now-desktop-light.png" alt="Now at desktop width: the opening line, what needs you with the selected ask open, and the receipts in the margin.">
 </picture>
 
 <picture>

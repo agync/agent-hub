@@ -456,12 +456,24 @@ verb beside a field remains the defect the label rule came from.
 - Lists are flat rows, edge to edge under a hairline, with Now's row as the
   model. A card means "this is a summary"; the storage summary is one, and no
   list is.
-- On a fine pointer at a desktop width an ask shows its verbs only on the
-  selected row, on the row under the pointer (as outlines, with no key chips)
-  and on a row that holds focus. The rest are `visibility: hidden`, so a row is
-  the same height whichever is selected and an unselected row reads as the
-  sentence and its time. Under a coarse pointer or on a phone the verbs are
-  always shown.
+- On a fine pointer at a desktop width an ask row is one line until it is
+  selected: the glyph, the sentence and its time, with the first line of its
+  receipt beside it in the margin, what it is and where, and its deadline
+  under that when it has one, so no urgency is folded away; on a stage under
+  940, where receipts are a line under the sentence, only a deadline stays.
+  Its verbs, its foot and the rest of its receipt take no space. Selection opens it:
+  a click on the row's own ground selects and opens it and closes the row
+  that was open, a click on the open row closes it and leaves nothing
+  selected, and focus stays on it so `j` and `k` move on from there. A
+  double-click or a drag that selects the row's words changes nothing. `j`
+  and `k` open the row they reach, Tab into a row selects it, and when the
+  selected ask leaves the stream its place goes to the row that took it, or
+  the one before it at the end, never to the top. The sentence's link still opens the item. The open grows downward, so
+  the rows above it do not move. The verbs of a row the reader opens fade in
+  over 120ms, with no fade under reduced motion, and a paint that selects a
+  row draws it open at once; the stage scrolls only as far as it takes to show the
+  opened row's verbs. A phone's tap never scrolls. Hover only tints a row. Under a coarse pointer or on a
+  phone the verbs are always shown.
 - An ask on Now is its sentence, which is the link that opens the item, then
   two lines: the answers (a question's suggested answers, Approve and Decline,
   Resolve and Clear) on the first, and Open and Reply on a bottom line,
@@ -821,9 +833,9 @@ Projects register, Members and access, Connect, and the knowledge base.
     right-aligned, at the compact control size. A question with no suggested
     answers keeps Reply as its primary on the first line, and only Open is on
     the bottom line. Only the selected row fills its primary and names its keys
-    on key chips; every other row's verbs are outlines with no chip, though
-    the chip's width is held, so no row changes height or rewraps when the
-    selection moves. Under a coarse pointer the two lines are 16px apart so
+    on key chips; every other row's verbs are outlines with no chip. On a fine
+    pointer at a desktop width only the selected row draws its verbs at all,
+    as the list rules above say. Under a coarse pointer the two lines are 16px apart so
     the 44px hit areas do not overlap. Approve and
     Decline ask in the decision dialog, as everywhere; a suggested answer sends
     at once, as a quick answer does. Once an ask is answered it leaves the
@@ -855,9 +867,20 @@ Projects register, Members and access, Connect, and the knowledge base.
     live sessions and their subagents, as its rows show them ("2 live
     sessions, 1 subagent"; the opening line says "Two sessions are working, with
     one subagent." when nothing waits), says "Could not list live sessions." in ink when the
-    hub would not list them, and lists them across projects, each a session in 600 over
-    its project and who is in it, with a session's subagents folded into
-    "+3 subagents"; it shows six and says how many more. It carries no age,
+    hub would not list them, and lists them across projects, one line each: the session in
+    600, then its project and its agents in mono `--ink-3`, with its
+    subagents counted as "+3" ("docs-sweep  Checks · opencode +2"). The
+    machines are left to the Sessions screen. A line too long for the margin
+    ends in an ellipsis and carries its whole text as its title. It shows
+    three, and the count line links the rest to Sessions as "3 more" on its
+    right, with no link when three or fewer are live. The node line sits on
+    the label's line, on its right, so the block is the label, the count and
+    one line per session. A margin block does not
+    stretch its row: Working now runs on beside the tier line under the
+    opening line, whose margin is empty, and stops at least `--s-6` above the
+    first receipt so the two do not read as one list. With three sessions and
+    more beside a two-line summary the opening row is still the summary's own
+    height. It carries no age,
     because the sessions list does not. An ask's row also keeps its verbs when it can wait, where the
     handoff shows only Open, so a snoozed or far-off ask is still answered in
     place.

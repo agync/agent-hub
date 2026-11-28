@@ -20,7 +20,7 @@ The pages under [Guides](/guides/index.md) explain what each screen does.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screens/now-desktop-dark.png">
-  <img src="assets/screens/now-desktop-light.png" alt="Now: the opening line, what needs you with each ask's verbs, and the receipts in the margin.">
+  <img src="assets/screens/now-desktop-light.png" alt="Now: the opening line, what needs you with the selected ask open, and the receipts in the margin.">
 </picture>
 
 ### Now, phone

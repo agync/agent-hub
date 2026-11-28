@@ -14,8 +14,9 @@ test("a waiting approval with a deadline says what it will do", async ({ hub, pa
   const row = page.locator(".now-ask", { hasText: secondApproval });
   await expect(row).toContainText(WORDS);
 
-  // An unselected ask shows its verbs under the pointer.
-  await row.hover();
+  // On a desktop an ask shows its verbs once it is selected; a phone always
+  // shows them.
+  if ((await row.getAttribute("tabindex")) !== "0") await row.click({ position: { x: 2, y: 2 } });
   await row.getByRole("link", { name: "Open", exact: true }).click();
   await expect(page.getByRole("article")).toContainText(WORDS);
 });

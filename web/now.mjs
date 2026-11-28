@@ -5,13 +5,13 @@
 // response, so painting the screen is one request however much it shows.
 
 import { api } from "./api.mjs";
-import { bylineOf, foldSessions, liveCountText, participantsText } from "./author.mjs";
+import { bylineOf, foldSessions, liveCountText } from "./author.mjs";
 import { esc, glyph, kindMark, kindName, main, optionsAttr, paint, projectName, questionOptions, stale } from "./dom.mjs";
 import { EMPTY_COPY, emptyStateHTML } from "./empty.mjs";
 import { formatEventSummary } from "./feed.mjs";
 import { glyphSvg } from "./glyphs.mjs";
 import { actOnIdea, answer, answerWith, approve, declineApproval, named } from "./inbox.mjs";
-import { registerScreen } from "./keys.mjs";
+import { clearSelection, registerScreen, selectRow } from "./keys.mjs";
 import {
   askSentenceHTML,
   endingLine,
@@ -278,35 +278,55 @@ function headerMeta(oldest) {
     .join(" · ");
 }
 
-const LIVE_SHOWN = 6;
+// The margin beside the opening line names three, each on one line, so the
+// list sits beside the line without stretching its row, and the rest are a
+// link to Sessions.
+const LIVE_SHOWN = 3;
 
-// The sessions working now, across projects, children folded under their
-// parent: the session in 600, then its project and who is in it as receipts.
-function liveSessionsHTML(sessions) {
-  const folded = foldSessions(sessions, { live: true });
-  if (!folded.length) return "";
-  const rows = folded.slice(0, LIVE_SHOWN).map(({ session, folded: more }) => {
-    const project = session.project_display_name || session.project_id || "";
-    const who = participantsText(session.participants);
-    const meta = [project, who, more].filter(Boolean).join(" · ");
-    const href = `#/projects/${encodeURIComponent(session.project_id)}/sessions?id=${encodeURIComponent(session.id)}`;
-    return `<li class="now-live-row"><a class="now-live-name" href="${esc(href)}">${esc(session.session_name || session.id)}</a><span class="now-live-meta mono">${esc(meta)}</span></li>`;
-  });
-  const left = folded.length - rows.length;
-  const rest = left > 0 ? `<li class="now-live-more">and ${left} more</li>` : "";
-  return `<ul class="now-live" aria-label="Live sessions">${rows.join("")}${rest}</ul>`;
+// The agents in a session, each named once. The machines they run on are the
+// Sessions screen's to show.
+function agentsIn(participants) {
+  const agents = [];
+  for (const p of participants || []) {
+    const agent = p && !p.left_at && typeof p.agent === "string" ? p.agent : "";
+    if (agent && !agents.includes(agent)) agents.push(agent);
+  }
+  return agents.join(", ");
 }
 
+// The sessions working now, across projects, children folded under their
+// parent: one line each, the session in 600, then its project and its agents
+// in mono, and its subagents as a count. A line too long for the margin ends
+// in an ellipsis and carries its whole text as its title.
+function liveSessionsHTML(folded) {
+  if (!folded.length) return "";
+  const rows = folded.slice(0, LIVE_SHOWN).map(({ session, children }) => {
+    const project = session.project_display_name || session.project_id || "";
+    const meta = [[project, agentsIn(session.participants)].filter(Boolean).join(" · "), children.length ? `+${children.length}` : ""]
+      .filter(Boolean)
+      .join(" ");
+    const name = session.session_name || session.id;
+    const href = `#/projects/${encodeURIComponent(session.project_id)}/sessions?id=${encodeURIComponent(session.id)}`;
+    return `<li class="now-live-row" title="${esc([name, meta].filter(Boolean).join("  "))}"><a class="now-live-name" href="${esc(href)}">${esc(name)}</a><span class="now-live-meta mono">${esc(meta)}</span></li>`;
+  });
+  return `<ul class="now-live" aria-label="Live sessions">${rows.join("")}</ul>`;
+}
+
+// The block is three lines and the sessions: its label with the node on the
+// same line, the count with the link to the rest, and one line per session,
+// so it sits beside the opening line without stretching its row.
 function introMargin(data, live) {
   const node = [data.node?.host, data.node?.mode].filter((part) => typeof part === "string" && part);
+  const label = `<p class="now-mar-head"><span class="section-label now-mar-label">Working now</span>${
+    node.length ? `<span class="now-node">${esc(node.join(" · "))}</span>` : ""
+  }</p>`;
   // The head counts what the rows below it show. A hub that would not list its
   // sessions says so, in ink: an empty list and a failed one are not the same.
-  const head = live
-    ? `<p class="now-who">${esc(liveCountText(live))}</p>${liveSessionsHTML(live)}`
-    : `<p class="now-who">Could not list live sessions.</p>`;
-  return `<span class="section-label now-mar-label">Working now</span>
-    ${head}
-    ${node.length ? `<p class="now-node">${esc(node.join(" · "))}</p>` : ""}`;
+  if (!live) return `${label}<p class="now-who">Could not list live sessions.</p>`;
+  const folded = foldSessions(live, { live: true });
+  const left = folded.length - Math.min(folded.length, LIVE_SHOWN);
+  const rest = left > 0 ? `<a class="now-live-more" href="#/sessions">${left} more</a>` : "";
+  return `${label}<p class="now-who"><span>${esc(liveCountText(live))}</span>${rest}</p>${liveSessionsHTML(folded)}`;
 }
 
 export async function now(gen) {
@@ -472,7 +492,49 @@ main.addEventListener("click", (event) => {
   if (work) work.catch(failed);
 });
 
+// A click on an ask's own ground selects it, which opens it, and on a fine
+// pointer at a desktop width a click on the row already open closes it. A
+// phone shows every row's verbs, so there is nothing there to close. The
+// sentence's link, the verbs and the receipts keep their own clicks. Whether
+// the row was open is read when the press starts, since the focus the press
+// gives a row selects it before the click lands.
+const compact = () => window.matchMedia("(pointer: fine) and (min-width: 720px)").matches;
+let pressed = null;
+
+main.addEventListener("pointerdown", (event) => {
+  const row = /** @type {HTMLElement} */ (/** @type {HTMLElement} */ (event.target).closest?.(".now-ask"));
+  pressed = row ? { row, open: row.tabIndex === 0 } : null;
+});
+// A press that ends anywhere is forgotten once its click has had its turn.
+document.addEventListener("pointerup", () => setTimeout(() => (pressed = null)));
+document.addEventListener("pointercancel", () => (pressed = null));
+
+main.addEventListener("click", (event) => {
+  const target = /** @type {HTMLElement} */ (event.target);
+  const row = /** @type {HTMLElement} */ (target.closest?.(".now-ask"));
+  if (!row || target.closest("a, button, input, textarea, select, label")) return;
+  // A double-click and a drag that selects the row's words are reading, not
+  // choosing, so they leave the row as it was.
+  if (event.detail > 1 || !window.getSelection()?.isCollapsed) return;
+  if (pressed?.row === row && pressed.open && compact()) clearSelection(row);
+  else selectRow(row);
+  pressed = null;
+});
+
+// Opening a row grows it downward, so the rows above stay where they are and,
+// on a fine pointer at a desktop width, the stage scrolls only as far as it
+// takes to show the opened row's verbs. A phone's rows do not open, so a tap
+// leaves the stream where it is. The row is marked as the reader's choice,
+// which is what fades its verbs in.
+function reveal(row) {
+  row.classList.add("is-chosen");
+  if (!compact()) return false;
+  row.scrollIntoView({ block: "nearest" });
+  return true;
+}
+
 // The rows the selection moves through: every ask and event row the reader can
 // see, so a folded quiet tier is skipped.
-registerScreen("home", { rows: ".now-row:not(.now-quiet[hidden] .now-row)" });
-registerScreen("inbox", { rows: ".now-row:not(.now-quiet[hidden] .now-row)" });
+const ROWS = ".now-row:not(.now-quiet[hidden] .now-row)";
+registerScreen("home", { rows: ROWS, onSelect: reveal, keepPlace: true });
+registerScreen("inbox", { rows: ROWS, onSelect: reveal, keepPlace: true });

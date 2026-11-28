@@ -64,13 +64,24 @@ let selected = "";
 // Whether the reader's own focus is on the selection, so a repaint knows
 // whether to take focus back or only to remember where it was.
 let following = false;
+// Whether the reader closed the selected row, so a repaint leaves the screen
+// with no row selected rather than selecting the first again, and which row
+// they closed, so focus and the keys stay with it.
+let cleared = false;
+let closed = "";
+// Where the selected row sat, so a repaint that takes it away selects the
+// row that took its place.
+let selectedAt = 0;
 let wantSearch = false;
 let installed = false;
 let panel = null;
 const panes = [];
 
 // A screen that wants rows the default selector does not find registers its
-// own entry. Anything else about the map stays the map's.
+// own entry. Anything else about the map stays the map's. A screen that names
+// `onSelect` is handed the row the reader selects before focus moves to it,
+// and returns true when it scrolled the row itself. A screen that names
+// `keepPlace` hands a removed row's place to its neighbour on a repaint.
 export function registerScreen(name, config) {
   screens[name] = { rows: ".row", ...config };
 }
@@ -121,22 +132,62 @@ function place(list, index, focus) {
   });
   current = screenName();
   selected = identify(list[index], index);
+  selectedAt = index;
+  cleared = false;
   if (!focus) return;
   following = true;
   list[index].focus();
 }
 
+// The reader chose a row: it is selected, and the screen is told before focus
+// moves, so what selecting opens is drawn as the reader's doing, and a screen
+// that scrolls the row itself keeps focus from scrolling it first.
+function chose(list, index, focus) {
+  place(list, index, false);
+  const scrolled = Boolean(config()?.onSelect?.(list[index]));
+  if (!focus) return;
+  following = true;
+  list[index].focus({ preventScroll: scrolled });
+}
+
+// Select the row the reader pointed at, as a screen's own click handler asks.
+export function selectRow(row) {
+  const list = rows();
+  const index = list.indexOf(row);
+  if (index >= 0) chose(list, index, false);
+}
+
+// Close the selection: no row is selected, so a key that acts on the selected
+// row acts on nothing until j or k selects one again.
+export function clearSelection(row) {
+  const list = rows();
+  for (const each of list) each.tabIndex = -1;
+  const at = list.indexOf(row);
+  closed = at >= 0 ? identify(row, at) : "";
+  selected = "";
+  cleared = true;
+}
+
 function move(step) {
   const list = rows();
   if (!list.length) return;
-  const at = list.findIndex((row) => row.tabIndex === 0);
+  let at = list.findIndex((row) => row.tabIndex === 0);
+  // With the selection closed, the keys move on from the row that holds focus.
+  if (at < 0) {
+    const held = document.activeElement?.closest?.(config()?.rows || ".row");
+    const from = held ? list.indexOf(held) : -1;
+    if (from >= 0) {
+      chose(list, Math.min(list.length - 1, Math.max(0, from + step)), true);
+      return;
+    }
+  }
   const next =
     at < 0
       ? step > 0
         ? 0
         : list.length - 1
       : Math.min(list.length - 1, Math.max(0, at + step));
-  place(list, next, true);
+  chose(list, next, true);
 }
 
 // A field the screen keeps out of the layout cannot be focused: `.focus()` on it
@@ -331,10 +382,17 @@ function repainted() {
     current = name;
     selected = "";
     following = false;
+    cleared = false;
   }
   if (!screens[name]) return;
   const list = rows();
   if (!list.length) return;
+  if (cleared) {
+    for (const row of list) row.tabIndex = -1;
+    const at = list.findIndex((row, index) => identify(row, index) === closed);
+    if (following && at >= 0) requestAnimationFrame(() => list[at].focus({ preventScroll: true }));
+    return;
+  }
   // A painted list is one stop in the tab ring, on its first row, so a reader
   // who has never pressed `j` can still walk into it. It takes no focus: it is
   // where the ring enters the list, not a selection the reader made.
@@ -344,8 +402,17 @@ function repainted() {
   }
   const at = list.findIndex((row, index) => identify(row, index) === selected);
   if (at < 0) {
-    // The remembered row is not in this list (another project's, or pruned),
-    // so the list gets its way in back rather than none at all.
+    // A screen that keeps its place hands a removed row's selection to the
+    // row now in its place, or the one before it at the end, so nothing above
+    // moves. Elsewhere the remembered row is another list's, or pruned, and
+    // the list gets its way in back rather than none at all.
+    if (screens[name].keepPlace) {
+      const next = Math.min(selectedAt, list.length - 1);
+      const take = following;
+      place(list, next, false);
+      if (take) requestAnimationFrame(() => list[next].focus({ preventScroll: true }));
+      return;
+    }
     selected = "";
     following = false;
     place(list, 0, false);
@@ -374,9 +441,8 @@ function onFocusIn(event) {
   if (event.target !== row && !event.target.matches?.(":focus-visible")) return;
   const list = rows();
   const index = list.indexOf(row);
-  if (index >= 0) {
-    place(list, index, false);
-  }
+  if (index >= 0 && row.tabIndex !== 0) chose(list, index, false);
+  else if (index >= 0) place(list, index, false);
 }
 
 export function installKeys() {

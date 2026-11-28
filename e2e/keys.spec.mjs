@@ -1,9 +1,9 @@
 // The single-key shortcuts and where they are named. A key is drawn on a
 // control only where pressing it now would act: on Now the verbs show on the
-// selected ask, with their keys, and on a hovered or focused ask without
-// them, because the map presses the selected row and no other; a screen's own
-// hints appear only when the screen has something for the keys to act on. Each check presses the key as well as looking for the
-// chip, so a hint that lies fails here.
+// selected ask alone, with their keys, because the map presses the selected
+// row and no other; a screen's own hints appear only when the screen has
+// something for the keys to act on. Each check presses the key as well as
+// looking for the chip, so a hint that lies fails here.
 
 import { expect } from "@playwright/test";
 import { BODY, open, test } from "./app.mjs";
@@ -20,8 +20,9 @@ const selected = (page) => page.locator('.now-ask[tabindex="0"]');
 // as a promise.
 const chips = (row) => row.locator(".now-acts kbd");
 
+// Clicking the selected row closes it, so a row already selected is left alone.
 async function select(page, row) {
-  await row.click({ position: { x: 2, y: 2 } });
+  if ((await row.getAttribute("tabindex")) !== "0") await row.click({ position: { x: 2, y: 2 } });
   await expect(row).toHaveAttribute("tabindex", "0");
 }
 
@@ -64,29 +65,6 @@ test.describe("Now shows an ask's verbs on the selected row", () => {
     }
   });
 
-  test("hovering an unselected ask shows its verbs as outlines with no keys", async ({ hub, page }) => {
-    const first = await questionOf(hub, "keys hover one");
-    const second = await questionOf(hub, "keys hover two");
-    try {
-      await open(page, hub, "#/inbox", "");
-      const one = ask(page, "keys hover one");
-      const two = ask(page, "keys hover two");
-      await select(page, one);
-      await page.mouse.move(4, 600);
-      await expect(two.getByRole("button", { name: "Ship it" })).toBeHidden();
-      await two.hover({ position: { x: 40, y: 4 } });
-      await expect(two.getByRole("button", { name: "Ship it" })).toBeVisible();
-      await expect(two.getByRole("link", { name: "Open", exact: true })).toBeVisible();
-      await expect(chips(two).filter({ visible: true })).toHaveCount(0);
-      await expect(two).not.toHaveAttribute("tabindex", "0");
-      const fill = await two.getByRole("button", { name: "Ship it" }).evaluate((el) => getComputedStyle(el).backgroundColor);
-      const filled = await one.getByRole("button", { name: "Ship it" }).evaluate((el) => getComputedStyle(el).backgroundColor);
-      expect(fill, "a hovered row filled its primary").not.toBe(filled);
-    } finally {
-      await settleAll(hub, [first, second]);
-    }
-  });
-
   test("tabbing into a row's buttons keeps its verbs shown", async ({ hub, page }) => {
     const first = await questionOf(hub, "keys tab one");
     try {
@@ -107,7 +85,7 @@ test.describe("Now shows an ask's verbs on the selected row", () => {
     }
   });
 
-  test("moving the selection never changes a row's height, and no row carries a line of keys", async ({ hub, page }) => {
+  test("moving the selection closes the row it left to one line, and no row carries a line of keys", async ({ hub, page }) => {
     const first = await questionOf(hub, "keys steady one");
     const second = await questionOf(hub, "keys steady two");
     try {
@@ -117,22 +95,20 @@ test.describe("Now shows an ask's verbs on the selected row", () => {
       await select(page, one);
       await page.mouse.move(4, 600);
       const heights = async () => [(await one.boundingBox()).height, (await two.boundingBox()).height];
-      const before = await heights();
+      const [opened, shut] = await heights();
       await select(page, two);
       await page.mouse.move(4, 600);
       await expect(chips(one).filter({ visible: true })).toHaveCount(0);
-      expect(await heights(), "moving the selection changed a row's height").toEqual(before);
+      expect(await heights(), "the selection did not trade the two rows' heights").toEqual([shut, opened]);
       await expect(page.locator(".now-keys")).toHaveCount(0);
     } finally {
       await settleAll(hub, [first, second]);
     }
   });
 
-  test("a choice set that nearly wraps keeps every row's height whichever row is selected", async ({ hub, page }) => {
-    // The chips take width only on the selected row, so a set that fills its
-    // line to within a chip's width is the one that would rewrap on selection.
-    // Sweeping the first label's length by less than the chips' width puts one
-    // set inside that window whatever the column's width is.
+  test("an unselected row keeps its height whichever row is selected", async ({ hub, page }) => {
+    // The chips take width only on the selected row, and only the selected row
+    // draws its verbs, so moving the selection changes no other row.
     const ids = [];
     for (let n = 0; n <= 40; n += 4) {
       ids.push(await questionOf(hub, `keys wrap ${String(n).padStart(2, "0")}`, [`Choice ${"a".repeat(n)}`, "Second choice", "Third"]));
@@ -148,7 +124,9 @@ test.describe("Now shows an ask's verbs on the selected row", () => {
       for (let at = 1; at < ids.length; at += 1) {
         await select(page, rows.nth(at));
         await page.mouse.move(4, 600);
-        expect(await heights(), `selecting row ${at} changed a row's height`).toEqual(base);
+        const now = await heights();
+        const others = (list) => list.filter((_, i) => i !== 0 && i !== at);
+        expect(others(now), `selecting row ${at} changed another row's height`).toEqual(others(base));
       }
     } finally {
       await settleAll(hub, ids);
