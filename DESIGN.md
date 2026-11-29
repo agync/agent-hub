@@ -1495,7 +1495,9 @@ Where it is silent, the web app's rule holds.
 | Frame | Material's: a bottom bar of Now, Projects, Artifacts, Hub, a large top bar whose title keeps its left edge when it collapses, sheets, predictive back, edge to edge. From 840 dp wide the bar becomes a 96 dp rail and Now becomes list and detail. |
 | Verbs | Shown on every row, not only the selected one. |
 | Answers | A question's suggested answers follow the web's rule. An option ending in "(recommended)" is drawn without it and marked with a line star and "rec", named "Recommended" to TalkBack, and the answer sent is the option as written. On Now the pick is one full-width button with the others and "Reply in my own words" folded under "N other answers, or reply" (collapsed, `stateDescription` Expanded or Collapsed); with no pick every answer is a row. An opened ask lists every answer as rows of 48 dp, the pick first and tinted, the others in the agent's order, above the reply field; the Reply row moves focus to that field. The pick is answer 1 and the folded rows are numbered from 2. |
-| Snooze | Per device, and it says so: "Snooze 1h on this phone", "on this tablet". It is never sent to the hub. |
+| Now | The steady list. Asks that need you sit in three groups, Due today (deadline today, soonest first), Quick (a question with a recommended answer and a body that fits one screen) and Needs reading (everything else), oldest first inside each. The order is fixed when Now opens and holds while you work: an answered row keeps its place and its height and says "Sent: <answer> · <time>", an ask put off with Later stays put and says so, and an ask that arrives waits under a line, "1 new ask arrived", until Show. The order is put together again only on Show, on pull to refresh, and on coming back to Now after leaving it (a rotation or another app is not leaving). Seven rows show before "Show N more". The lede counts what needs you and says the order holds; with only Needs reading asks left and something answered it says "You can stop here"; empty, it states the ordering rule. The list is the one surface on a phone: a tablet shows the ask in its pane and has no sheet. |
+| Quick sheet | A tap on a question or an approval opens it in place, in a bottom sheet over the list, which stays where it was: where it is from, kind and deadline in words, the question, "Why you see this" (or "If you do nothing: ..." when the ask carries what happens at its deadline; never empty), the rest of the body, then the answers as in an opened ask. Tapping an answer sends it, an approval shows Approve and Decline, and the fingerprint opt-in applies. A Later link and an Open link close the dock. The sheet closes by swiping its handle down, the back gesture or a tap on the scrim, without answering. A joining request or an idea opens its item. |
+| Later | Per device, and it says so: "Later on this phone", "on this tablet". Three times, In 1 hour (the default), This evening and Tomorrow morning; a time after the ask's deadline says "after it declines itself" and is not the default. It is never sent to the hub, other devices still show the ask and the agent keeps waiting. |
 | Focus | A 2 dp copper ring, 2 dp outside the control, for keyboard and D-pad focus only. |
 | Motion | Nothing moves that does not have to. The pairing wait is a ring with words; it fades slowly while the phone waits and holds still under reduced motion. |
 | Pairing | Tendril's: a picture code or a typed code, a check string compared on both screens, a device identity per phone that the hub can revoke. The app holds no key and picks no route. "via LAN" and its kin appear as information, and only when Tendril says how it connected. |
@@ -1522,7 +1524,13 @@ system font, since a widget cannot carry IBM Plex, and open the app instead of
 deciding: a decision stays where the blast radius is shown. A phone is refused
 the operator's controls, so the app shows no Add member, token, grant or new
 project control, and a web-app link only when the hub has told the phone its
-web address.
+web address. The steady list keeps Approve and Decline on an approval's row,
+where the handoff draws Approve and Open, since a decline needs no note to be
+sent; Open is in the quick sheet. The quick sheet sends on a tap of an answer
+and has no Send button, because there is no selection to send: the dock's Send
+belongs to the focus run. The handoff's 5 second undo and the "N answered" fold
+at the foot of the list are not built; an answered row stays in place until
+Now is left and reopened.
 
 ## Where the design source lives
 

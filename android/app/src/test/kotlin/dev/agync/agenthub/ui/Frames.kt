@@ -38,6 +38,17 @@ import dev.agync.agenthub.viewmodel.SearchViewModel
 import dev.agync.agenthub.viewmodel.ProjectsViewModel
 import dev.agync.agenthub.viewmodel.SessionViewModel
 import dev.agync.agenthub.viewmodel.ViewerViewModel
+import dev.agync.agenthub.model.AskKind
+import dev.agync.agenthub.model.NowBuilder
+import dev.agync.agenthub.model.RowState
+import dev.agync.agenthub.model.Sent
+import dev.agync.agenthub.model.SteadyGroup
+import dev.agync.agenthub.model.SteadyHold
+import dev.agync.agenthub.model.SteadyList
+import dev.agync.agenthub.ui.screens.QuickSheet
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import kotlinx.coroutines.runBlocking
 
 /** One board frame: how to draw it and the device it is drawn on. */
@@ -51,7 +62,7 @@ object Frames {
   val names =
     listOf(
       "pair-welcome", "pair-scan", "pair-confirm", "pair-sas", "pair-sas-slow", "pair-confirmed", "pair-refused", "pair-ran-out", "pair-notify", "pair-manual", "pair-code-failed", "pair-camera-denied", "pair-notify-denied",
-      "pair-too-old", "home", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
+      "pair-too-old", "home", "home-top", "home-steady", "home-steady-200", "home-held", "home-new", "home-done", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
       "item-question", "item-question-rec", "item-approval", "item-enrol", "item-queued", "item-refused", "item-resolved",
       "projects", "project-feed", "project-sessions", "session", "artifacts", "artifact-viewer", "artifact-locked",
       "hub", "member", "settings", "storage-prune", "tablet", "nav-200", "search",
@@ -60,6 +71,21 @@ object Frames {
   private fun rigLoaded(): Fixtures.Rig = Fixtures.rig().also { runBlocking { it.repo.refresh() } }
 
   private fun nowVm(rig: Fixtures.Rig) = NowViewModel(rig.repo, Fixtures.fmt(), rig.clock)
+
+  /** The loaded Now the person sees, built the way the screen builds it: a fresh view model starts as Loading until something collects it. */
+  private fun loadedUi(rig: Fixtures.Rig, vm: NowViewModel) =
+    vm.ui.value.copy(kind = NowScreenKind.Content, meta = "Tue 24 Nov · 2 live · synced 14:32", lastVia = "LAN")
+
+  /** Now with the steady list in [hold]'s order, built the way the view model builds it. */
+  private fun steadyUi(rig: Fixtures.Rig, hold: SteadyHold? = null, sent: Map<String, Sent> = emptyMap()): dev.agync.agenthub.viewmodel.NowUi {
+    val state = rig.repo.state.value
+    return nowVm(rig).ui.value.copy(
+      kind = NowScreenKind.Content, meta = "Tue 24 Nov · 2 live · synced 14:32", lastVia = "LAN",
+      model = NowBuilder.build(state, Fixtures.now, fmt), steady = SteadyList.arrange(hold, state, Fixtures.now, fmt.zone, sent).view,
+    )
+  }
+
+  private fun opened(rig: Fixtures.Rig) = SteadyList.arrange(null, rig.repo.state.value, Fixtures.now, fmt.zone, emptyMap())
 
   private fun itemVm(rig: Fixtures.Rig, id: String) = ItemViewModel(rig.repo, id, Fixtures.fmt(), rig.clock)
 
@@ -97,6 +123,50 @@ object Frames {
         Frame(name) { NowScreen(nowVm(rig).ui.value, fmt, noNow) }
       }
       "home" -> Frame(name, nav = 0, badge = 3) { NowScreen(nowVm(rig).ui.value, fmt, noNow) }
+      "home-top" -> Frame(name, nav = 0, badge = 3) { NowScreen(loadedUi(rig, nowVm(rig)), fmt, noNow) }
+      "home-steady" -> {
+        rig.repo.unsnooze("DS5REF")
+        Frame(name, nav = 0, badge = 4) { NowScreen(steadyUi(rig), fmt, noNow) }
+      }
+      "home-steady-200" -> {
+        rig.repo.unsnooze("DS5REF")
+        Frame(name, nav = 0, badge = 4, fontScale = 2f) { NowScreen(steadyUi(rig), fmt, noNow) }
+      }
+      "home-held", "home-new" -> {
+        rig.repo.unsnooze("DS5REF")
+        val first = opened(rig)
+        val picked = first.view.rows.first { it.group == SteadyGroup.Quick }.ask
+        runBlocking {
+          rig.repo.answer(picked, picked.answers.first())
+          rig.seeded.captureIdea("home-lab", "Try Longhorn for the media volume", null)
+          rig.repo.refresh()
+        }
+        val sent = mapOf(picked.id to Sent("Reference", Fixtures.now))
+        Frame(name, nav = 0, badge = 4) { NowScreen(steadyUi(rig, first.hold, sent), fmt, noNow, initialScrollIndex = if (name == "home-new") 8 else 3) }
+      }
+      "home-done" -> {
+        rig.repo.unsnooze("DS5REF")
+        val first = opened(rig)
+        val sent = mutableMapOf<String, Sent>()
+        runBlocking {
+          for (row in first.view.rows.filter { it.group != SteadyGroup.NeedsReading }) {
+            if (row.ask.kind == AskKind.Approval) { rig.repo.decide(row.ask, true, null); sent[row.ask.id] = Sent("Approved", Fixtures.now) }
+            else { rig.repo.answer(row.ask, row.ask.answers.first()); sent[row.ask.id] = Sent("Reference", Fixtures.now) }
+          }
+        }
+        Frame(name, nav = 0, badge = 2) { NowScreen(steadyUi(rig, first.hold, sent), fmt, noNow) }
+      }
+      "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later" -> {
+        rig.repo.unsnooze("DS5REF")
+        val id = when (name) { "quick-sheet" -> "9MX4TB"; "quick-sheet-rec" -> "DS5REF"; "quick-approval" -> "7HQ2KD"; else -> "7HQ2KD" }
+        val ask = rig.repo.state.value.snapshot!!.asks.first { it.id == id }
+        Frame(name, nav = 0, badge = 4) {
+          Box(Modifier.fillMaxSize()) {
+            NowScreen(steadyUi(rig), fmt, noNow)
+            QuickSheet(ask, fmt, Fixtures.now, {}, {}, {}, {}, initialLater = name == "quick-later")
+          }
+        }
+      }
       "home-live" -> Frame(name, nav = 0, badge = 3) { NowScreen(nowVm(rig).ui.value, fmt, noNow, initialScrollIndex = 6) }
       "home-rec" -> Frame(name, nav = 0, badge = 3) { NowScreen(nowVm(rig).ui.value.copy(kind = NowScreenKind.Content), fmt, noNow, initialScrollIndex = 6) }
       "home-empty" -> {

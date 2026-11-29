@@ -26,7 +26,14 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.AnnotatedString
@@ -39,6 +46,10 @@ import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.model.NowFilter
 import dev.agync.agenthub.model.NowModel
+import dev.agync.agenthub.model.RowState
+import dev.agync.agenthub.model.SteadyGroup
+import dev.agync.agenthub.model.SteadyList
+import dev.agync.agenthub.model.SteadyRow
 import dev.agync.agenthub.ui.components.AskRow
 import dev.agync.agenthub.ui.components.EventRow
 import dev.agync.agenthub.ui.components.GlyphList
@@ -88,6 +99,12 @@ data class NowActions(
   val onOpenSession: (String) -> Unit,
   /** Removes a hub that no longer accepts this phone, with everything this phone kept for it. */
   val onForget: () -> Unit = {},
+  /** Opens an ask in a sheet over the list. Null where the ask is read in a pane beside it. */
+  val onQuick: ((Ask) -> Unit)? = null,
+  /** Puts the order together again with the asks that arrived since the list opened. */
+  val onShowNew: () -> Unit = {},
+  /** Pull to refresh. Fetches and puts the order together again, which a plain refresh does not. */
+  val onPullRefresh: () -> Unit = onRefresh,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -119,7 +136,7 @@ fun NowScreen(ui: NowUi, fmt: Fmt, actions: NowActions, modifier: Modifier = Mod
         // The list moves down as it is pulled, so the indicator has its own room above it and never covers the chips.
         val pull = rememberPullToRefreshState()
         PullToRefreshBox(
-          refreshing, actions.onRefresh, Modifier.weight(1f), state = pull,
+          refreshing, actions.onPullRefresh, Modifier.weight(1f), state = pull,
           indicator = { PullToRefreshDefaults.Indicator(pull, refreshing, Modifier.align(Alignment.TopCenter)) },
         ) {
           Box(Modifier.fillMaxSize().graphicsLayer { translationY = pull.distanceFraction * PULL_THRESHOLD.toPx() }) {
@@ -147,6 +164,12 @@ fun NowList(ui: NowUi, fmt: Fmt, actions: NowActions, state: LazyListState, sele
   val m = ui.model
   val c = Hub.colors
   val all = ui.filter == NowFilter.All
+  val steady = ui.steady
+  val showSteady = all || ui.filter == NowFilter.NeedsYou
+  var expanded by rememberSaveable { mutableStateOf(false) }
+  val heldIds = steady.rows.mapTo(HashSet()) { it.ask.id }
+  val later = if (showSteady) m.canWait.filter { it.id !in heldIds } else m.canWait
+  val toSend = if (showSteady) m.waitingToSend.filter { it.queued.askId !in heldIds } else m.waitingToSend
   LazyColumn(Modifier.fillMaxSize(), state = state) {
     if (showTitle) item(key = "title") { TitleBlock("Now", ui.meta) }
     if (ui.offlineBanner != null) {
@@ -165,8 +188,8 @@ fun NowList(ui: NowUi, fmt: Fmt, actions: NowActions, state: LazyListState, sele
         else HubChip("Since you looked", ui.filter == NowFilter.Since, { actions.onFilter(NowFilter.Since) }, count = m.since.size)
       }
     }
-    if (all && ui.offlineBanner == null) item(key = "lede") { LedeText(m.lede) }
-    if (all && m.needsYou.isEmpty() && ui.offlineBanner == null) {
+    if (all && ui.offlineBanner == null) item(key = "lede") { LedeText(SteadyList.lede(steady)) }
+    if (all && steady.open == 0 && steady.fresh.isEmpty() && steady.rows.isEmpty() && ui.offlineBanner == null) {
       item(key = "empty-help") {
         Text(
           "When an agent asks a question or wants a decision, it lands here and on your phone's shade. You can leave the app closed.",
@@ -174,21 +197,36 @@ fun NowList(ui: NowUi, fmt: Fmt, actions: NowActions, state: LazyListState, sele
         )
       }
     }
-    if ((all || ui.filter == NowFilter.NeedsYou) && m.needsYou.isNotEmpty()) {
-      item(key = "needs-label") { SectionLabel("Needs you", count = m.needsYou.size, accent = true) }
-      items(m.needsYou, key = { "ask-" + it.id }) { ask ->
-        AskRow(ask, fmt.stamp(ask.askedAt, ui.now), { actions.onOpenAsk(ask) }, { v -> actions.onVerb(ask, v) }, selected = ask.id == selectedAskId, receipts = receiptsLine(ask, fmt, ui), note = if (ui.offlineBanner != null && ask.kind == dev.agync.agenthub.model.AskKind.Approval) "A decision waits on this phone until the hub is back. If the ask closes first, it is not sent and you are told." else null)
+    if (showSteady && steady.rows.isNotEmpty()) {
+      val shown = steady.visible(expanded)
+      var group: SteadyGroup? = null
+      for (row in shown) {
+        if (row.group != group) {
+          group = row.group
+          val inGroup = row.group
+          val waiting = steady.rows.count { it.group == inGroup && it.state is RowState.Open }
+          item(key = "group-" + inGroup) { SectionLabel(inGroup.label, count = waiting.takeIf { it > 0 }, accent = waiting > 0) }
+        }
+        item(key = "ask-" + row.ask.id) {
+          HeldRow(row, fmt, ui, actions, selectedAskId)
+        }
+      }
+      if (steady.rows.size > shown.size) {
+        item(key = "more") { TextAction("Show ${steady.rows.size - shown.size} more", { expanded = true }, Modifier.padding(start = 4.dp)) }
       }
     }
-    if ((all || ui.filter == NowFilter.NeedsYou) && m.canWait.isNotEmpty()) {
-      item(key = "wait-label") { SectionLabel("Can wait", count = m.canWait.size) }
-      items(m.canWait, key = { "wait-" + it.id }) { ask ->
-        AskRow(ask, fmt.stamp(ask.askedAt, ui.now), { actions.onOpenAsk(ask) }, { v -> actions.onVerb(ask, v) }, selected = ask.id == selectedAskId, glyphOverride = G.Clock, sub = "Snoozed on this ${deviceWord()} until ${ui.snoozeUntil(ask, fmt)}")
+    if (showSteady && steady.fresh.isNotEmpty()) {
+      item(key = "new") { NewAsks(steady.fresh.size, actions.onShowNew) }
+    }
+    if ((all || ui.filter == NowFilter.NeedsYou) && later.isNotEmpty()) {
+      item(key = "wait-label") { SectionLabel("Can wait", count = later.size) }
+      items(later, key = { "wait-" + it.id }) { ask ->
+        AskRow(ask, fmt.stamp(ask.askedAt, ui.now), { openAsk(actions, ask) }, { v -> actions.onVerb(ask, v) }, selected = ask.id == selectedAskId, glyphOverride = G.Clock, sub = "Later on this ${deviceWord()}, until ${ui.snoozeUntil(ask, fmt)}")
       }
     }
-    if ((all || ui.filter == NowFilter.WaitingToSend) && m.waitingToSend.isNotEmpty()) {
-      item(key = "send-label") { SectionLabel("Waiting to send", count = m.waitingToSend.size) }
-      items(m.waitingToSend, key = { "send-" + it.queued.askId }) { row ->
+    if ((all || ui.filter == NowFilter.WaitingToSend) && toSend.isNotEmpty()) {
+      item(key = "send-label") { SectionLabel("Waiting to send", count = toSend.size) }
+      items(toSend, key = { "send-" + it.queued.askId }) { row ->
         QueuedAskRow(row.queued, row.ask, fmt, ui, actions)
       }
     }
@@ -200,7 +238,7 @@ fun NowList(ui: NowUi, fmt: Fmt, actions: NowActions, state: LazyListState, sele
       item(key = "since-label") { SectionLabel("Since you looked", count = m.since.size, endText = "Mark seen", onEnd = actions.onMarkSeen) }
       items(m.since, key = { "since-" + it.id }) { e -> EventRow(e, fmt.stamp(e.at, ui.now)) }
     }
-    if (all && m.needsYou.isEmpty() && m.answeredToday.isNotEmpty()) {
+    if (all && steady.rows.isEmpty() && steady.fresh.isEmpty() && m.answeredToday.isNotEmpty()) {
       item(key = "earlier-label") { SectionLabel("Earlier today") }
       items(m.answeredToday, key = { "done-" + it.id }) { e -> EventRow(e, fmt.stamp(e.at, ui.now)) }
     }
@@ -212,13 +250,72 @@ fun NowList(ui: NowUi, fmt: Fmt, actions: NowActions, state: LazyListState, sele
   }
 }
 
+/** A tap on a row: the sheet over the list where there is one, otherwise the ask itself. */
+private fun openAsk(actions: NowActions, ask: Ask) = actions.onQuick?.invoke(ask) ?: actions.onOpenAsk(ask)
+
+/**
+ * One row of the steady list. Whatever it says, it keeps the height it had while it was open, so the rows
+ * below it do not move when it is answered.
+ */
+@Composable
+private fun HeldRow(row: SteadyRow, fmt: Fmt, ui: NowUi, actions: NowActions, selectedAskId: String?) {
+  val ask = row.ask
+  val density = LocalDensity.current
+  var openHeight by remember(ask.id) { mutableIntStateOf(0) }
+  val open = row.state is RowState.Open
+  val keep = if (!open && openHeight > 0) Modifier.heightIn(min = with(density) { openHeight.toDp() }) else Modifier
+  Box(Modifier.onSizeChanged { if (open) openHeight = it.height }.then(keep)) {
+    val clock = fmt.stamp(ask.askedAt, ui.now)
+    when (val st = row.state) {
+      RowState.Open ->
+        AskRow(
+          ask, clock, { openAsk(actions, ask) }, { v -> actions.onVerb(ask, v) }, selected = ask.id == selectedAskId, receipts = receiptsLine(ask, fmt, ui, row.group),
+          note = if (ui.offlineBanner != null && ask.kind == dev.agync.agenthub.model.AskKind.Approval) "A decision waits on this phone until the hub is back. If the ask closes first, it is not sent and you are told." else null,
+        )
+      is RowState.Later ->
+        AskRow(ask, clock, { openAsk(actions, ask) }, { v -> actions.onVerb(ask, v) }, selected = ask.id == selectedAskId, glyphOverride = G.Clock, sub = "Later on this ${deviceWord()}, until ${fmt.time(st.until)}")
+      RowState.Queued -> ui.unsent.firstOrNull { it.askId == ask.id }?.let { QueuedAskRow(it, ask, fmt, ui, actions) }
+      is RowState.Answered -> AnsweredRow(ask, st.sent, clock, fmt)
+    }
+  }
+}
+
+/** What is left of an ask once it no longer waits: the same sentence, and what this phone sent. */
+@Composable
+private fun AnsweredRow(ask: Ask, sent: dev.agync.agenthub.model.Sent?, clock: String, fmt: Fmt) {
+  val c = Hub.colors
+  HubRow(
+    glyph = { Glyph(G.Check, tint = c.ink2) },
+    trailing = clock,
+    head = {
+      Column {
+        Text(agentSentence(ask.agent, dev.agync.agenthub.model.AskText.rowTail(ask), c), style = Hub.type.body.copy(color = c.ink2))
+        QueuedLine(if (sent != null) "Sent: ${sent.label} · ${fmt.time(sent.at)}" else "No longer waits on you", Modifier.padding(top = 8.dp), glyph = G.Check)
+      }
+    },
+  )
+}
+
+/** The line under the list that holds asks which arrived since it opened. */
+@Composable
+private fun NewAsks(count: Int, onShow: () -> Unit) {
+  val c = Hub.colors
+  Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f)) {
+      Text(if (count == 1) "1 new ask arrived" else "$count new asks arrived", style = Hub.type.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, color = c.ink))
+      Text(if (count == 1) "It waits here until you show it." else "They wait here until you show them.", style = Hub.type.meta.copy(color = c.ink2))
+    }
+    HubButton("Show", onShow, contentDescription = if (count == 1) "Show the new ask" else "Show the $count new asks")
+  }
+}
+
 private fun NowUi.snoozeUntil(ask: Ask, fmt: Fmt): String = fmt.time(snoozes[ask.id] ?: now)
 
-private fun receiptsLine(ask: Ask, fmt: Fmt, ui: NowUi): String? {
+private fun receiptsLine(ask: Ask, fmt: Fmt, ui: NowUi, group: SteadyGroup): String? {
   val e = ask.enrolment
   val parts =
     if (e != null) listOfNotNull(e.firstAgent, e.system, e.from)
-    else listOfNotNull(ask.tool, ask.machine, ask.project, ask.deadline?.let { "due ${fmt.time(it)}" })
+    else listOfNotNull(ask.tool, ask.machine, ask.project, ask.deadline?.let { "due ${fmt.time(it)}" }, if (group == SteadyGroup.NeedsReading) SteadyList.readTime(ask) else null)
   return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
 }
 

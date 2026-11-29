@@ -38,6 +38,7 @@ import dev.agync.agenthub.data.DevicePrefs
 import dev.agync.agenthub.data.HubRepository
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
+import dev.agync.agenthub.model.RowState
 import dev.agync.agenthub.nav.Navigator
 import dev.agync.agenthub.nav.Route
 import dev.agync.agenthub.ui.components.HubDialog
@@ -58,6 +59,8 @@ import dev.agync.agenthub.ui.screens.PairScreen
 import dev.agync.agenthub.ui.screens.ProjectScreen
 import dev.agync.agenthub.ui.screens.ProjectsScreen
 import dev.agync.agenthub.ui.screens.ProtectedGate
+import dev.agync.agenthub.ui.screens.QuickSheet
+import dev.agync.agenthub.ui.screens.deviceWord
 import dev.agync.agenthub.ui.screens.SessionScreen
 import dev.agync.agenthub.ui.screens.TabletListHeader
 import dev.agync.agenthub.ui.screens.SettingsActions
@@ -209,12 +212,18 @@ private fun MainShell(container: AppContainer, repo: HubRepository, platform: Pl
   val nowVm: NowViewModel = viewModel(key = "now-" + repo.hub.id, factory = viewModelFactory { initializer { NowViewModel(repo, fmt, container.clock) } })
   val nowUi by nowVm.ui.collectAsStateWithLifecycle()
   val badge = nowUi.model.badge
+  val device = deviceWord()
 
-  LaunchedEffect(repo.hub.id) { repo.refresh() }
+  LaunchedEffect(repo.hub.id) {
+    repo.refresh()
+    nowVm.show()
+  }
+  // The steady list keeps its order for as long as Now stays up, and is put together again on coming back to it.
+  LaunchedEffect(route == Route.Now) { if (route == Route.Now) nowVm.enteredNow() else nowVm.leftNow() }
   LaunchedEffect(Unit) {
     nowVm.events.collect { e ->
       snack = when (e) {
-        is NowEvent.Snoozed -> Snack("Snoozed on this phone until ${e.until}", "Undo") { nowVm.undoSnooze(e.askId); snack = null }
+        is NowEvent.Snoozed -> Snack("Later on this $device, until ${e.until}", "Undo") { nowVm.undoSnooze(e.askId); snack = null }
         is NowEvent.Queued -> Snack(e.what)
         is NowEvent.Refused -> Snack(e.what)
       }
@@ -236,8 +245,28 @@ private fun MainShell(container: AppContainer, repo: HubRepository, platform: Pl
     }
   }
 
+  fun openQuick(ask: Ask) {
+    if (ask.kind != AskKind.Question && ask.kind != AskKind.Approval) {
+      nav.push(Route.Item(ask.id))
+      return
+    }
+    sheet = {
+      // The sheet shows the ask as it is now, and closes once nothing waits on it.
+      val now = nowUi.steady.rows.firstOrNull { it.ask.id == ask.id }
+      if (now == null || now.state != RowState.Open) {
+        LaunchedEffect(Unit) { sheet = null }
+      } else {
+        QuickSheet(
+          now.ask, fmt, nowUi.now, onDismiss = { sheet = null }, onVerb = { v -> sheet = null; onVerb(ask, v) },
+          onOpen = { sheet = null; nav.push(Route.Item(ask.id)) }, onLater = { o -> sheet = null; nowVm.later(ask, o.until) },
+        )
+      }
+    }
+  }
+
   val nowActions = NowActions(
-    onOpenAsk = { nav.push(Route.Item(it.id)) }, onVerb = ::onVerb, onFilter = nowVm::setFilter, onRefresh = nowVm::refresh,
+    onQuick = ::openQuick, onShowNew = nowVm::show,
+    onOpenAsk = { nav.push(Route.Item(it.id)) }, onVerb = ::onVerb, onFilter = nowVm::setFilter, onRefresh = nowVm::refresh, onPullRefresh = nowVm::pullToRefresh,
     onSwitchHub = { sheet = { HubSwitchSheet(container, repo.hub.id, { sheet = null }, onPair) } },
     onSearch = { nav.push(Route.Search) },
     onMore = {},
@@ -248,6 +277,8 @@ private fun MainShell(container: AppContainer, repo: HubRepository, platform: Pl
 
   BoxWithConstraints(Modifier.fillMaxSize().background(Hub.colors.bg)) {
     val wide = maxWidth >= 840.dp
+    // A phone's sheet does not follow the window onto a tablet's list and pane.
+    LaunchedEffect(wide) { if (wide) sheet = null }
     val selectedIdx = tabs.indexOfFirst { it.first == nav.tab }
     val items = tabs.map { (_, item) -> if (item.label == "Now") item.copy(badge = badge) else item }
     Row(Modifier.fillMaxSize()) {
@@ -446,12 +477,12 @@ private fun ItemRoute(askId: String, container: AppContainer, repo: HubRepositor
 private fun TabletNow(container: AppContainer, repo: HubRepository, nowVm: NowViewModel, nowActions: NowActions, nav: Navigator, platform: Platform, gated: (String, () -> Unit) -> Unit) {
   val ui by nowVm.ui.collectAsStateWithLifecycle()
   var selected by remember { mutableStateOf<String?>(null) }
-  val first = ui.model.needsYou.firstOrNull()?.id ?: ui.model.canWait.firstOrNull()?.id
+  val first = ui.steady.rows.firstOrNull { it.state is RowState.Open }?.ask?.id ?: ui.model.needsYou.firstOrNull()?.id ?: ui.model.canWait.firstOrNull()?.id
   val shown = selected ?: first
   Row(Modifier.fillMaxSize()) {
     Column(Modifier.width(420.dp).fillMaxHeight().hairlineRight(Hub.colors.line)) {
       TabletListHeader(ui.hubName, nowActions.onSwitchHub, nowActions.onSearch)
-      NowScreen(ui, container.fmt, nowActions.copy(onOpenAsk = { selected = it.id }), selectedAskId = shown, bar = false, modifier = Modifier.weight(1f))
+      NowScreen(ui, container.fmt, nowActions.copy(onOpenAsk = { selected = it.id }, onQuick = null), selectedAskId = shown, bar = false, modifier = Modifier.weight(1f))
     }
     Box(Modifier.weight(1f).fillMaxHeight()) {
       if (shown != null) ItemRoute(shown, container, repo, nav, platform, gated, {}, wide = true)

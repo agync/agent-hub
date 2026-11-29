@@ -8,7 +8,7 @@ import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.unit.dp
 import org.junit.Assert.fail
 
-/** Fails when a clickable thing has no name, or its touch target is under 48 by 48. A control drawn at 40 gets a 48 target around it. */
+/** Fails when a clickable thing on screen has no name, or its touch target is under 48 by 48. A control drawn at 40 gets a 48 target around it. */
 fun ComposeTestRule.assertEveryControlIsNamedAndBigEnough() {
   val nodes: SemanticsNodeInteractionCollection = onAllNodes(hasClickAction())
   val density = density()
@@ -18,6 +18,8 @@ fun ComposeTestRule.assertEveryControlIsNamedAndBigEnough() {
     val desc = n.config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString().orEmpty()
     val label = (text + desc).ifBlank { n.config.getOrNull(SemanticsProperties.EditableText)?.text.orEmpty() }
     val box = n.touchBoundsInRoot
+    // A control scrolled out of view has no touch area left, and nothing to tap.
+    if (box.isEmpty) continue
     val w = with(density) { box.width.toDp() }
     val h = with(density) { box.height.toDp() }
     if (label.isBlank()) problems += "unnamed control at ${n.boundsInRoot}"

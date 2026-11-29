@@ -5,13 +5,20 @@ import androidx.lifecycle.viewModelScope
 import dev.agync.agenthub.data.Connection
 import dev.agync.agenthub.data.HubRepository
 import dev.agync.agenthub.data.SendResult
+import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.model.NowBuilder
 import dev.agync.agenthub.model.NowFilter
 import dev.agync.agenthub.model.NowModel
+import dev.agync.agenthub.model.Sent
+import dev.agync.agenthub.model.SteadyHold
+import dev.agync.agenthub.model.SteadyList
+import dev.agync.agenthub.model.SteadyView
 import java.time.Clock
+import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -23,6 +30,7 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** What the Now screen is, before it is a list. */
@@ -54,6 +62,8 @@ data class NowUi(
   val refused: List<dev.agync.agenthub.data.QueuedDecision>,
   val lastVia: String?,
   val snoozes: Map<String, Instant> = emptyMap(),
+  /** The asks that need the person, in the order they were put in when the list opened. */
+  val steady: SteadyView = SteadyView(),
 )
 
 sealed interface NowEvent {
@@ -75,9 +85,24 @@ class NowViewModel(
   private val _events = MutableSharedFlow<NowEvent>(extraBufferCapacity = 8)
   val events: SharedFlow<NowEvent> = _events.asSharedFlow()
 
+  /** What this phone sent for each ask, so a row that has been answered can say so. */
+  private val sent = MutableStateFlow<Map<String, Sent>>(emptyMap())
+
+  /** Counts the times the person asked for the order to be put together again. */
+  private val reorder = MutableStateFlow(0)
+
+  private class Held(val rev: Int, val hold: SteadyHold?)
+
+  // Kept here, not in the flow, so it outlives the pause between the app leaving the screen and coming back.
+  private val held = AtomicReference(Held(0, null))
+  private var away = false
+
   val ui: StateFlow<NowUi> =
-    combine(repo.state, repo.syncedAt, filter, tick) { state, syncedAt, f, now ->
+    combine(repo.state, repo.syncedAt, filter, tick, combine(reorder, sent) { r, s -> r to s }) { state, syncedAt, f, now, (rev, sentNow) ->
       val model = NowBuilder.build(state, now, fmt)
+      val box = held.get()
+      val arranged = SteadyList.arrange(box.hold.takeIf { box.rev == rev }, state, now, fmt.zone, sentNow)
+      held.compareAndSet(box, Held(rev, arranged.hold))
       val offline = state.connection as? Connection.Offline
       val snapshot = state.snapshot
       val kind =
@@ -111,6 +136,7 @@ class NowViewModel(
         refused = state.outbox.filter { it.refused },
         lastVia = state.lastVia,
         snoozes = state.snoozes,
+        steady = arranged.view,
       )
     }
       // The list is built off the main thread, and only while a screen is collecting it: with the app in the background
@@ -119,7 +145,10 @@ class NowViewModel(
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialUi())
 
   private fun initialUi(): NowUi =
-    NowUi(repo.hub.name, NowScreenKind.Loading, NowBuilder.build(repo.state.value, clock.instant(), fmt), NowFilter.All, "", null, "Since you looked", clock.instant(), emptyList(), emptyList(), null)
+    NowUi(
+      repo.hub.name, NowScreenKind.Loading, NowBuilder.build(repo.state.value, clock.instant(), fmt), NowFilter.All, "", null, "Since you looked", clock.instant(), emptyList(), emptyList(), null,
+      steady = SteadyList.arrange(null, repo.state.value, clock.instant(), fmt.zone, emptyMap()).view,
+    )
 
   private fun via(via: String?, time: String) = if (via != null) "via $via at $time" else "at $time"
 
@@ -139,9 +168,45 @@ class NowViewModel(
     }
   }
 
+  /** Pull to refresh: fetches, and puts the order together again. */
+  fun pullToRefresh() {
+    viewModelScope.launch {
+      repo.refresh()
+      show()
+      tickClock()
+    }
+  }
+
+  /** "Show" on the new asks, or a refresh: the order is put together again from what waits now, and answered rows go. */
+  fun show() {
+    reorder.update { it + 1 }
+  }
+
+  fun leftNow() {
+    away = true
+  }
+
+  /** Back on Now after leaving it. A rotation or a return from another app is not leaving, and changes nothing. */
+  fun enteredNow() {
+    if (away) {
+      away = false
+      show()
+    }
+  }
+
+  /**
+   * Records what is about to be sent before it goes, so the row never shows a gap between the hub taking it
+   * and this phone knowing what it was, and drops the record when it did not go. A queued answer keeps it:
+   * it goes when the hub is back.
+   */
+  private suspend fun sending(ask: Ask, label: String, call: suspend () -> SendResult): SendResult {
+    sent.update { it + (ask.id to Sent(label, clock.instant())) }
+    return call().also { if (it != SendResult.Sent && it != SendResult.Queued) sent.update { s -> s - ask.id } }
+  }
+
   fun answer(ask: Ask, text: String) {
     viewModelScope.launch {
-      when (val r = repo.answer(ask, text)) {
+      when (sending(ask, AnswerOptions.of(listOf(text)).first().label) { repo.answer(ask, text) }) {
         SendResult.Queued -> _events.tryEmit(NowEvent.Queued("Your answer waits on this phone"))
         is SendResult.Refused -> _events.tryEmit(NowEvent.Refused("Your answer was not sent"))
         is SendResult.Rejected -> _events.tryEmit(NowEvent.Refused("The hub did not accept your answer"))
@@ -156,16 +221,14 @@ class NowViewModel(
 
   private fun closeIdea(ask: Ask, resolve: Boolean) {
     viewModelScope.launch {
-      when (if (resolve) repo.resolveIdea(ask) else repo.clearIdea(ask)) {
-        SendResult.Queued -> _events.tryEmit(NowEvent.Queued("Waits on this phone until the hub is back"))
-        else -> Unit
-      }
+      val r = sending(ask, if (resolve) "Resolved" else "Cleared") { if (resolve) repo.resolveIdea(ask) else repo.clearIdea(ask) }
+      if (r == SendResult.Queued) _events.tryEmit(NowEvent.Queued("Waits on this phone until the hub is back"))
     }
   }
 
   fun decide(ask: Ask, approve: Boolean) {
     viewModelScope.launch {
-      when (repo.decide(ask, approve, null)) {
+      when (sending(ask, if (approve) "Approved" else "Declined") { repo.decide(ask, approve, null) }) {
         SendResult.Queued -> _events.tryEmit(NowEvent.Queued("Your decision waits on this phone"))
         is SendResult.Refused -> _events.tryEmit(NowEvent.Refused("Your decision was not sent"))
         is SendResult.Rejected -> _events.tryEmit(NowEvent.Refused("The hub did not accept your decision"))
@@ -174,10 +237,11 @@ class NowViewModel(
     }
   }
 
-  fun snooze(ask: Ask) {
-    repo.snooze(ask.id)
+  /** Later: puts the ask off until [until] on this phone only. The hub is not told and the agent keeps waiting. */
+  fun later(ask: Ask, until: Instant) {
+    repo.snooze(ask.id, Duration.between(clock.instant(), until))
     tickClock()
-    _events.tryEmit(NowEvent.Snoozed(ask.id, fmt.time(clock.instant().plus(HubRepository.SNOOZE))))
+    _events.tryEmit(NowEvent.Snoozed(ask.id, fmt.time(until)))
   }
 
   fun undoSnooze(askId: String) {
@@ -185,7 +249,10 @@ class NowViewModel(
     tickClock()
   }
 
-  fun cancelQueued(askId: String) = repo.dropQueued(askId)
+  fun cancelQueued(askId: String) {
+    sent.update { it - askId }
+    repo.dropQueued(askId)
+  }
 
   fun markSeen() {
     viewModelScope.launch { repo.markSeen() }

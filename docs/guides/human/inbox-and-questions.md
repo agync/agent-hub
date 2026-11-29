@@ -130,6 +130,16 @@ in place of its snooze, and it is no longer counted; it returns on its own when
 the hour ends, and the toast offers an undo. A snooze is remembered on this
 device only.
 
+## On the Android app
+
+Now on the Android app is a steady list rather than newest first. Asks that need you sit under
+**Due today**, **Quick** and **Needs reading**, and the order is fixed when Now opens. Answering a
+row leaves it in place with what you sent, and a new ask waits under a line, "1 new ask arrived",
+until you press **Show**. Pull to refresh, **Show** and coming back to Now after leaving it put the
+order together again. A tap on a question or an approval opens it in a sheet over the list, where a
+tap on an answer sends it. **Later** puts an ask off on that phone only: in an hour, this evening or
+tomorrow morning. The hub is not told, other devices still show the ask, and the agent keeps waiting.
+
 ## Enrolment requests
 
 A new agent's self-enrolment arrives as an approval, and its card reads

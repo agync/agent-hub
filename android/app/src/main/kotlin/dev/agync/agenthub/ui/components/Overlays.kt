@@ -12,7 +12,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -28,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -45,7 +49,8 @@ private fun Scrim(onDismiss: () -> Unit, content: @Composable BoxScope.() -> Uni
   BackHandler(onBack = onDismiss)
   Box(Modifier.fillMaxSize()) {
     Box(
-      Modifier.fillMaxSize().background(Hub.colors.scrim).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Dismiss", onClick = onDismiss),
+      Modifier.fillMaxSize().background(Hub.colors.scrim).semantics { contentDescription = "Dismiss" }
+        .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClickLabel = "Dismiss", onClick = onDismiss),
     )
     content()
   }
@@ -63,7 +68,17 @@ fun HubSheet(title: String?, onDismiss: () -> Unit, modifier: Modifier = Modifie
         .pointerInput(Unit) {}
         .windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = 16.dp),
     ) {
-      Box(Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp, bottom = 8.dp).size(width = 32.dp, height = 4.dp).background(c.lineStrong, RoundedCornerShape(2.dp)))
+      // The grab handle is also the swipe-down target: a drag past 48 dp closes the sheet, as the back gesture does.
+      Box(
+        Modifier.fillMaxWidth().height(24.dp).testTag("Sheet handle").pointerInput(Unit) {
+          var dragged = 0f
+          detectVerticalDragGestures(onDragStart = { dragged = 0f }) { _, dy ->
+            dragged += dy
+            if (dragged > 48.dp.toPx()) { dragged = Float.NEGATIVE_INFINITY; onDismiss() }
+          }
+        },
+        contentAlignment = Alignment.Center,
+      ) { Box(Modifier.size(width = 32.dp, height = 4.dp).background(c.lineStrong, RoundedCornerShape(2.dp))) }
       if (title != null) Text(title, style = Hub.type.section.copy(color = c.ink), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 4.dp))
       content()
     }
