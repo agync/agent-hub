@@ -1,10 +1,11 @@
 //! The caller's own attention queue, drained into the notification trailer.
 //!
 //! A participant learns here of an answer to a question it or another
-//! participant of its session posted, a decision on an approval, and a comment
-//! or page edit that names its session or itself. A server-side cursor per
-//! participant and session scope records the newest id shown, so each item is
-//! delivered once and an empty read moves nothing.
+//! participant of its session posted, a decision on an approval, a follow-up
+//! the human sent on either, and a comment or page edit that names its session
+//! or itself. A server-side cursor per participant and session scope records
+//! the newest id shown, so each item is delivered once and an empty read moves
+//! nothing.
 //!
 //! An item belongs to the session it was asked in, and the cursor is kept per
 //! session: a call bound to a session is shown that session's items and the
@@ -85,6 +86,9 @@ fn event_entry(event: &Event) -> Entry {
 
 /// The trailer line for one resolved item, when it is one an agent hears of.
 fn entry(item: &InboxItem) -> Option<Entry> {
+    if let Some(line) = follow_up_entry(item) {
+        return Some(line);
+    }
     // A resolution the hub made at a deadline arrives under the same kind
     // as a human's, so an agent handles both on one path, and says it
     // expired in its title and its own flag.
@@ -131,6 +135,39 @@ fn entry(item: &InboxItem) -> Option<Entry> {
         "project_id": item.project_id,
         "title": title,
         "at": at,
+        "direct": true,
+    });
+    if expired {
+        line["expired"] = Value::Bool(true);
+    }
+    Some(Entry {
+        item: line,
+        key: inbox::item_effective_id(item).to_string(),
+    })
+}
+
+/// The trailer line for a resolved item the human has followed up on. It
+/// carries the ask's own id and the newest follow-up, with the instruction at
+/// the head of the title so a line cut short keeps it. An answer the agent has
+/// not seen yet arrives in the same line: the item carries both.
+fn follow_up_entry(item: &InboxItem) -> Option<Entry> {
+    let newest = item.follow_ups.last()?;
+    let quoted = crate::store::questions::quoted_ask(&item.summary);
+    let (ask, expired) = match (item.decision.as_ref(), item.answer.as_ref()) {
+        (Some(decision), _) => (
+            format!("{} \"{quoted}\"", decision.decision),
+            decision.expired,
+        ),
+        (None, Some(answer)) if answer.expired => (format!("expired \"{quoted}\""), true),
+        _ => (format!("\"{quoted}\""), false),
+    };
+    let mut line = json!({
+        "source": "attention",
+        "kind": "follow_up",
+        "id": item.event_id,
+        "project_id": item.project_id,
+        "title": format!("follow-up on {ask}: {}", newest.body),
+        "at": newest.at,
         "direct": true,
     });
     if expired {

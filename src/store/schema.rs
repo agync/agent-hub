@@ -184,6 +184,11 @@ pub const MIGRATIONS: &[Migration] = &[
         ddl: V30,
         data: None,
     },
+    Migration {
+        version: 31,
+        ddl: V31,
+        data: None,
+    },
 ];
 
 /// The highest migration version this binary knows how to produce.
@@ -1060,4 +1065,17 @@ CREATE TABLE devices(
   last_seen_at TEXT
 );
 CREATE INDEX devices_state ON devices(state);
+"#;
+
+/// Version 31: when each follow-up was handed to an agent.
+///
+/// A follow-up is an ordinary event and the store is append-only, so the
+/// first time an agent's attention cursor passed it is kept beside it, one row
+/// per follow-up. It is best effort: it says the follow-up was given to the
+/// agent, not that the agent read it.
+const V31: &str = r#"
+CREATE TABLE follow_up_deliveries(
+  event_id TEXT PRIMARY KEY,
+  delivered_at TEXT NOT NULL
+);
 "#;

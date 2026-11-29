@@ -40,7 +40,13 @@ impl HubServer {
                        so long: if no one has answered by then, the hub closes \
                        the question with no answer, recorded as the hub's and \
                        marked expired. The result carries the \
-                       question's url; refer to it by that url, not the bare id.")]
+                       question's url; refer to it by that url, not the bare id. \
+                       After answering, the human may follow up to correct the \
+                       answer; a follow-up arrives as a follow_up notification \
+                       on this same id. The newest follow-up wins where it \
+                       conflicts with the answer, so check for one before an \
+                       irreversible step that rests on the answer. No reply is \
+                       required.")]
     async fn question_post(
         &self,
         context: RequestContext<RoleServer>,
@@ -187,7 +193,7 @@ impl HubServer {
     }
 
     #[tool(
-        description = "Read the human's inbox, newest first. Cursors are exclusive event ids, so since returns items whose own event or the answer or decision that resolved them is newer than the cursor. A page holds 50 by default and 500 at most; the returned next_since continues from here and, when the page is empty, returns the since it was given so a poll keeps its place."
+        description = "Read the human's inbox, newest first. Cursors are exclusive event ids, so since returns items whose own event or the answer or decision that resolved them is newer than the cursor. A page holds 50 by default and 500 at most; the returned next_since continues from here and, when the page is empty, returns the since it was given so a poll keeps its place. An answered item may carry follow_ups: later messages from the human on the same ask, oldest first. They correct or narrow the answer or decision; where they conflict, the newest follow-up wins. A follow-up moves the item's cursor, so since returns the item again. Before an irreversible step that rests on an answer, check its follow_ups. No reply is required."
     )]
     async fn inbox_read(
         &self,
@@ -239,8 +245,11 @@ impl HubServer {
     #[tool(
         description = "Wait for the human's answer or a new inbox event, then \
                        return without hand-rolling a poll. Blocks until an \
-                       item you posted is resolved, a new item in scope lands, \
-                       or `wait_seconds` elapses (30 by default, 60 at most). \
+                       item you posted is resolved or followed up, a new item \
+                       in scope lands, or `wait_seconds` elapses (30 by \
+                       default, 60 at most). A returned item may carry \
+                       follow_ups; the newest wins where it conflicts with the \
+                       answer, and no reply is required. \
                        Scope is your own actor and the projects you may read. \
                        Pass the returned `next_since` back as `since` on the \
                        next call so nothing is reported twice; without a \
@@ -339,8 +348,8 @@ const MAX_WAIT_SECONDS: u64 = 60;
 
 /// Whether an item is something a wait at `since` should return.
 ///
-/// With a cursor, an item counts when its own event or the answer or decision
-/// that resolved it is newer than the cursor. Without one, only an already
+/// With a cursor, an item counts when its own event, the answer or decision
+/// that resolved it, or a follow-up on it is newer than the cursor. Without one, only an already
 /// resolved item counts: a first call after a question is posted must not
 /// return the question itself and pretend the answer arrived.
 fn matches_cursor(item: &InboxItem, since: Option<&str>) -> bool {
@@ -406,9 +415,9 @@ struct InboxReadParams {
     project_id: Option<String>,
     #[serde(default)]
     actor: Option<String>,
-    /// Exclusive cursor: return items whose own event, or the answer or
-    /// decision that resolved them, is newer than this event id. The returned
-    /// `next_since` continues from here.
+    /// Exclusive cursor: return items whose own event, the answer or decision
+    /// that resolved them, or a follow-up on them is newer than this event id.
+    /// The returned `next_since` continues from here.
     #[serde(default)]
     since: Option<String>,
     /// Page size: 50 by default, 500 at most, at least 1.

@@ -311,6 +311,48 @@ async fn a_follow_up_replays_on_its_idempotency_key() {
     assert!(matches!(err, Error::InvalidArgument(_)), "{err}");
 }
 
+#[tokio::test]
+async fn a_peek_hands_nothing_over_and_a_settled_drain_records_delivery() {
+    use agent_hub::store::notifications;
+    let db = store("follow-up-delivery").await;
+    let work = common::seed::start_session(&db, "proj", "work", "agent-one")
+        .await
+        .expect("start");
+    let id = ask(&db, "Which port?", Some(&work.id)).await;
+    questions::answer(&db, 0, &common::seed::writer("human"), &id, "8080", None)
+        .await
+        .expect("answer");
+    follow_up(&db, &id, "9090").await.expect("follow up");
+    let key = agent_hub::author::ParticipantKey {
+        member: "agent-one".to_string(),
+        agent: agent_hub::agent_name::CLI.to_string(),
+    };
+    let delivered_at = |item: inbox::InboxItem| {
+        serde_json::to_value(item).expect("json")["follow_ups"][0]["delivered_at"].clone()
+    };
+
+    let peeked = notifications::peek(&db, &key, &work.id, None, 50, None)
+        .await
+        .expect("peek");
+    assert_eq!(peeked.items.len(), 1);
+    let item = inbox::get(&db, &id).await.expect("get").expect("item");
+    assert_eq!(delivered_at(item), Value::Null, "a peek moves nothing");
+
+    let page = notifications::attention(&db, &key, &work.id, 50, None)
+        .await
+        .expect("attention");
+    assert!(
+        notifications::settle(&db, &page.settle)
+            .await
+            .expect("settle")
+    );
+    let item = inbox::get(&db, &id).await.expect("get").expect("item");
+    assert!(
+        delivered_at(item).as_str().is_some(),
+        "the drain handed it over"
+    );
+}
+
 // The owner's routes.
 
 async fn http_state(tag: &str) -> common::state::TestState {

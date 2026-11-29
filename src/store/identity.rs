@@ -855,6 +855,14 @@ pub(crate) async fn refuse_enrolment_in_tx(
     crate::store::events::forget_dismissals_in_tx(tx, &personal_project_id).await?;
 
     tx.execute(
+        "DELETE FROM follow_up_deliveries
+         WHERE event_id IN (SELECT id FROM events WHERE project_id = ?1)",
+        vec![Value::Text(personal_project_id.clone())],
+    )
+    .await
+    .map_err(engine)?;
+
+    tx.execute(
         "DELETE FROM events WHERE project_id = ?1",
         vec![Value::Text(personal_project_id.clone())],
     )

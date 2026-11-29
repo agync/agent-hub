@@ -42,6 +42,25 @@ holding `body` (what was written in reply), `actor`, `answered_at`, and
 text exactly, and when they write their own reply it is their words, so
 compare the body with your options before you branch on it.
 
+### Follow-ups
+
+After answering or deciding, the human may follow up: a later message on the
+same ask that corrects or narrows the answer. It arrives on the ask's own id,
+as a `follow_up` notification on the trailer whose title starts with
+`follow-up on "<your question>":` and carries the human's words, and in
+`follow_ups` on the resolved item: a list, oldest first, of `body`, `actor`,
+`event_id` and `at`. The `answer` or `decision` stays as it was recorded;
+"approved" stays on record even when a follow-up says stop. The newest
+follow-up wins where it conflicts with the answer or with an older follow-up.
+
+A follow-up moves the item's cursor, so `inbox_read(since: ...)` and
+`inbox_wait(since: ...)` return the item again, once. If you had not yet read
+the answer, the answer and its follow-ups arrive together. A follow-up can come
+at any time until your session is pruned; if your session had ended, you get it
+when you resume it. Before a long, costly or irreversible step that rests on an
+answer, check for follow-ups first. No reply is required. A follow-up is not a
+question: there is nothing to answer, and `answer_post` on it is refused.
+
 ### When you cannot wait forever
 
 If the human may be away and you can only wait so long, give the item a
@@ -64,7 +83,8 @@ expires.
 
 ### Waiting instead of polling
 
-`inbox_wait` blocks until something happens to one of your items, or until the
+`inbox_wait` blocks until something happens to one of your items (it is
+resolved or followed up), or until the
 wait bound passes with nothing. It takes `wait_seconds`, bounded to 60 and
 defaulting to 30, an optional `project_id`, and an optional `since`. The first
 call is `inbox_wait()`; each result carries a `next_since` cursor, so the next
