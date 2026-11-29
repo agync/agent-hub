@@ -4,10 +4,13 @@ import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.click
@@ -206,6 +209,65 @@ class FollowUpFlowsTest {
     compose.waitUntil(5_000) { compose.onAllNodes(hasText("Follow up") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
     waitFor("Sent to feat-invoices: Approved")
     assertTrue(gone("Undo"))
+  }
+
+  /** A run with the first ask approved, the hold over, and the Sent bar on the second ask. */
+  private fun sentBar(app: Phone) {
+    show(app)
+    startRun("All 3")
+    waitFor("1 of 3")
+    compose.onNodeWithContentDescription("Approve feat-invoices: Run the migration on staging").performClick()
+    waitFor("2 of 3")
+    compose.waitUntil(5_000) { compose.onAllNodes(hasText("Follow up") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+    waitFor("Sent to feat-invoices: Approved")
+  }
+
+  @Test fun `the Sent bar goes by itself after 6 seconds`() {
+    val app = Phone(hold = Duration.ofMillis(300))
+    sentBar(app)
+    compose.mainClock.advanceTimeBy(5_500)
+    assertTrue("still there before 6 seconds", !gone("Sent to feat-invoices: Approved"))
+    compose.mainClock.advanceTimeBy(1_000)
+    compose.waitForIdle()
+    assertTrue("gone after 6 seconds", gone("Sent to feat-invoices: Approved"))
+    assertTrue(compose.onAllNodes(hasText("Follow up") and hasClickAction()).fetchSemanticsNodes().isEmpty())
+  }
+
+  @Test fun `a swipe dismisses the Sent bar`() {
+    val app = Phone(hold = Duration.ofMillis(300))
+    sentBar(app)
+    compose.onNodeWithTag("Sent bar").performTouchInput { swipeLeft() }
+    compose.waitForIdle()
+    assertTrue(gone("Sent to feat-invoices: Approved"))
+  }
+
+  @Test fun `the close glyph dismisses the Sent bar, and Follow up stays on the done screen`() {
+    val app = Phone(hold = Duration.ofMillis(300))
+    sentBar(app)
+    compose.onNodeWithContentDescription("Dismiss").performClick()
+    assertTrue(gone("Sent to feat-invoices: Approved"))
+    compose.onNodeWithContentDescription("End the run").performClick()
+    waitFor("You can stop here.")
+    compose.onNode(hasContentDescription("Follow up to feat-invoices", substring = true) and hasClickAction()).assertExists()
+  }
+
+  @Test fun `the Sent bar is never shown while the reply composer is open`() {
+    val app = Phone(hold = Duration.ofMillis(300))
+    sentBar(app)
+    compose.onNode(hasContentDescription("Reply to", substring = true) and hasClickAction()).performClick()
+    compose.waitForIdle()
+    assertTrue("the composer is open", compose.onAllNodes(hasContentDescription("Reply to", substring = true) and hasSetTextAction()).fetchSemanticsNodes().isNotEmpty())
+    assertTrue(gone("Sent to feat-invoices: Approved"))
+  }
+
+  @Test fun `the next answer brings its own Sent bar after one was dismissed`() {
+    val app = Phone(hold = Duration.ofMillis(300))
+    sentBar(app)
+    compose.onNodeWithContentDescription("Dismiss").performClick()
+    assertTrue(gone("Sent to feat-invoices: Approved"))
+    compose.onAllNodes(hasContentDescription("Answer ", substring = true) and hasClickAction())[0].performClick()
+    waitFor("3 of 3")
+    compose.waitUntil(5_000) { compose.onAllNodes(hasText("Follow up") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
   }
 
   @Test fun `the answered item and the composer have every control named and at least 48 by 48`() {

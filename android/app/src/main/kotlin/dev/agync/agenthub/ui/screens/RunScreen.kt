@@ -7,7 +7,11 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +24,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -38,8 +45,12 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
@@ -104,13 +115,15 @@ fun RunScreen(
   var following by rememberSaveable { mutableStateOf<String?>(null) }
   var failures by rememberSaveable { mutableStateOf(0) }
   var error by rememberSaveable { mutableStateOf<String?>(null) }
+  // The ask whose Sent bar was dismissed, by hand or by time. The next answer is a different ask and brings its own bar.
+  var dismissedFollow by rememberSaveable { mutableStateOf<String?>(null) }
   val scope = rememberCoroutineScope()
   val open = { id: String -> error = null; following = id }
   Box(modifier.fillMaxSize().background(c.bg).testTag("Run")) {
     val done = view.done
     val ask = view.current
     if (done != null) DoneScreen(done, view.undo, view.follow, view.targets, open, fmt, now, actions)
-    else if (ask != null) AskScreen(ask, view.position, view.undo, view.follow, open, fmt, now, actions, initialLater, initialContext, hint = view.run.outcomes.isEmpty(), pile = view.pile, initialPile = initialPile, initialLeft = initialLeft)
+    else if (ask != null) AskScreen(ask, view.position, view.undo, view.follow?.takeIf { it.target.ask.id != dismissedFollow }, open, { dismissedFollow = it }, fmt, now, actions, initialLater, initialContext, hint = view.run.outcomes.isEmpty(), pile = view.pile, initialPile = initialPile, initialLeft = initialLeft)
     view.targets[following]?.let { t ->
       FollowUpSheet(
         t.ask.agent, FollowUps.quoteSent(t.ask, t.label, t.at, fmt), t.ask.kind == AskKind.Approval, null, failures, { following = null },
@@ -140,9 +153,10 @@ private fun sentences(text: String): String {
   return if (n == 1) "1 sentence" else "$n sentences"
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AskScreen(
-  ask: Ask, position: String, undo: UndoBar?, follow: FollowBar?, onFollow: (String) -> Unit, fmt: Fmt, now: Instant, a: RunActions, initialLater: Boolean, initialContext: Boolean, hint: Boolean,
+  ask: Ask, position: String, undo: UndoBar?, follow: FollowBar?, onFollow: (String) -> Unit, onDismissFollow: (String) -> Unit, fmt: Fmt, now: Instant, a: RunActions, initialLater: Boolean, initialContext: Boolean, hint: Boolean,
   pile: Pile?, initialPile: Boolean, initialLeft: Set<String>,
 ) {
   val c = Hub.colors
@@ -229,7 +243,8 @@ private fun AskScreen(
       }
       Box(Modifier.padding(bottom = 16.dp))
     }
-    if (undo != null) UndoLine(undo, a.onUndo) else if (follow != null) FollowLine(follow, onFollow)
+    if (undo != null) UndoLine(undo, a.onUndo)
+    else if (follow != null) FollowLine(follow, covered = replying || WindowInsets.isImeVisible, onFollow, onDismissFollow)
     ActionBar {
       Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HubButton("Later", { later = true }, size = ButtonSize.Large, contentDescription = "Later, on this phone")
@@ -263,11 +278,38 @@ private fun UndoLine(undo: UndoBar, onUndo: (String) -> Unit) {
   }
 }
 
-/** The last answer sent, with Follow up, where the undo bar was: one line above the dock, so the dock stays as it is. */
+/** How long the Sent bar stays before it goes by itself. */
+private const val SENT_BAR_MILLIS = 6_000L
+
+/**
+ * The last answer sent, with Follow up, where the undo bar was: one line above the dock, so the dock stays as it is.
+ * It goes after [SENT_BAR_MILLIS] (longer when the system asks for more time), on a swipe or on the close glyph, and it is not drawn while the reply composer or the
+ * keyboard is open ([covered]); its time starts again once they close. It does not animate, so reduced motion changes
+ * nothing. Follow up stays on the done screen's list.
+ */
 @Composable
-private fun FollowLine(follow: FollowBar, onFollow: (String) -> Unit) {
-  Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-    HubSnackbar(follow.message, actionLabel = "Follow up", onAction = { onFollow(follow.target.ask.id) })
+private fun FollowLine(follow: FollowBar, covered: Boolean, onFollow: (String) -> Unit, onDismiss: (String) -> Unit) {
+  val id = follow.target.ask.id
+  // The system's "Time to take action" can lengthen it: the bar holds a control.
+  val millis = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(SENT_BAR_MILLIS, containsIcons = true, containsText = true, containsControls = true) ?: SENT_BAR_MILLIS
+  LaunchedEffect(id, covered) {
+    if (!covered) {
+      delay(millis)
+      onDismiss(id)
+    }
+  }
+  if (covered) return
+  var drag by remember(id) { mutableFloatStateOf(0f) }
+  Box(
+    Modifier.fillMaxWidth().padding(bottom = 8.dp).testTag("Sent bar").offset { IntOffset(drag.roundToInt(), 0) }
+      .pointerInput(id) {
+        detectHorizontalDragGestures(
+          onDragEnd = { if (abs(drag) > size.width / 4f) onDismiss(id) else drag = 0f },
+          onDragCancel = { drag = 0f },
+        ) { _, dx -> drag += dx }
+      },
+  ) {
+    HubSnackbar(follow.message, actionLabel = "Follow up", onAction = { onFollow(id) }, onDismiss = { onDismiss(id) })
   }
 }
 

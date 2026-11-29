@@ -86,7 +86,7 @@ object Frames {
   val names =
     listOf(
       "pair-welcome", "pair-scan", "pair-confirm", "pair-sas", "pair-sas-slow", "pair-confirmed", "pair-refused", "pair-ran-out", "pair-notify", "pair-manual", "pair-code-failed", "pair-camera-denied", "pair-notify-denied",
-      "pair-too-old", "home", "home-top", "home-steady", "home-since", "digest", "digest-open", "digest-seen", "digest-all-seen", "digest-calm", "digest-200", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-undo", "run-later", "run-done", "run-pile", "run-pile-sheet", "run-pile-left", "run-pile-undo", "walk-pile", "walk-pile-sheet", "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4", "walk-v5", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
+      "pair-too-old", "home", "home-top", "home-steady", "home-since", "digest", "digest-open", "digest-seen", "digest-all-seen", "digest-calm", "digest-200", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-sent", "run-undo", "run-later", "run-done", "run-pile", "run-pile-sheet", "run-pile-left", "run-pile-undo", "walk-pile", "walk-pile-sheet", "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4", "walk-v5", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
       "item-question", "item-question-rec", "item-approval", "item-enrol", "item-queued", "item-refused", "item-resolved",
       "projects", "project-feed", "project-sessions", "session", "artifacts", "artifact-viewer", "artifact-locked",
       "artifact-menu", "artifact-summary-plain", "artifact-summary-protected", "artifact-changes", "artifact-reader", "artifact-headings", "artifact-more", "artifact-versions", "artifact-saved", "artifact-share-warning", "artifact-save-warning", "artifact-offline", "artifact-compose", "artifact-comments",
@@ -131,7 +131,7 @@ object Frames {
   private val noRun = RunActions({}, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, {}, {}, {})
 
   /** The run of every ask Now offers, moved on past [answered], with [held] still on the phone. */
-  private fun runView(rig: Fixtures.Rig, answered: List<Pair<String, String>>, held: Map<String, HeldDecision>, end: Boolean = false, opened: dev.agync.agenthub.model.Arranged = opened(rig)): RunView {
+  private fun runView(rig: Fixtures.Rig, answered: List<Pair<String, String>>, held: Map<String, HeldDecision>, end: Boolean = false, opened: dev.agync.agenthub.model.Arranged = opened(rig), withSent: Boolean = false): RunView {
     val sent = held.mapValues { Sent(it.value.label, Fixtures.now) } + answered.associate { (id, label) -> id to Sent(label, Fixtures.now) }
     val state = rig.repo.state.value.let { s -> s.copy(held = held, sent = sent) }
     val view = SteadyList.arrange(opened.hold, state, Fixtures.now, fmt.zone, state.sent).view
@@ -139,7 +139,7 @@ object Frames {
     var run = FocusRun.start(FocusRun.offer(opened.view)!!, quick = false)
     for ((id, label) in answered) run = run.answered(id, label, waiting)
     if (end) run = run.end()
-    return RunView.of(run, view, held, waiting)
+    return RunView.of(run, view, held, waiting, sent = if (withSent) sent else emptyMap())
   }
 
   private fun opened(rig: Fixtures.Rig) = SteadyList.arrange(null, rig.repo.state.value, Fixtures.now, fmt.zone, emptyMap())
@@ -330,7 +330,7 @@ object Frames {
         rig.repo.unsnooze("DS5REF")
         Frame(name, nav = 0, badge = 4) { NowScreen(steadyUi(rig), fmt, noNow.copy(onStartRun = {}, onWalk = {})) }
       }
-      "run-approval", "run-ask", "run-ask-context", "run-undo", "run-later", "run-done" -> {
+      "run-approval", "run-ask", "run-ask-context", "run-sent", "run-undo", "run-later", "run-done" -> {
         rig.repo.unsnooze("DS5REF")
         val asks = rig.repo.state.value.snapshot!!.asks.associateBy { it.id }
         val approved = held(asks.getValue("7HQ2KD"), DecisionKind.Approve, null, "Approved")
@@ -338,6 +338,7 @@ object Frames {
           when (name) {
             "run-approval", "run-later" -> runView(rig, emptyList(), emptyMap())
             "run-ask", "run-ask-context" -> runView(rig, listOf("7HQ2KD" to "Approved"), emptyMap())
+            "run-sent" -> runView(rig, listOf("7HQ2KD" to "Approved"), emptyMap(), withSent = true)
             "run-undo" -> runView(rig, listOf("7HQ2KD" to "Approved"), mapOf("7HQ2KD" to approved))
             else -> {
               val before = opened(rig)
