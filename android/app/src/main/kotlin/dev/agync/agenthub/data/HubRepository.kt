@@ -10,6 +10,8 @@ import java.time.temporal.ChronoUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -59,6 +61,8 @@ data class HubState(
   val held: Map<String, HeldDecision> = emptyMap(),
   /** What this phone sent, or holds to send, for each ask, so a row that was answered can say so. */
   val sent: Map<String, Sent> = emptyMap(),
+  /** Follow-ups written while the hub could not be reached, oldest first. They send when it is back. */
+  val followUps: List<QueuedFollowUp> = emptyList(),
 )
 
 /** A project's digest marked seen up to its newest update, [eventId] at [at]. */
@@ -97,6 +101,7 @@ class HubRepository(
   private val seenKey = "seen." + hub.id
   private val heldKey = "held." + hub.id
   private val seenStoreKey = "seenp." + hub.id
+  private val followUpKey = "followups." + hub.id
 
   // Guards the held map, its timers and what is on its way, so an answer is claimed for sending exactly once.
   private val holdLock = Any()
@@ -122,6 +127,7 @@ class HubRepository(
           hub = hub,
           connection = if (hub.unpaired) Connection.Unpaired else Connection.Connecting,
           outbox = loadOutbox(),
+          followUps = loadFollowUps(),
           snoozes = loadSnoozes(),
           seenAt = store.get(seenKey)?.toLongOrNull()?.let(Instant::ofEpochMilli),
           seenCursors = seen.cursorEpochMilli.mapValues { Instant.ofEpochMilli(it.value) },
@@ -181,6 +187,7 @@ class HubRepository(
         val after = client.now()
         _state.update { if (it.snapshot?.sameContentAs(after) == true) it else it.copy(snapshot = after) }
       }
+      flushFollowUps()
       pushOwed()
     } catch (e: HubException) {
       settle(e)
@@ -461,6 +468,85 @@ class HubRepository(
     return sent
   }
 
+  /**
+   * Sends a follow-up on an answered ask. Offline it waits on this phone under [key], and goes when the hub is back.
+   * A follow-up is not an answer: it never takes the place of one in the outbox, and an ask takes any number of them.
+   */
+  suspend fun followUp(ask: Ask, body: String, key: String): SendResult {
+    val text = body.trim()
+    if (text.isEmpty()) return SendResult.Failed
+    // A send that was started is finished or queued even when the screen that asked for it goes away.
+    return withContext(NonCancellable) { mutex.withLock {
+      try {
+        client.followUp(ask.id, text, key)
+        refreshLocked()
+        SendResult.Sent
+      } catch (e: HubException.Unreachable) {
+        queueFollowUp(QueuedFollowUp(ask.id, key, text, ask.agent, ask.sentence, clock.instant().toEpochMilli()))
+        settle(e)
+        SendResult.Queued
+      } catch (e: HubException.NotAllowed) {
+        SendResult.NotAllowed
+      } catch (e: HubException.Rejected) {
+        SendResult.Rejected(e.status, e.detail)
+      } catch (e: HubException.ServerError) {
+        SendResult.Failed
+      } catch (e: HubException) {
+        settle(e)
+        SendResult.Failed
+      }
+    } }
+  }
+
+  private suspend fun flushFollowUps() {
+    for (q in _state.value.followUps.filter { it.refusal == null }) {
+      // Cancelled while an earlier one was sending: it does not go, and a refusal does not bring it back.
+      if (_state.value.followUps.none { it.key == q.key }) continue
+      try {
+        client.followUp(q.askId, q.body, q.key)
+        removeFollowUp(q.key)
+      } catch (e: HubException.Rejected) {
+        // The hub will never take it, such as an ask whose session was pruned: the text stays, with why, to copy.
+        replaceFollowUp(q.copy(refusal = e.detail ?: "the hub did not accept it"), onlyIfKept = true)
+      } catch (e: HubException.NotAllowed) {
+        replaceFollowUp(q.copy(refusal = "not for a phone"), onlyIfKept = true)
+      } catch (e: HubException.ServerError) {
+        // Left for the next refresh, and the rest still go.
+      } catch (e: HubException.Unreachable) {
+        return
+      } catch (e: HubException) {
+        settle(e)
+        return
+      }
+    }
+  }
+
+  /** Follow-ups for an ask that wait on this phone, or were turned down by the hub, oldest first. */
+  fun pendingFollowUps(askId: String): List<QueuedFollowUp> = _state.value.followUps.filter { it.askId == askId }
+
+  /** Drops a follow-up that has not been sent, or that the hub refused. */
+  fun dropFollowUp(key: String) = removeFollowUp(key)
+
+  private fun queueFollowUp(q: QueuedFollowUp) = replaceFollowUp(q)
+
+  private fun replaceFollowUp(q: QueuedFollowUp, onlyIfKept: Boolean = false) {
+    _state.update { s ->
+      val kept = s.followUps.any { it.key == q.key }
+      if (!kept && onlyIfKept) s else s.copy(followUps = if (kept) s.followUps.map { if (it.key == q.key) q else it } else s.followUps + q)
+    }
+    persistFollowUps()
+  }
+
+  private fun removeFollowUp(key: String) {
+    _state.update { s -> s.copy(followUps = s.followUps.filter { it.key != key }) }
+    persistFollowUps()
+  }
+
+  private fun loadFollowUps(): List<QueuedFollowUp> =
+    store.get(followUpKey)?.let { runCatching { StoreJson.decodeFromString(ListSerializer(QueuedFollowUp.serializer()), it) }.getOrNull() }.orEmpty()
+
+  private fun persistFollowUps() = store.put(followUpKey, StoreJson.encodeToString(ListSerializer(QueuedFollowUp.serializer()), _state.value.followUps))
+
   private suspend fun deliver(q: QueuedDecision) =
     when (q.kind) {
       DecisionKind.Answer -> client.answer(q.askId, q.text.orEmpty())
@@ -682,7 +768,7 @@ sealed interface SendResult {
   data object NotAllowed : SendResult
 
   /** The hub turned the call down with a 4xx. It is not queued: the same call would get the same answer. */
-  data class Rejected(val status: Int) : SendResult
+  data class Rejected(val status: Int, val detail: String? = null) : SendResult
 }
 
 object Versions {

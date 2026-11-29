@@ -1,5 +1,9 @@
 package dev.agync.agenthub.viewmodel
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.agync.agenthub.Fixtures
 import dev.agync.agenthub.MainDispatcherRule
 import dev.agync.agenthub.data.Refusal
@@ -8,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -18,7 +23,15 @@ import org.junit.Test
 class ItemViewModelTest {
   @get:Rule val main = MainDispatcherRule()
 
-  private fun vm(rig: Fixtures.Rig, id: String) = ItemViewModel(rig.repo, id, Fixtures.fmt(), rig.clock)
+  private val store = ViewModelStore()
+  private var made = 0
+
+  // Held in a store, as an activity holds them, so each test can end them as the activity would.
+  private fun vm(rig: Fixtures.Rig, id: String): ItemViewModel =
+    ViewModelProvider.create(store, viewModelFactory { initializer { ItemViewModel(rig.repo, id, Fixtures.fmt(), rig.clock) } })["item-${made++}", ItemViewModel::class]
+
+  /** Ends every view model while the test's main dispatcher is still set. */
+  @After fun clear() = store.clear()
 
   private fun collect(v: ItemViewModel, into: MutableList<ItemEvent>) = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined).launch { v.events.collect { into += it } }
 
@@ -67,7 +80,9 @@ class ItemViewModelTest {
   @Test fun `the next ask follows the order Now holds when it has one`() = runTest {
     val rig = Fixtures.rig()
     rig.repo.refresh()
-    val ui = ItemViewModel(rig.repo, "7HQ2KD", Fixtures.fmt(), rig.clock) { listOf("7HQ2KD", "9MX4TB", "DS5REF") }.ui.value as ItemUi.Open
+    val ui =
+      ViewModelProvider.create(store, viewModelFactory { initializer { ItemViewModel(rig.repo, "7HQ2KD", Fixtures.fmt(), rig.clock) { listOf("7HQ2KD", "9MX4TB", "DS5REF") } } })["ordered", ItemViewModel::class]
+        .ui.value as ItemUi.Open
     assertEquals("9MX4TB", ui.next?.id)
   }
 
@@ -184,5 +199,117 @@ class ItemViewModelTest {
     val failed = events.single() as ItemEvent.Failed
     assertTrue(failed.message, failed.message.contains("web app"))
     assertTrue(v.ui.value is ItemUi.Open)
+  }
+
+  private fun waitingFollowUpAsk(id: String, session: String? = null, sessionName: String? = null) =
+    dev.agync.agenthub.model.Ask(
+      id = id, kind = dev.agync.agenthub.model.AskKind.Question, agent = "docs-sweep", sentence = "Which port?", askedAt = Fixtures.now.minusSeconds(3600),
+      status = dev.agync.agenthub.model.AskStatus.Answered, decidedAt = Fixtures.now.minusSeconds(3000), decidedWith = "8080 (recommended)", decidedBy = "human",
+      receipts = dev.agync.agenthub.model.Receipts(session = session, sessionName = sessionName, eventId = id),
+    )
+
+  @Test fun `an answer sent from this phone is told as sent from this phone, not as decided on another device`() = runTest {
+    val rig = Fixtures.rig(backgroundScope)
+    rig.repo.refresh()
+    val v = vm(rig, "9MX4TB")
+    v.answer("Yes, tonight")
+    advanceTimeBy(HubRepository.HOLD.toMillis() + 1)
+    runCurrent()
+    val ui = v.ui.value as ItemUi.Resolved
+    assertEquals("Answered from this phone at 14:32", ui.answeredLine)
+    assertEquals("Answered", ui.status)
+    assertTrue(ui.followable)
+  }
+
+  @Test fun `an old answered ask opens by its id with its thread, the first ask left to the title`() = runTest {
+    val rig = Fixtures.rig()
+    val ui = vm(rig, "RL14").ui.value as ItemUi.Resolved
+    assertEquals("Answered by you at 14:02", ui.answeredLine)
+    assertEquals("Answered, followed up", ui.status)
+    assertEquals(listOf("Cut it", "wait for #88", "holding, #88 lands about 2h", "asks: Cut without #89?", "yes"), ui.rows.map { it.text })
+    assertEquals(listOf("14:02", "14:09", "14:11", "14:17", "14:22"), ui.rows.map { it.at })
+    assertEquals("Delivered 14:10, given to the agent", ui.rows[1].status)
+    assertEquals(listOf(false, false, false, true, true), ui.rows.map { it.nested })
+    assertEquals("Cut 1.4 today?" to "You followed up at 14:09: wait for #88", ui.quote)
+  }
+
+  @Test fun `a follow-up is sent under its key, shows as sent and not yet given, and the ask reads followed up`() = runTest {
+    val rig = Fixtures.rig()
+    rig.seeded.archive(waitingFollowUpAsk("Q1"))
+    val v = vm(rig, "Q1")
+    val events = mutableListOf<ItemEvent>()
+    val job = collect(v, events)
+    v.followUp("Use 9090 instead", "k-1")
+    job.cancel()
+    assertEquals(listOf<ItemEvent>(ItemEvent.FollowedUp(queued = false)), events)
+    assertEquals(listOf(Triple("Q1", "Use 9090 instead", "k-1")), rig.seeded.followUpsPosted)
+    val ui = v.ui.value as ItemUi.Resolved
+    assertEquals("Answered, followed up", ui.status)
+    assertEquals("Sent, not yet given to the agent", ui.rows.last().status)
+  }
+
+  @Test fun `a follow-up offline waits on the phone and the ask already reads followed up`() = runTest {
+    val rig = Fixtures.rig()
+    rig.seeded.archive(waitingFollowUpAsk("Q1"))
+    val v = vm(rig, "Q1")
+    rig.seeded.reachable = false
+    val events = mutableListOf<ItemEvent>()
+    val job = collect(v, events)
+    v.followUp("Use 9090 instead", "k-1")
+    job.cancel()
+    assertEquals(listOf<ItemEvent>(ItemEvent.FollowedUp(queued = true)), events)
+    val ui = v.ui.value as ItemUi.Resolved
+    assertEquals("Answered, followed up", ui.status)
+    assertEquals(dev.agync.agenthub.model.FollowUps.WAITING, ui.rows.last().status)
+    assertEquals("k-1", ui.rows.last().pendingKey)
+    v.dropFollowUp("k-1")
+    assertEquals("Answered", (v.ui.value as ItemUi.Resolved).status)
+  }
+
+  @Test fun `a follow-up the hub refuses says why and leaves the screen as it was`() = runTest {
+    val rig = Fixtures.rig()
+    rig.seeded.archive(waitingFollowUpAsk("Q1"))
+    rig.seeded.prunedAsks += "Q1"
+    val v = vm(rig, "Q1")
+    val events = mutableListOf<ItemEvent>()
+    val job = collect(v, events)
+    v.followUp("Use 9090 instead", "k-1")
+    job.cancel()
+    val failed = events.single() as ItemEvent.Failed
+    assertTrue(failed.message, failed.message.contains("pruned"))
+    assertEquals("Answered", (v.ui.value as ItemUi.Resolved).status)
+  }
+
+  @Test fun `a follow-up to a session that ended says it is given when the session resumes`() = runTest {
+    val rig = Fixtures.rig()
+    rig.seeded.archive(waitingFollowUpAsk("Q1", session = "01JDQ8AB"))
+    val v = vm(rig, "Q1")
+    v.followUp("Use 9090 instead", "k-1")
+    val ui = v.ui.value as ItemUi.Resolved
+    assertEquals("Sent, given to the agent when feat-invoices/migrations resumes", ui.rows.last().status)
+  }
+
+  @Test fun `a linked ask that waits shows what it follows and the thread before it`() = runTest {
+    val rig = Fixtures.rig()
+    rig.seeded.addLinkedAsk()
+    rig.repo.refresh()
+    val ui = vm(rig, "RL16").ui.value as ItemUi.Open
+    assertEquals("re: Cut 1.4 today?", dev.agync.agenthub.model.AskText.reLine(ui.ask))
+    assertEquals("asked: Cut 1.4 today?", ui.rows.first().text)
+    assertEquals(6, ui.rows.size)
+  }
+
+  @Test fun `a follow-up the hub refused later does not make the ask read followed up`() = runTest {
+    val rig = Fixtures.rig()
+    rig.seeded.archive(waitingFollowUpAsk("Q1"))
+    val v = vm(rig, "Q1")
+    rig.seeded.reachable = false
+    v.followUp("too late", "k-1")
+    rig.seeded.prunedAsks += "Q1"
+    rig.seeded.reachable = true
+    rig.repo.refresh()
+    val ui = v.ui.value as ItemUi.Resolved
+    assertEquals("Answered", ui.status)
+    assertEquals("Not sent: the session was pruned. Nothing would read this.", ui.rows.last().status)
   }
 }

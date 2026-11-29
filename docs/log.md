@@ -15,6 +15,13 @@ software release notes and the repository changelog.
   the answers for the 5 second undo as a group with **Undo all**, counts
   decisions on the done screen, and in walk mode is never sent by voice alone.
 
+### Follow-ups and threads on the Android app
+
+* **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) gains the
+  Android answered ask: who answered and from where, the ask's thread with who and
+  when, **Follow up** with its composer and where a follow-up stands, linked asks
+  read as "re: ...", and Follow up in a run.
+
 ### Artifacts on the Android app
 
 * **Update**: [Artifacts](/guides/human/artifacts.md) gains an Android section: an

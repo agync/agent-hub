@@ -1,6 +1,7 @@
 package dev.agync.agenthub.data
 
 import dev.agync.agenthub.model.Ask
+import dev.agync.agenthub.model.AskThread
 import dev.agync.agenthub.model.ArtifactSummary
 import dev.agync.agenthub.model.ArtifactComment
 import dev.agync.agenthub.model.ArtifactVersionInfo
@@ -81,6 +82,15 @@ interface HubClient {
   suspend fun ask(id: String): Ask
 
   suspend fun answer(askId: String, text: String)
+
+  /**
+   * A follow-up on an answered or decided ask: a later message that steers the agent and leaves the recorded answer as
+   * it was. [idempotencyKey] makes a retry return the first one, so a send that may have landed is safe to repeat.
+   */
+  suspend fun followUp(askId: String, body: String, idempotencyKey: String)
+
+  /** The ask's family in the hub's event order: the first ask, its linked asks, and every event on their threads. */
+  suspend fun thread(askId: String): AskThread
 
   suspend fun decide(askId: String, approve: Boolean, note: String?)
 

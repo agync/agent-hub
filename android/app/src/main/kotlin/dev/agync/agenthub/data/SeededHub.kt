@@ -17,7 +17,13 @@ import dev.agync.agenthub.model.ArtifactSummary
 import dev.agync.agenthub.model.ArtifactView
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
+import dev.agync.agenthub.model.AskParent
+import dev.agync.agenthub.model.AskThread
+import dev.agync.agenthub.model.FollowUp
+import dev.agync.agenthub.model.ThreadEntry
+import dev.agync.agenthub.model.ThreadRole
 import dev.agync.agenthub.model.AskStatus
+import dev.agync.agenthub.model.AskText
 import dev.agync.agenthub.model.Enrolment
 import dev.agync.agenthub.model.EndedSession
 import dev.agync.agenthub.model.EventKind
@@ -114,6 +120,78 @@ class SeededHub(
   )
 
   private val answered = mutableListOf<FeedEvent>()
+
+  /**
+   * Asks answered earlier. The hub's Now lists only what waits, so these are reached by id, as an old answered ask is.
+   * The release ask has a follow-up, a reply and a linked ask answered after it.
+   */
+  private val archive = mutableListOf(
+    Ask(
+      id = "RL14", kind = AskKind.Question, agent = "release-bot", sentence = "Cut 1.4 today?",
+      prose = "All checks are green on main. #88 is the last open PR in the milestone.",
+      project = "billing-svc", tool = "claude", machine = "laptop", askedAt = ago(34), answers = listOf("Cut it (recommended)", "Wait for #88"),
+      receipts = Receipts("release-1-4", 12, null, null, null, "RL14", "release-1-4"),
+      status = AskStatus.Answered, decidedAt = ago(30), decidedWith = "Cut it (recommended)", decidedBy = "human",
+      followUps = listOf(FollowUp("U000", "wait for #88", ago(23), ago(22))),
+    ),
+    Ask(
+      id = "RL15", kind = AskKind.Question, agent = "release-bot", sentence = "Cut without #89?",
+      project = "billing-svc", tool = "claude", machine = "laptop", askedAt = ago(15), answers = listOf("yes", "no, wait for #89"),
+      receipts = Receipts("release-1-4", 12, null, null, null, "RL15", "release-1-4"),
+      status = AskStatus.Answered, decidedAt = ago(10), decidedWith = "yes", decidedBy = "human", parent = AskParent("RL14", "Cut 1.4 today?"),
+    ),
+  )
+
+  private val families = mutableMapOf(
+    "RL14" to listOf(
+      ThreadEntry("T01", ThreadRole.Ask, "RL14", "release-bot", false, "Cut 1.4 today?", ago(34)),
+      ThreadEntry("T02", ThreadRole.Answer, "RL14", "You", true, "Cut it (recommended)", ago(30)),
+      ThreadEntry("T03", ThreadRole.FollowUp, "RL14", "You", true, "wait for #88", ago(23), ago(22)),
+      ThreadEntry("T04", ThreadRole.Reply, "RL14", "release-bot", false, "holding, #88 lands about 2h", ago(21)),
+      ThreadEntry("T05", ThreadRole.LinkedAsk, "RL15", "release-bot", false, "Cut without #89?", ago(15)),
+      ThreadEntry("T06", ThreadRole.Answer, "RL15", "You", true, "yes", ago(10)),
+    ),
+  )
+
+  /** Puts an ask in the archive, with its family when it has one, for a test or a screen that needs an old ask. */
+  fun archive(ask: Ask, family: List<ThreadEntry>? = null) {
+    archive += ask
+    if (family != null) families[ask.parent?.id ?: ask.id] = family
+  }
+
+  /** A linked ask waits on Now, set apart from the default list since every screen counts the asks on it. */
+  fun addLinkedAsk() {
+    asks += Ask(
+      id = "RL16", kind = AskKind.Question, agent = "release-bot", sentence = "Ship the release notes without #89?",
+      prose = "#88 landed. #89 is still in review, about a day out.", project = "billing-svc", tool = "claude", machine = "laptop", askedAt = ago(2),
+      answers = listOf("yes", "no, wait for #89"), receipts = Receipts("release-1-4", 12, null, null, null, "RL16", "release-1-4"),
+      parent = AskParent("RL14", "Cut 1.4 today?"),
+    )
+  }
+
+  /** The follow-ups the phone sent, as the hub got them: ask, body and key. */
+  val followUpsPosted = mutableListOf<Triple<String, String, String>>()
+
+  /** Asks whose session was pruned: the hub refuses a follow-up on them. */
+  val prunedAsks: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+  private val followUpKeys = mutableMapOf<String, String>()
+
+  private fun find(id: String): Ask? = asks.firstOrNull { it.id == id } ?: archive.firstOrNull { it.id == id }
+
+  private fun replace(a: Ask) {
+    val i = asks.indexOfFirst { it.id == a.id }
+    if (i >= 0) asks[i] = a else archive[archive.indexOfFirst { it.id == a.id }] = a
+  }
+
+  /** The hub gives a follow-up to the agent: its Delivered time is set from now. */
+  fun deliverFollowUps(askId: String) {
+    val a = find(askId) ?: return
+    replace(a.copy(followUps = a.followUps.map { it.copy(deliveredAt = it.deliveredAt ?: clock.instant()) }))
+    families.entries.toList().forEach { (root, list) ->
+      families[root] = list.map { if (it.role == ThreadRole.FollowUp && it.askId == askId && it.deliveredAt == null) it.copy(deliveredAt = clock.instant()) else it }
+    }
+  }
 
   private val feed = mutableListOf(
     FeedEvent("E1", EventKind.Asked, "nightly", "asks: Upgrade k3s to 1.31 tonight?", "gemini", "build-box", ago(24), "home-lab", waitingOnYou = true, askId = "9MX4TB"),
@@ -216,14 +294,42 @@ class SeededHub(
 
   override suspend fun ask(id: String): Ask {
     gate()
-    return asks.firstOrNull { it.id == id } ?: throw HubException.Unreachable("no ask $id")
+    return find(id) ?: throw HubException.Unreachable("no ask $id")
+  }
+
+  override suspend fun followUp(askId: String, body: String, idempotencyKey: String) {
+    gate()
+    if (followUpKeys[idempotencyKey] != null) return
+    val a = find(askId) ?: throw HubException.Rejected(404, "no ask $askId")
+    if (a.waiting) throw HubException.Rejected(409, "the ask is open: answer it instead")
+    if (askId in prunedAsks) throw HubException.Rejected(409, "the session was pruned. Nothing would read this.")
+    val id = "U%03d".format(followUpsPosted.size + 1)
+    followUpKeys[idempotencyKey] = id
+    followUpsPosted += Triple(askId, body, idempotencyKey)
+    val f = FollowUp(id, body, clock.instant())
+    replace(a.copy(followUps = a.followUps + f))
+    val root = a.parent?.id ?: a.id
+    families[root] = (families[root] ?: generic(a)) + ThreadEntry(id, ThreadRole.FollowUp, askId, "You", true, body, f.at)
+  }
+
+  private fun generic(a: Ask): List<ThreadEntry> =
+    listOfNotNull(
+      ThreadEntry("${a.id}-0", ThreadRole.Ask, a.id, a.agent, false, a.sentence, a.askedAt),
+      a.decidedAt?.let { ThreadEntry("${a.id}-1", if (a.kind == AskKind.Approval) ThreadRole.Decision else ThreadRole.Answer, a.id, "You", true, a.decidedWith ?: AskText.outcome(a.status), it) },
+    ) + a.followUps.map { ThreadEntry(it.id, ThreadRole.FollowUp, a.id, "You", true, it.body, it.at, it.deliveredAt) }
+
+  override suspend fun thread(askId: String): AskThread {
+    gate()
+    val a = find(askId) ?: throw HubException.Rejected(404, "no ask $askId")
+    val root = a.parent?.id ?: a.id
+    return AskThread(root, families[root] ?: generic(a))
   }
 
   private fun close(id: String, status: AskStatus, text: String, kind: EventKind) {
     val i = asks.indexOfFirst { it.id == id }
     if (i < 0) return
     val a = asks[i]
-    asks[i] = a.copy(status = status, decidedAt = clock.instant(), decidedWith = text)
+    asks[i] = a.copy(status = status, decidedAt = clock.instant(), decidedWith = text, decidedBy = "human")
     answered += FeedEvent("done-$id", kind, "You", text, at = clock.instant(), project = a.project, askId = id)
   }
 
@@ -267,7 +373,7 @@ class SeededHub(
 
   override suspend fun sessions(project: String): List<SessionSummary> = gate().let { sessions.filter { it.project == project } }
 
-  override suspend fun session(id: String): SessionSummary = gate().let { sessions.first { it.id == id || it.name == id } }
+  override suspend fun session(id: String): SessionSummary = gate().let { sessions.firstOrNull { it.id == id || it.name == id } ?: throw HubException.Rejected(404, "no session $id") }
 
   override suspend fun endSession(id: String) {
     gate()

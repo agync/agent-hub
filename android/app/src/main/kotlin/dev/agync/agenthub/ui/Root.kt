@@ -511,12 +511,15 @@ private fun ItemRoute(
   val clipboard = platform
   var noteVersion by remember { mutableIntStateOf(0) }
   var notice by remember { mutableStateOf<String?>(null) }
+  var followedUp by remember { mutableIntStateOf(0) }
+  var failures by remember { mutableIntStateOf(0) }
   LaunchedEffect(vm) {
     vm.events.collect { e ->
       when (e) {
         is ItemEvent.Done -> if (e.nextAskId != null) nav.replace(Route.Item(e.nextAskId)) else nav.pop()
         ItemEvent.Noted -> noteVersion++
-        is ItemEvent.Failed -> notice = e.message
+        is ItemEvent.FollowedUp -> { notice = null; followedUp++ }
+        is ItemEvent.Failed -> { notice = e.message; failures++ }
         else -> Unit
       }
     }
@@ -532,8 +535,9 @@ private fun ItemRoute(
       onNext = { nav.pop() }, onOpenSession = { nav.push(Route.Session(it)) }, onOpenArtifact = { nav.push(Route.Viewer("ar1")) }, onCopy = { clipboard.copy("copied", it) },
       onResolve = vm::resolveIdea, onClear = vm::clearIdea, onNote = vm::replyIdea,
       onOpenBrain = { session, key -> nav.push(Route.Brain(session, dev.agync.agenthub.model.BrainPath.of(key))) },
+      onFollowUp = vm::followUp, onDropFollowUp = vm::dropFollowUp, onFollowUpOpened = { notice = null },
     ),
-    wide = wide, noteVersion = noteVersion, notice = notice,
+    wide = wide, noteVersion = noteVersion, notice = notice, followedUp = followedUp, failures = failures,
   )
 }
 
@@ -562,6 +566,7 @@ private fun RunRoute(nowVm: NowViewModel, nowUi: dev.agync.agenthub.viewmodel.No
       onDone = ::leave,
       onKeepGoing = nowVm::keepGoing,
       onAnswerPile = { asks, label -> nowVm.runAnswerPile(asks, label) },
+      onFollowUp = nowVm::followUp,
     ),
   )
 }

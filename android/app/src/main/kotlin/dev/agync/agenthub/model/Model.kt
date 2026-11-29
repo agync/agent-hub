@@ -90,6 +90,12 @@ data class Ask(
   val decidedAt: Instant? = null,
   val decidedWith: String? = null,
   val related: List<RelatedAsk> = emptyList(),
+  /** Who decided it, as the hub names the actor: "human", an agent, or "hub" when the deadline did. */
+  val decidedBy: String? = null,
+  /** The person's later messages on this ask, oldest first. */
+  val followUps: List<FollowUp> = emptyList(),
+  /** The earlier ask this one follows from, when it is a linked ask. */
+  val parent: AskParent? = null,
 ) {
   val waiting: Boolean get() = status == AskStatus.Waiting
 }

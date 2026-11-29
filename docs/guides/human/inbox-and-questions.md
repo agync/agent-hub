@@ -185,6 +185,24 @@ hub's read cursor for the project moves after that. Opening a project's feed mar
 On the Android app an answer is not sent at once. It waits on the phone for 5 seconds with **Undo**,
 then goes to the hub. If you leave the app in those 5 seconds, it is sent as you leave.
 
+An answered ask opens on its outcome, such as "Answered, followed up", and one line that says who
+answered and from where as far as the phone knows: "Answered from this phone at 14:02" when that phone
+sent it, "Answered by you at 14:02" when the hub only says a person did. Under it is the ask's thread
+in the order it happened, each line with who wrote it and when: your answer, each follow-up, the
+agent's replies, and any linked ask with its own answer set in under it. A linked ask that still
+waits reads "re: Cut 1.4 today?" on Now, in the sheet, in a run and on its own screen.
+
+**Follow up** opens a sheet that quotes the question and what the agent was told last, and takes a
+message of up to 2000 characters. Three starters add an opening line: **Change my answer**, **Add a
+condition** and **Wait first**. The recorded answer does not change. Under the follow-up in the thread
+the phone says where it stands: "Delivered 14:10, given to the agent" once the hub has handed it to an
+agent (given, not proof that the agent read it or acted on it), "Sent, not yet given to the agent", or
+"Sent, given to the agent when feat-payments resumes" if that session has ended. With the hub out of
+reach the follow-up waits on the phone, "Waiting to send", and goes when the hub is back; you can
+cancel it until it does. In a run, **Follow up** appears on the bar above the dock once an answer has
+been sent, and beside every answer on the run's last screen. There is no **Follow up** in a
+notification, and the app does not offer it by voice in walk mode.
+
 ## Enrolment requests
 
 A new agent's self-enrolment arrives as an approval, and its card reads

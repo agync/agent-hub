@@ -80,6 +80,7 @@ private fun Layers(ask: Ask, fmt: Fmt, onVerb: (String) -> Unit, onOpen: () -> U
     style = Hub.type.metaStrong.copy(fontSize = 13.sp, color = c.ink2), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp),
   )
   Text(ask.sentence, style = Hub.type.itemTitle.copy(fontSize = 20.sp, lineHeight = 27.sp, color = c.ink), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp))
+  AskText.reLine(ask)?.let { Text(it, style = Hub.type.meta.copy(fontSize = 15.sp, color = c.ink2), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp)) }
   Text(AskText.why(ask), style = Hub.type.meta.copy(fontSize = 15.sp, color = c.ink2), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp))
   val body = AskText.contextAfterWhy(ask)
   if (body != null) {

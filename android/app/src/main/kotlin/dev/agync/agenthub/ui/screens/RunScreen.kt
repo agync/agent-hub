@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -32,6 +33,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +44,10 @@ import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.AskText
+import dev.agync.agenthub.data.SendResult
+import dev.agync.agenthub.model.FollowBar
+import dev.agync.agenthub.model.FollowTarget
+import dev.agync.agenthub.model.FollowUps
 import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.model.LaterOption
 import dev.agync.agenthub.model.Pile
@@ -66,6 +72,8 @@ import dev.agync.agenthub.ui.theme.HubField
 import dev.agync.agenthub.ui.theme.HubIconButton
 import dev.agync.agenthub.ui.theme.SectionLabel
 import dev.agync.agenthub.ui.theme.SmallTopBar
+import dev.agync.agenthub.ui.theme.TextAction
+import kotlinx.coroutines.launch
 import java.time.Instant
 
 /** What the run does with a tap, supplied by the host so the fingerprint can sit in front of an approval. */
@@ -79,6 +87,8 @@ data class RunActions(
   val onKeepGoing: () -> Unit,
   /** A pile answered with one choice: the asks left ticked, and the option's label. */
   val onAnswerPile: (List<Ask>, String) -> Unit = { _, _ -> },
+  /** Sends a follow-up on an answer the run sent: the ask, the text and the key. */
+  val onFollowUp: suspend (Ask, String, String) -> SendResult = { _, _, _ -> SendResult.Failed },
 )
 
 /**
@@ -91,11 +101,31 @@ fun RunScreen(
   initialPile: Boolean = false, initialLeft: Set<String> = emptySet(),
 ) {
   val c = Hub.colors
+  var following by rememberSaveable { mutableStateOf<String?>(null) }
+  var failures by rememberSaveable { mutableStateOf(0) }
+  var error by rememberSaveable { mutableStateOf<String?>(null) }
+  val scope = rememberCoroutineScope()
+  val open = { id: String -> error = null; following = id }
   Box(modifier.fillMaxSize().background(c.bg).testTag("Run")) {
     val done = view.done
     val ask = view.current
-    if (done != null) DoneScreen(done, view.undo, fmt, now, actions)
-    else if (ask != null) AskScreen(ask, view.position, view.undo, fmt, now, actions, initialLater, initialContext, hint = view.run.outcomes.isEmpty(), pile = view.pile, initialPile = initialPile, initialLeft = initialLeft)
+    if (done != null) DoneScreen(done, view.undo, view.follow, view.targets, open, fmt, now, actions)
+    else if (ask != null) AskScreen(ask, view.position, view.undo, view.follow, open, fmt, now, actions, initialLater, initialContext, hint = view.run.outcomes.isEmpty(), pile = view.pile, initialPile = initialPile, initialLeft = initialLeft)
+    view.targets[following]?.let { t ->
+      FollowUpSheet(
+        t.ask.agent, FollowUps.quoteSent(t.ask, t.label, t.at, fmt), t.ask.kind == AskKind.Approval, null, failures, { following = null },
+        { body, key ->
+          scope.launch {
+            when (val r = actions.onFollowUp(t.ask, body, key)) {
+              SendResult.Sent, SendResult.Queued -> following = null
+              is SendResult.Rejected -> { error = r.detail?.let { "The hub did not take it: $it" } ?: "The hub did not accept that."; failures++ }
+              else -> { error = "The hub could not take that. Try again."; failures++ }
+            }
+          }
+        },
+        error = error,
+      )
+    }
   }
 }
 
@@ -112,7 +142,8 @@ private fun sentences(text: String): String {
 
 @Composable
 private fun AskScreen(
-  ask: Ask, position: String, undo: UndoBar?, fmt: Fmt, now: Instant, a: RunActions, initialLater: Boolean, initialContext: Boolean, hint: Boolean, pile: Pile?, initialPile: Boolean, initialLeft: Set<String>,
+  ask: Ask, position: String, undo: UndoBar?, follow: FollowBar?, onFollow: (String) -> Unit, fmt: Fmt, now: Instant, a: RunActions, initialLater: Boolean, initialContext: Boolean, hint: Boolean,
+  pile: Pile?, initialPile: Boolean, initialLeft: Set<String>,
 ) {
   val c = Hub.colors
   var pileOpen by rememberSaveable(ask.id) { mutableStateOf(initialPile) }
@@ -148,6 +179,7 @@ private fun AskScreen(
         Text("${AskText.kindLabel(ask.kind)} · ${deadlineWords(ask, fmt, now)}", style = Hub.type.metaStrong.copy(fontSize = 13.sp, color = c.ink2))
       }
       Text(ask.sentence, style = Hub.type.itemTitle.copy(fontSize = 24.sp, lineHeight = 31.sp, color = c.ink), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 8.dp))
+      AskText.reLine(ask)?.let { Text(it, style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink2), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 4.dp)) }
       Text(AskText.why(ask), style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink2), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 8.dp))
       val body = AskText.contextAfterWhy(ask)
       if (body != null && ask.kind == AskKind.Approval) {
@@ -197,7 +229,7 @@ private fun AskScreen(
       }
       Box(Modifier.padding(bottom = 16.dp))
     }
-    if (undo != null) UndoLine(undo, a.onUndo)
+    if (undo != null) UndoLine(undo, a.onUndo) else if (follow != null) FollowLine(follow, onFollow)
     ActionBar {
       Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HubButton("Later", { later = true }, size = ButtonSize.Large, contentDescription = "Later, on this phone")
@@ -231,8 +263,16 @@ private fun UndoLine(undo: UndoBar, onUndo: (String) -> Unit) {
   }
 }
 
+/** The last answer sent, with Follow up, where the undo bar was: one line above the dock, so the dock stays as it is. */
 @Composable
-private fun DoneScreen(done: RunDone, undo: UndoBar?, fmt: Fmt, now: Instant, a: RunActions) {
+private fun FollowLine(follow: FollowBar, onFollow: (String) -> Unit) {
+  Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+    HubSnackbar(follow.message, actionLabel = "Follow up", onAction = { onFollow(follow.target.ask.id) })
+  }
+}
+
+@Composable
+private fun DoneScreen(done: RunDone, undo: UndoBar?, follow: FollowBar?, targets: Map<String, FollowTarget>, onFollow: (String) -> Unit, fmt: Fmt, now: Instant, a: RunActions) {
   val c = Hub.colors
   Column(Modifier.fillMaxSize()) {
     SmallTopBar("Run done", titleMuted = true, onBack = a.onDone, backDescription = "Back to Now", leadGlyph = G.Close)
@@ -248,9 +288,12 @@ private fun DoneScreen(done: RunDone, undo: UndoBar?, fmt: Fmt, now: Instant, a:
       if (done.answered.isNotEmpty()) {
         SectionLabel("You answered", count = done.answered.size)
         done.answered.forEach { (ask, label) ->
-          Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Text(ask.sentence, style = Hub.type.meta.copy(fontSize = 15.sp, color = c.ink2))
-            Text(label, style = Hub.type.body.copy(fontWeight = FontWeight.Medium, color = c.ink), modifier = Modifier.padding(top = 2.dp))
+          Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+              Text(ask.sentence, style = Hub.type.meta.copy(fontSize = 15.sp, color = c.ink2))
+              Text(label, style = Hub.type.body.copy(fontWeight = FontWeight.Medium, color = c.ink), modifier = Modifier.padding(top = 2.dp))
+            }
+            if (ask.id in targets) TextAction("Follow up", { onFollow(ask.id) }, Modifier.semantics { contentDescription = "Follow up to ${ask.agent}: ${ask.sentence}" })
           }
         }
       }

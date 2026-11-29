@@ -164,7 +164,7 @@ class NowViewModel(
         snoozes = state.snoozes,
         steady = arranged.view,
         offer = FocusRun.offer(arranged.view),
-        run = focus?.let { RunView.of(it, arranged.view, state.held, waitingIds(state), now) },
+        run = focus?.let { RunView.of(it, arranged.view, state.held, waitingIds(state), now, state.sent, state.outbox.filter { q -> !q.refused }.mapTo(HashSet()) { q -> q.askId }) },
         digest = digest.view,
         digestNow = DigestBuilder.arrange(null, state).view,
       )
@@ -294,6 +294,9 @@ class NowViewModel(
 
   /** Holds an approval's decision as [answer] holds an answer. */
   fun decide(ask: Ask, approve: Boolean, note: String? = null): Boolean = repo.holdDecision(ask, approve, note?.trim()?.takeIf { it.isNotEmpty() })
+
+  /** A follow-up on an answer this phone sent. It goes at once, or waits on the phone until the hub is back. */
+  suspend fun followUp(ask: Ask, body: String, key: String): SendResult = repo.followUp(ask, body, key)
 
   /** Undo: takes back an answer still held on this phone, and the whole pile it was held with. In a run, the asks come back on screen. */
   fun undo(askId: String): Boolean {

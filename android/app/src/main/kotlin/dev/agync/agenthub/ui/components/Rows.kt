@@ -151,6 +151,7 @@ fun AskRow(
     head = {
       Column {
         Text(agentSentence(ask.agent, AskText.rowTail(ask), c), style = Hub.type.body.copy(color = c.ink))
+        AskText.reLine(ask)?.let { Text(it, style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.padding(top = 2.dp)) }
         if (sub != null) Text(sub, style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.padding(top = 2.dp))
       }
     },
