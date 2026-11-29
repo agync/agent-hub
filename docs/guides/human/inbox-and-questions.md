@@ -146,6 +146,14 @@ the question, why you see it and more context on request. Tap an answer to send 
 **Send** to send the agent's recommended answer. An approval offers **Approve** and **Decline**.
 The run ends on a screen that says you can stop here and lists what is left.
 
+**Since you looked** on the Android app is a digest. Now shows one line, such as "11 updates in 3
+projects, none of them need you", and **Open digest** opens one line per project: how many updates
+and the newest finished and published items by name. A line opens to its updates, and a tap on one
+opens the project. The check on a line marks that project seen on the phone, and **Mark all seen**
+marks every project. Nothing in the digest needs an answer, because asks stay on Now. A project
+marked seen keeps its place on the screen until you leave it, with an **Undo** for 5 seconds, and the
+hub's read cursor for the project moves after that. Opening a project's feed marks it seen too.
+
 On the Android app an answer is not sent at once. It waits on the phone for 5 seconds with **Undo**,
 then goes to the hub. If you leave the app in those 5 seconds, it is sent as you leave.
 

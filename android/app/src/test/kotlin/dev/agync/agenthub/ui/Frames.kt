@@ -46,6 +46,12 @@ import dev.agync.agenthub.model.SteadyGroup
 import dev.agync.agenthub.model.SteadyHold
 import dev.agync.agenthub.model.SteadyList
 import dev.agync.agenthub.ui.screens.QuickSheet
+import dev.agync.agenthub.ui.screens.DigestActions
+import dev.agync.agenthub.ui.screens.DigestScreen
+import dev.agync.agenthub.model.DigestBuilder
+import dev.agync.agenthub.model.DigestView
+import dev.agync.agenthub.data.SeenHold
+import dev.agync.agenthub.data.SeenMark
 import dev.agync.agenthub.ui.screens.RunActions
 import dev.agync.agenthub.ui.screens.RunScreen
 import dev.agync.agenthub.data.DecisionKind
@@ -63,13 +69,14 @@ class Frame(val name: String, val time: String = "14:32", val fontScale: Float =
 
 private val noPair = PairActions({}, {}, {}, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
 private val noNow = NowActions({}, { _, _ -> }, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {})
+private val noDigest = DigestActions({}, {}, {}, {}, {}, {})
 private val noItem = ItemActions({}, {}, {}, {}, {}, { _, _, _ -> }, {}, {}, {}, {}, {}, {}, {})
 
 object Frames {
   val names =
     listOf(
       "pair-welcome", "pair-scan", "pair-confirm", "pair-sas", "pair-sas-slow", "pair-confirmed", "pair-refused", "pair-ran-out", "pair-notify", "pair-manual", "pair-code-failed", "pair-camera-denied", "pair-notify-denied",
-      "pair-too-old", "home", "home-top", "home-steady", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-undo", "run-later", "run-done", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
+      "pair-too-old", "home", "home-top", "home-steady", "home-since", "digest", "digest-open", "digest-seen", "digest-all-seen", "digest-calm", "digest-200", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-undo", "run-later", "run-done", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
       "item-question", "item-question-rec", "item-approval", "item-enrol", "item-queued", "item-refused", "item-resolved",
       "projects", "project-feed", "project-sessions", "session", "artifacts", "artifact-viewer", "artifact-locked",
       "hub", "member", "settings", "storage-prune", "tablet", "nav-200", "search",
@@ -88,13 +95,27 @@ object Frames {
     val view = SteadyList.arrange(hold, state, Fixtures.now, fmt.zone, sent).view
     return nowVm(rig).ui.value.copy(
       kind = NowScreenKind.Content, meta = "Tue 24 Nov · 2 live · synced 14:32", lastVia = "LAN",
-      model = NowBuilder.build(state, Fixtures.now, fmt), steady = view, offer = FocusRun.offer(view),
+      model = NowBuilder.build(state, Fixtures.now, fmt), steady = view, offer = FocusRun.offer(view), digest = DigestBuilder.arrange(null, state).view, digestNow = DigestBuilder.arrange(null, state).view,
     )
   }
 
   /** A decision held on the phone, as the repository holds one, without a timer that could send it mid-frame. */
   private fun held(ask: dev.agync.agenthub.model.Ask, kind: DecisionKind, text: String?, label: String) =
     HeldDecision(QueuedDecision(ask.id, ask.agent, ask.sentence, kind, text, queuedAtEpochMilli = Fixtures.now.toEpochMilli()), label, Fixtures.now.plusSeconds(5).toEpochMilli())
+
+  /** The digest as it is put together, then with [marked] projects marked seen on the phone, still inside their undo window. */
+  private fun digestView(rig: Fixtures.Rig, marked: Set<String> = emptySet(), calm: Boolean = false): DigestView {
+    val state = rig.repo.state.value
+    val first = DigestBuilder.arrange(null, state)
+    if (marked.isEmpty()) return first.view
+    val marks = first.view.rows.filter { it.line.project in marked }.map { SeenMark(it.line.project, it.line.newest.id, it.line.newest.at) }
+    val after =
+      state.copy(
+        seenCursors = marks.associate { it.project to it.at }, seenMarkedAt = Fixtures.now,
+        seenHeld = if (calm) emptyMap() else marks.associate { it.project to SeenHold(it, null, null, Fixtures.now) },
+      )
+    return DigestBuilder.arrange(if (calm) null else first.hold, after).view
+  }
 
   private val noRun = RunActions({}, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, {}, {}, {})
 
@@ -153,6 +174,15 @@ object Frames {
         rig.repo.unsnooze("DS5REF")
         Frame(name, nav = 0, badge = 4) { NowScreen(steadyUi(rig), fmt, noNow) }
       }
+      "home-since" -> {
+        rig.repo.unsnooze("DS5REF")
+        Frame(name, nav = 0, badge = 4) { NowScreen(steadyUi(rig), fmt, noNow, initialScrollIndex = 30) }
+      }
+      "digest", "digest-200" -> Frame(name, fontScale = if (name == "digest-200") 2f else 1f) { DigestScreen(digestView(rig), fmt, noDigest) }
+      "digest-open" -> Frame(name) { DigestScreen(digestView(rig), fmt, noDigest, initialOpen = setOf("billing-svc")) }
+      "digest-seen" -> Frame(name) { DigestScreen(digestView(rig, setOf("home-lab")), fmt, noDigest) }
+      "digest-all-seen" -> Frame(name) { DigestScreen(digestView(rig, setOf("billing-svc", "home-lab", "docs-site")), fmt, noDigest) }
+      "digest-calm" -> Frame(name) { DigestScreen(digestView(rig, setOf("billing-svc", "home-lab", "docs-site"), calm = true), fmt, noDigest) }
       "home-steady-200" -> {
         rig.repo.unsnooze("DS5REF")
         Frame(name, nav = 0, badge = 4, fontScale = 2f) { NowScreen(steadyUi(rig), fmt, noNow) }

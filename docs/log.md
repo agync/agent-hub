@@ -46,6 +46,14 @@ software release notes and the repository changelog.
   [Harness plugins](/guides/agents/plugins.md): a batch holding a `follow_up`
   wakes an idle agent inside the five-minute wake limit, and `HUB_WAKE=never`
   still wakes nothing.
+### The Android app's "Since you looked" is a digest
+
+* **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says
+  "Since you looked" on the Android app is one line per project with a count
+  and a summary of the newest finished and published items, that a check marks
+  a project seen with a 5 second undo before the hub's read cursor moves, and
+  that no ask appears in it.
+
 ### The Android app answers in a focus run, with a 5 second undo
 
 * **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says

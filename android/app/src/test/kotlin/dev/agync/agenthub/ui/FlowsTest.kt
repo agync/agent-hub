@@ -7,6 +7,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeRight
@@ -681,6 +682,109 @@ class FlowsTest {
     compose.assertEveryControlIsNamedAndBigEnough()
     compose.onNodeWithContentDescription("End the run").performClick()
     waitFor("You can stop here.")
+    compose.assertEveryControlIsNamedAndBigEnough()
+  }
+
+  private fun openDigest(app: App) {
+    show(app)
+    waitForDesc("Now, 4 need you")
+    scrollTo(hasText("Open digest"))
+    compose.onNodeWithText("Open digest").performClick()
+    waitFor("Asks are never here. They are on Now.")
+  }
+
+  private fun lineTop(project: String) = compose.onNode(hasText(project) and hasClickAction()).fetchSemanticsNode().boundsInRoot.top
+
+  @Test fun `Now offers one digest line, which opens grouped by project with no ask in it`() {
+    val app = App().paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    scrollTo(hasText("11 updates in 3 projects"))
+    compose.onNodeWithText("None of them need you").assertExists()
+    compose.onNodeWithText("nightly published Backup report").assertDoesNotExist()
+    compose.onNodeWithText("Open digest").performClick()
+    waitFor("Asks are never here. They are on Now.")
+    compose.onNodeWithText("11 updates in 3 projects. None need you.").assertExists()
+    compose.onNodeWithText("Finished: tests green on staging. Published: release notes v2. 3 more.").assertExists()
+    compose.onNodeWithText("Finished: Pi-hole moved to the new node. Published: Backup report. 2 more.").assertExists()
+    compose.onNodeWithText("Published: Docs sweep report. 1 more.").assertExists()
+    compose.onNodeWithText("asks: Upgrade k3s", substring = true).assertDoesNotExist()
+  }
+
+  @Test fun `marking a project seen leaves every other line where it was, with an Undo that brings it back`() {
+    val app = App(hold = Duration.ofMinutes(1)).paired()
+    openDigest(app)
+    compose.onNode(hasText("home-lab") and hasClickAction()).performClick()
+    waitFor("upgrade-dns finished: Pi-hole moved to the new node")
+    val docs = lineTop("docs-site")
+    val billing = lineTop("billing-svc")
+    compose.onNodeWithContentDescription("Mark home-lab seen").performClick()
+    waitFor("1 project marked seen")
+    compose.onNodeWithText("Seen").assertExists()
+    assertEquals(docs, lineTop("docs-site"), 0.5f)
+    assertEquals(billing, lineTop("billing-svc"), 0.5f)
+    compose.onNodeWithText("11 updates in 3 projects. None need you.").assertExists()
+    compose.onNodeWithText("Undo").performClick()
+    waitForDesc("Mark home-lab seen")
+    compose.onNodeWithText("Seen").assertDoesNotExist()
+    assertTrue(app.hub.feedSeen.isEmpty())
+  }
+
+  @Test fun `mark all seen ends on a calm line, and the hub's cursors move after the window`() {
+    val app = App().paired()
+    openDigest(app)
+    compose.onNodeWithText("Mark all 3 seen").performClick()
+    waitFor("You are up to date.")
+    compose.onNodeWithText("Back to Now").assertExists()
+    compose.waitUntil(5_000) { app.hub.feedSeen.keys == setOf("billing-svc", "home-lab", "docs-site") }
+    compose.onNodeWithText("Back to Now").performClick()
+    waitForDesc("Now, 4 need you")
+    val list = compose.onNode(androidx.compose.ui.test.hasScrollToNodeAction())
+    list.performScrollToIndex(list.fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.CollectionInfo].rowCount - 1)
+    compose.onNodeWithText("Open digest").assertDoesNotExist()
+  }
+
+  @Test fun `a line opens to its updates, four at a time, and an update opens its project`() {
+    val app = App().paired()
+    openDigest(app)
+    compose.onNode(hasText("billing-svc") and hasClickAction()).performClick()
+    waitFor("feat-invoices published release notes v2")
+    compose.onNodeWithText("feat-invoices noted: migration 0042 is additive").assertExists()
+    compose.onNodeWithText("fix-rounding noted: rounding fixed for tax lines").assertExists()
+    compose.onNodeWithText("fix-rounding finished: lint clean").assertDoesNotExist()
+    compose.onNodeWithText("Show 1 more").performClick()
+    waitFor("fix-rounding finished: lint clean")
+    compose.onNodeWithText("feat-invoices published release notes v2").performClick()
+    waitFor("Sessions")
+    compose.runOnIdle { app.navigator.pop() }
+    waitFor("Asks are never here. They are on Now.")
+    compose.onNodeWithText("Seen").assertExists()
+    compose.onNodeWithContentDescription("Mark billing-svc seen").assertDoesNotExist()
+  }
+
+  @Test fun `an update that arrives waits under a line until it is shown`() {
+    val app = App().paired()
+    openDigest(app)
+    runBlocking {
+      app.hub.captureIdea("home-lab", "Try Longhorn again", null)
+      app.repo.refresh()
+    }
+    waitFor("1 new update arrived")
+    compose.onNodeWithText("11 updates in 3 projects. None need you.").assertExists()
+    compose.onNodeWithContentDescription("Show the new update").performClick()
+    waitFor("12 updates in 3 projects. None need you.")
+    compose.onNodeWithText("1 new update arrived").assertDoesNotExist()
+  }
+
+  @Test fun `in the digest every control is named and at least 48 by 48`() {
+    val app = App(hold = Duration.ofMinutes(1)).paired()
+    openDigest(app)
+    compose.assertEveryControlIsNamedAndBigEnough()
+    compose.onNode(hasText("billing-svc") and hasClickAction()).performClick()
+    waitFor("feat-invoices published release notes v2")
+    compose.assertEveryControlIsNamedAndBigEnough()
+    compose.onNodeWithContentDescription("Mark billing-svc seen").performClick()
+    waitFor("1 project marked seen")
     compose.assertEveryControlIsNamedAndBigEnough()
   }
 }

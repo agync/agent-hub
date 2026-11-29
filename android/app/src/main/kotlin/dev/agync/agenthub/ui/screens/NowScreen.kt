@@ -90,7 +90,8 @@ data class NowActions(
   val onSearch: () -> Unit,
   val onMore: () -> Unit,
   val onSessions: () -> Unit,
-  val onMarkSeen: () -> Unit,
+  /** Opens the digest of what is new, one line per project. */
+  val onOpenDigest: () -> Unit,
   val onCancelQueued: (String) -> Unit,
   val onScanFresh: () -> Unit,
   val onPairAgain: () -> Unit,
@@ -189,7 +190,6 @@ fun NowList(ui: NowUi, fmt: Fmt, actions: NowActions, state: LazyListState, sele
         HubChip("All", ui.filter == NowFilter.All, { actions.onFilter(NowFilter.All) }, count = m.allCount)
         HubChip("Needs you", ui.filter == NowFilter.NeedsYou, { actions.onFilter(NowFilter.NeedsYou) }, count = m.needsYou.size, countAccent = true)
         if (ui.sinceLabel == "Waiting to send") HubChip("Waiting to send", ui.filter == NowFilter.WaitingToSend, { actions.onFilter(NowFilter.WaitingToSend) }, count = m.waitingToSend.size)
-        else HubChip("Since you looked", ui.filter == NowFilter.Since, { actions.onFilter(NowFilter.Since) }, count = m.since.size)
       }
     }
     if (all && ui.offlineBanner == null) item(key = "lede") { LedeText(SteadyList.lede(steady)) }
@@ -240,9 +240,21 @@ fun NowList(ui: NowUi, fmt: Fmt, actions: NowActions, state: LazyListState, sele
       item(key = "live-label") { SectionLabel("Live", count = m.live.count { it.parent == null }, endText = "Sessions", onEnd = actions.onSessions) }
       items(m.live, key = { "live-" + it.id }) { s -> SessionRow(s, ui.now, fmt, onClick = { actions.onOpenSession(s.id) }) }
     }
-    if ((all || ui.filter == NowFilter.Since) && m.since.isNotEmpty() && ui.sinceLabel == "Since you looked") {
-      item(key = "since-label") { SectionLabel("Since you looked", count = m.since.size, endText = "Mark seen", onEnd = actions.onMarkSeen) }
-      items(m.since, key = { "since-" + it.id }) { e -> EventRow(e, fmt.stamp(e.at, ui.now)) }
+    if (all && ui.offlineBanner == null && ui.digestNow.projects > 0) {
+      item(key = "digest-label") { SectionLabel("Since you looked", endText = "Open digest", onEnd = actions.onOpenDigest) }
+      item(key = "digest") {
+        HubRow(
+          glyph = { Glyph(G.Stack, tint = c.ink2) },
+          onClick = actions.onOpenDigest,
+          clickLabel = "Open the digest",
+          head = {
+            Column {
+              Text(ui.digestNow.lede, style = Hub.type.body.copy(color = c.ink))
+              Text("None of them need you", style = Hub.type.meta.copy(fontSize = 15.sp, color = c.ink2), modifier = Modifier.padding(top = 2.dp))
+            }
+          },
+        )
+      }
     }
     if (all && steady.rows.isEmpty() && steady.fresh.isEmpty() && m.answeredToday.isNotEmpty()) {
       item(key = "earlier-label") { SectionLabel("Earlier today") }

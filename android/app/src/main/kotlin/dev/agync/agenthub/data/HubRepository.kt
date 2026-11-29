@@ -47,12 +47,25 @@ data class HubState(
   val outbox: List<QueuedDecision> = emptyList(),
   val snoozes: Map<String, Instant> = emptyMap(),
   val lastVia: String? = null,
+  /** The older whole-hub mark, still read as a floor under every project's cursor. Nothing sets it now. */
   val seenAt: Instant? = null,
+  /** Per project, the time of the newest update marked seen on this phone: nothing at or before it is new. */
+  val seenCursors: Map<String, Instant> = emptyMap(),
+  /** The last time something was marked seen on this phone. */
+  val seenMarkedAt: Instant? = null,
+  /** Projects marked seen that can still be taken back. The hub's cursor moves when the window ends. */
+  val seenHeld: Map<String, SeenHold> = emptyMap(),
   /** Answers this phone holds before sending them, by ask, so they can be taken back. */
   val held: Map<String, HeldDecision> = emptyMap(),
   /** What this phone sent, or holds to send, for each ask, so a row that was answered can say so. */
   val sent: Map<String, Sent> = emptyMap(),
 )
+
+/** A project's digest marked seen up to its newest update, [eventId] at [at]. */
+data class SeenMark(val project: String, val eventId: String, val at: Instant)
+
+/** A mark inside its undo window, with where the cursor and the "marked at" time were before, so Undo puts them back. */
+data class SeenHold(val mark: SeenMark, val previous: Instant?, val previousMarkedAt: Instant?, val markedAt: Instant, val previousOwed: String? = null)
 
 /** A held answer that has left the phone, and what the hub made of it. */
 data class Released(val decision: QueuedDecision, val label: String, val result: SendResult)
@@ -78,11 +91,15 @@ class HubRepository(
   private val snoozeKey = "snoozes." + hub.id
   private val seenKey = "seen." + hub.id
   private val heldKey = "held." + hub.id
+  private val seenStoreKey = "seenp." + hub.id
 
   // Guards the held map, its timers and what is on its way, so an answer is claimed for sending exactly once.
   private val holdLock = Any()
   private val timers = HashMap<String, Job>()
   private val inflight = HashMap<String, HeldDecision>()
+
+  // Project to the newest event the hub has yet to be told is seen. Guarded by holdLock, and kept in the store.
+  private val owed = HashMap<String, String>()
   private val _holds = MutableSharedFlow<HeldDecision>(extraBufferCapacity = 16)
   private val _released = MutableSharedFlow<Released>(extraBufferCapacity = 16)
 
@@ -93,15 +110,20 @@ class HubRepository(
   val released: SharedFlow<Released> = _released.asSharedFlow()
 
   private val _state =
-    MutableStateFlow(
-      HubState(
-        hub = hub,
-        connection = if (hub.unpaired) Connection.Unpaired else Connection.Connecting,
-        outbox = loadOutbox(),
-        snoozes = loadSnoozes(),
-        seenAt = store.get(seenKey)?.toLongOrNull()?.let(Instant::ofEpochMilli),
-      ),
-    )
+    loadSeen().let { seen ->
+      owed.putAll(seen.owed)
+      MutableStateFlow(
+        HubState(
+          hub = hub,
+          connection = if (hub.unpaired) Connection.Unpaired else Connection.Connecting,
+          outbox = loadOutbox(),
+          snoozes = loadSnoozes(),
+          seenAt = store.get(seenKey)?.toLongOrNull()?.let(Instant::ofEpochMilli),
+          seenCursors = seen.cursorEpochMilli.mapValues { Instant.ofEpochMilli(it.value) },
+          seenMarkedAt = seen.markedAtEpochMilli.takeIf { it > 0 }?.let(Instant::ofEpochMilli),
+        ),
+      )
+    }
   val state: StateFlow<HubState> = _state
 
   /** The last time the hub answered, as precisely as the clock gives it. Not part of [state], so it never wakes a collector. */
@@ -154,6 +176,7 @@ class HubRepository(
         val after = client.now()
         _state.update { if (it.snapshot?.sameContentAs(after) == true) it else it.copy(snapshot = after) }
       }
+      pushOwed()
     } catch (e: HubException) {
       settle(e)
     }
@@ -240,6 +263,7 @@ class HubRepository(
   /** Sends every held answer now, as when the app leaves the screen: an answer is never left waiting on a stopped app. */
   fun flushHeld() {
     _state.value.held.keys.toList().forEach { release(it) }
+    _state.value.seenHeld.toList().forEach { (project, hold) -> releaseSeen(project, hold) }
   }
 
   /** Claims a held answer for sending. A timer passes its own [expected], so it never sends a later hold for the same ask. */
@@ -425,13 +449,133 @@ class HubRepository(
     persistSnoozes()
   }
 
-  /** "Mark seen": the Since you looked list starts from now. */
-  suspend fun markSeen() {
+  /**
+   * Marks each mark's project seen on this phone now, and holds the hub's cursor for the undo window. The cursor
+   * never moves back, so an update newer than the mark stays new.
+   */
+  fun markSeen(marks: List<SeenMark>) {
+    if (marks.isEmpty()) return
     val at = clock.instant()
-    store.put(seenKey, at.toEpochMilli().toString())
-    _state.update { it.copy(seenAt = at) }
-    guarded { markSeen() }
+    synchronized(holdLock) {
+      val s = _state.value
+      val holds =
+        marks.associate { m ->
+          // A project marked again inside its window goes back to where it was before the first mark.
+          val before = s.seenHeld[m.project]
+          m.project to
+            SeenHold(
+              m, if (before != null) before.previous else s.seenCursors[m.project], if (before != null) before.previousMarkedAt else s.seenMarkedAt, at,
+              if (before != null) before.previousOwed else owed[m.project],
+            )
+        }
+      _state.update { st ->
+        st.copy(
+          seenCursors = st.seenCursors + marks.associate { m -> m.project to maxOf(m.at, st.seenCursors[m.project] ?: m.at) },
+          seenMarkedAt = at,
+          seenHeld = st.seenHeld + holds,
+        )
+      }
+      for ((project, hold) in holds) {
+        owed[project] = hold.mark.eventId
+        timers["seen:$project"]?.cancel()
+        timers["seen:$project"] =
+          scope.launch {
+            delay(holdWindow.toMillis())
+            releaseSeen(project, hold)
+          }
+      }
+    }
+    persistSeen()
   }
+
+  /** Takes back every mark still inside its window: the projects are new again and the hub is never told. False when none is. */
+  fun undoSeen(): Boolean {
+    synchronized(holdLock) {
+      val held = _state.value.seenHeld
+      if (held.isEmpty()) return false
+      for ((project, hold) in held) {
+        timers.remove("seen:$project")?.cancel()
+        // What the hub was owed before this mark is owed again; this mark's own call was never made.
+        if (owed[project] == hold.mark.eventId) hold.previousOwed?.let { owed[project] = it } ?: owed.remove(project)
+      }
+      val earliest = held.values.minBy { it.markedAt }
+      _state.update { st ->
+        st.copy(
+          // A cursor that has since moved on, as when the project's feed was opened inside the window, stays where it is.
+          seenCursors =
+            st.seenCursors.toMutableMap().also { c ->
+              for ((p, h) in held) if (c[p] == h.mark.at) { if (h.previous == null) c.remove(p) else c[p] = h.previous }
+            },
+          seenMarkedAt = earliest.previousMarkedAt,
+          seenHeld = emptyMap(),
+        )
+      }
+    }
+    persistSeen()
+    return true
+  }
+
+  /**
+   * A project's feed was opened: the phone's cursor follows, and never goes back. [told] is whether the hub took the
+   * cursor along with the feed; when it did not, it is owed the newest event.
+   */
+  fun feedOpened(project: String, at: Instant, eventId: String, told: Boolean) {
+    synchronized(holdLock) {
+      val now = _state.value.seenCursors[project]
+      if (now == null || at.isAfter(now)) _state.update { it.copy(seenCursors = it.seenCursors + (project to at)) }
+      if (!told) owed[project] = eventId
+    }
+    persistSeen()
+  }
+
+  private fun releaseSeen(project: String, expected: SeenHold) {
+    synchronized(holdLock) {
+      if (_state.value.seenHeld[project] !== expected) return
+      _state.update { it.copy(seenHeld = it.seenHeld - project) }
+      timers.remove("seen:$project")?.cancel()
+    }
+    scope.launch { mutex.withLock { pushOwed() } }
+  }
+
+  /** Tells the hub the cursors it is owed, but not those still inside their window. One it cannot reach stays owed for the next refresh. */
+  private suspend fun pushOwed() {
+    val due = synchronized(holdLock) { owed.filterKeys { it !in _state.value.seenHeld } }
+    for ((project, eventId) in due) {
+      try {
+        client.markFeedSeen(project, eventId)
+        paid(project, eventId)
+      } catch (e: HubException.Unreachable) {
+        return
+      } catch (e: HubException.NotAllowed) {
+        paid(project, eventId)
+      } catch (e: HubException.Rejected) {
+        paid(project, eventId)
+      } catch (e: HubException.ServerError) {
+        // Left for the next refresh, and the rest still go.
+      } catch (e: HubException) {
+        settle(e)
+        return
+      }
+    }
+  }
+
+  private fun paid(project: String, eventId: String) {
+    synchronized(holdLock) { if (owed[project] == eventId) owed.remove(project) }
+    persistSeen()
+  }
+
+  private fun loadSeen(): SeenStore =
+    store.get(seenStoreKey)?.let { runCatching { StoreJson.decodeFromString(SeenStore.serializer(), it) }.getOrNull() } ?: SeenStore()
+
+  // Written under the lock, so an older snapshot can never land after a newer one.
+  private fun persistSeen() =
+    synchronized(holdLock) {
+      val s = _state.value
+      store.put(
+        seenStoreKey,
+        StoreJson.encodeToString(SeenStore.serializer(), SeenStore(s.seenCursors.mapValues { it.value.toEpochMilli() }, s.seenMarkedAt?.toEpochMilli() ?: 0, owed.toMap())),
+      )
+    }
 
   /** The ask as the hub has it now, for a notification that is opened after the ask was decided. */
   suspend fun askById(id: String): Ask? =

@@ -44,6 +44,7 @@ internal val GLYPH_SVG: Map<String, String> = mapOf(
   "filter" to "<path d=\"M4 7h16M7 12h10M10 17h4\"/>",
   "idea" to "<path d=\"M9 17.5h6M10 20.5h4\"/><path d=\"M8.5 14.5A6 6 0 1 1 15.5 14.5c-.6.5-.9 1.2-.9 2v1h-5.2v-1c0-.8-.3-1.5-.9-2Z\"/>",
   "snooze" to "<circle cx=\"12\" cy=\"13\" r=\"7.5\"/><path d=\"M9.5 10.5h5l-5 5h5M5 4 3 6M19 4l2 2\"/>",
+  "stack" to "<path d=\"M4 8h16M6 12h12M8 16h8M4 4h16v16H4z\"/>",
   "queue" to "<path d=\"M12 15V4.5M7.5 9 12 4.5 16.5 9\"/><path d=\"M4.5 14.5V19a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4.5\"/>",
   "open" to "<path d=\"M14 4.5h5.5V10M19.5 4.5 11 13\"/><path d=\"M17.5 14v5a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1V8.5a1 1 0 0 1 1-1h5\"/>",
   "history" to "<path d=\"M4.5 12a7.5 7.5 0 1 0 2.2-5.3\"/><path d=\"M4.5 4.5v3.7h3.7M12 8v4.2l2.8 1.8\"/>",

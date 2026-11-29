@@ -357,10 +357,6 @@ class TendrilHubClient(
     mapped { transport.json("POST", "/api/v1/projects/${pid(project)}/feed/seen", buildJsonObject { put("event_id", eventId) }) }
   }
 
-  override suspend fun markSeen() {
-    // Per-project cursors move when a feed is opened; there is no hub-wide cursor to move.
-  }
-
   private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
   companion object {

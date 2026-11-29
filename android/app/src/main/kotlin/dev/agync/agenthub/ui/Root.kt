@@ -46,6 +46,8 @@ import dev.agync.agenthub.ui.components.HubSheet
 import dev.agync.agenthub.ui.components.HubSnackbar
 import dev.agync.agenthub.ui.components.SettingsRow
 import dev.agync.agenthub.ui.screens.ArtifactsScreen
+import dev.agync.agenthub.ui.screens.DigestActions
+import dev.agync.agenthub.ui.screens.DigestScreen
 import dev.agync.agenthub.ui.screens.SearchScreen
 import dev.agync.agenthub.ui.screens.BrainEntryScreen
 import dev.agync.agenthub.ui.screens.HubScreen
@@ -284,7 +286,7 @@ private fun MainShell(container: AppContainer, repo: HubRepository, platform: Pl
     onSwitchHub = { sheet = { HubSwitchSheet(container, repo.hub.id, { sheet = null }, onPair) } },
     onSearch = { nav.push(Route.Search) },
     onMore = {},
-    onSessions = { nav.selectTab(Route.Projects) }, onMarkSeen = nowVm::markSeen, onCancelQueued = nowVm::cancelQueued,
+    onSessions = { nav.selectTab(Route.Projects) }, onOpenDigest = { nowVm.openDigest(); nav.push(Route.Digest) }, onCancelQueued = nowVm::cancelQueued,
     onScanFresh = onPair, onPairAgain = onPair, onForget = { container.forget(repo.hub.id) }, onDetails = { snack = Snack("Cannot reach ${repo.hub.name}. Tendril tries every way it knows.") },
     onCopy = { platform.copy("answer", it) }, onOpenSession = { nav.push(Route.Session(it)) },
   )
@@ -362,6 +364,14 @@ private fun RouteContent(
     }
     is Route.Item -> ItemRoute(route.askId, container, repo, nav, platform, gated, sheet, heldOrder = nowVm::heldOrder)
     Route.Run -> RunRoute(nowVm, nowUi, fmt, nav, gated)
+    Route.Digest ->
+      DigestScreen(
+        nowUi.digest, fmt,
+        DigestActions(
+          onBack = { nav.pop() }, onSeen = nowVm::markSeen, onSeenAll = nowVm::markAllSeen, onUndo = { nowVm.undoSeen() },
+          onShowNew = nowVm::showUpdates, onOpenProject = { nav.push(Route.Project(it)) },
+        ),
+      )
     is Route.Project -> {
       val vm: ProjectViewModel = viewModel(key = "project-" + route.name, factory = viewModelFactory { initializer { ProjectViewModel(repo, route.name) } })
       ProjectScreen(vm, state, fmt, now, { nav.pop() }, { nav.push(Route.Search) }, { openWeb("/projects/" + route.name + "/wiki") }, { nav.push(Route.Item(it)) }, { nav.push(Route.Session(it)) }, { nav.push(Route.Viewer(it)) }, initialTab = route.tab)

@@ -5,8 +5,12 @@ import androidx.lifecycle.viewModelScope
 import dev.agync.agenthub.data.Connection
 import dev.agync.agenthub.data.HubRepository
 import dev.agync.agenthub.data.SendResult
+import dev.agync.agenthub.data.SeenMark
 import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.Ask
+import dev.agync.agenthub.model.DigestBuilder
+import dev.agync.agenthub.model.DigestHold
+import dev.agync.agenthub.model.DigestView
 import dev.agync.agenthub.model.FocusRun
 import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.model.NowBuilder
@@ -70,6 +74,10 @@ data class NowUi(
   val offer: RunOffer? = null,
   /** The focus run under way, or null. */
   val run: RunView? = null,
+  /** What is new, one line per project, in the order it was put together when the digest opened. */
+  val digest: DigestView = DigestView(),
+  /** What is new right now, for the line on Now: it follows the hub, where [digest] holds the lines the screen opened with. */
+  val digestNow: DigestView = DigestView(),
 )
 
 sealed interface NowEvent {
@@ -99,18 +107,27 @@ class NowViewModel(
   /** Counts the times the person asked for the order to be put together again. */
   private val reorder = MutableStateFlow(0)
 
+  /** Counts the times the person asked for the digest to be put together again. */
+  private val digestRev = MutableStateFlow(0)
+
   private class Held(val rev: Int, val hold: SteadyHold?)
+
+  private class HeldDigest(val rev: Int, val hold: DigestHold?)
 
   // Kept here, not in the flow, so it outlives the pause between the app leaving the screen and coming back.
   private val held = AtomicReference(Held(0, null))
+  private val heldDigest = AtomicReference(HeldDigest(0, null))
   private var away = false
 
   val ui: StateFlow<NowUi> =
-    combine(repo.state, repo.syncedAt, filter, tick, combine(reorder, run) { r, f -> r to f }) { state, syncedAt, f, now, (rev, focus) ->
+    combine(repo.state, repo.syncedAt, filter, tick, combine(reorder, run, digestRev) { r, f, d -> Triple(r, f, d) }) { state, syncedAt, f, now, (rev, focus, drev) ->
       val model = NowBuilder.build(state, now, fmt)
       val box = held.get()
       val arranged = SteadyList.arrange(box.hold.takeIf { box.rev == rev }, state, now, fmt.zone, state.sent)
       held.compareAndSet(box, Held(rev, arranged.hold))
+      val dbox = heldDigest.get()
+      val digest = DigestBuilder.arrange(dbox.hold.takeIf { dbox.rev == drev }, state)
+      heldDigest.compareAndSet(dbox, HeldDigest(drev, digest.hold))
       val offline = state.connection as? Connection.Offline
       val snapshot = state.snapshot
       val kind =
@@ -147,6 +164,8 @@ class NowViewModel(
         steady = arranged.view,
         offer = FocusRun.offer(arranged.view),
         run = focus?.let { RunView.of(it, arranged.view, state.held, waitingIds(state)) },
+        digest = digest.view,
+        digestNow = DigestBuilder.arrange(null, state).view,
       )
     }
       // The list is built off the main thread, and only while a screen is collecting it: with the app in the background
@@ -158,6 +177,8 @@ class NowViewModel(
     NowUi(
       repo.hub.name, NowScreenKind.Loading, NowBuilder.build(repo.state.value, clock.instant(), fmt), NowFilter.All, "", null, "Since you looked", clock.instant(), emptyList(), emptyList(), null,
       steady = SteadyList.arrange(null, repo.state.value, clock.instant(), fmt.zone, emptyMap()).view,
+      digest = DigestBuilder.arrange(null, repo.state.value).view,
+      digestNow = DigestBuilder.arrange(null, repo.state.value).view,
     )
 
   init {
@@ -219,6 +240,17 @@ class NowViewModel(
   /** "Show" on the new asks, or a refresh: the order is put together again from what waits now, and answered rows go. */
   fun show() {
     reorder.update { it + 1 }
+    digestRev.update { it + 1 }
+  }
+
+  /** The digest is opened: it is put together from what is new now, and holds from there. */
+  fun openDigest() {
+    digestRev.update { it + 1 }
+  }
+
+  /** "Show" on the new updates: the digest is put together again from what is new now. */
+  fun showUpdates() {
+    digestRev.update { it + 1 }
   }
 
   /** The ids in the order the list holds them, for the item screen's next ask. */
@@ -310,7 +342,15 @@ class NowViewModel(
     repo.dropQueued(askId)
   }
 
-  fun markSeen() {
-    viewModelScope.launch { repo.markSeen() }
+  /** Marks the project's digest line seen, up to the newest update the line shows. The hub is told after the undo window. */
+  fun markSeen(project: String) = markSeen { it.line.project == project }
+
+  fun markAllSeen() = markSeen { true }
+
+  private fun markSeen(pick: (dev.agync.agenthub.model.DigestRow) -> Boolean) {
+    repo.markSeen(ui.value.digest.unseen.filter(pick).map { SeenMark(it.line.project, it.line.newest.id, it.line.newest.at) })
   }
+
+  /** Undo on the digest: takes back every project marked seen that is still inside its window. */
+  fun undoSeen(): Boolean = repo.undoSeen()
 }
