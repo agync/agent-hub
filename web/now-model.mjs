@@ -4,7 +4,7 @@
 // plain data, so the words are held by unit tests rather than by a page.
 
 import { askerKey, hasSession, isOutsider, isYou, subjectHTML, verb } from "./author.mjs";
-import { esc } from "./dom.mjs";
+import { answerLabel, esc } from "./dom.mjs";
 import { placeTime } from "./time.mjs";
 
 export { clockTime, placeTime } from "./time.mjs";
@@ -296,6 +296,8 @@ const DONE = /^(?:[a-z]+ed|picked up)\b/;
 // a verb, and a summary that does not say what was done reads as Now reads it.
 export function feedSentenceHTML(event, phrase = event.summary) {
   if (isOpen(event)) return askSentenceHTML(event);
+  // A signal on another event's thread is the agent replying there.
+  if (event.kind === "signal" && event.thread_id && event.thread_id !== event.id) return `${subjectHTML(event)} replied: ${esc(event.summary)}`;
   const said = String(phrase ?? "").trim().replace(/^([A-Z])(?=[a-z]+ed\b)/, (c) => c.toLowerCase());
   if (event.kind !== "signal" && DONE.test(said)) return `${subjectHTML(event)} ${esc(said)}`;
   return eventSentenceHTML(event);
@@ -368,10 +370,134 @@ export function threadReplies(id, events = []) {
 }
 
 // A reply on a thread, as markup: who, and what they said. An answer reads its
-// body, which is the decision or the words sent; anything else adds to the ask.
+// body, which is the decision or the words sent; a follow-up is the reader
+// correcting it; a signal is the agent replying; an idea's addendum adds to it.
 export function replySentenceHTML(event) {
   const who = subjectHTML(event);
   const body = typeof event.payload?.body === "string" && event.payload.body.trim() ? event.payload.body.trim() : "";
-  if (event.kind === "answer") return `${who} answered: ${esc(body || event.summary)}`;
-  return `${who} added: ${esc(body || event.summary)}`;
+  const said = esc(body || event.summary);
+  if (event.kind === "answer") return `${who} answered: ${esc(answerLabel(body || event.summary))}`;
+  if (event.kind === "follow_up") return `${who} followed up: ${said}`;
+  if (event.kind === "signal") return `${who} replied: ${said}`;
+  return `${who} added: ${said}`;
+}
+
+const trimmed = (value) => (typeof value === "string" ? value.trim() : "");
+
+// Whether the reader can follow up on an item: a question they answered or an
+// approval they decided. An enrolment is decided on the member, not steered.
+export function canFollowUp(item) {
+  if (!item || item.status !== "resolved") return false;
+  if (item.kind === "approval") return item.payload?.action !== "enrol_request";
+  return item.kind === "question";
+}
+
+const DECIDED_WORD = { approved: "Approved", declined: "Declined" };
+
+// What the asking agent was told last: the newest follow-up, else the answer,
+// else the decision with its note.
+export function lastTold(item) {
+  const follow = (item.follow_ups || []).at(-1);
+  if (follow && trimmed(follow.body)) return trimmed(follow.body);
+  if (item.answer && trimmed(item.answer.body)) return answerLabel(item.answer.body);
+  if (item.decision) {
+    const word = DECIDED_WORD[item.decision.decision] || trimmed(item.decision.decision);
+    const note = trimmed(item.decision.note);
+    return note ? `${word}: ${note}` : word;
+  }
+  return "";
+}
+
+// A resolved ask's state, on the kind line and as the header's title: the
+// outcome, then whether the reader followed it up, then its linked asks.
+export function askStateWords(outcome, { followedUp = false, linked = 0 } = {}) {
+  const line = [outcome, followedUp ? "followed up" : "", linked ? `${linked} linked ${linked === 1 ? "ask" : "asks"}` : ""]
+    .filter(Boolean)
+    .join(" · ");
+  return { line, title: followedUp ? `${outcome}, followed up` : outcome };
+}
+
+// The ask a linked ask follows from, as the line under it. The hub keeps the
+// link when the first ask is pruned and sends no summary for it.
+export function parentLine(parent) {
+  if (!parent || !parent.event_id) return "";
+  return `re: ${trimmed(parent.summary) || "an ask that was pruned"}`;
+}
+
+// Where a follow-up stands. Delivered is best effort: the agent's cursor
+// passed it, so it was given to the agent, which is not the same as read or
+// obeyed. An ended session gets it when it resumes.
+export function followUpStatus(followUp, { now = Date.now(), ended = "" } = {}) {
+  const at = Date.parse(followUp?.delivered_at || "");
+  if (Number.isFinite(at)) return `Delivered ${placeTime(at, now)}, given to the agent`;
+  if (ended) return `Sent, given to the agent when ${ended} resumes`;
+  return "Sent, not yet given to the agent";
+}
+
+const ROLE_GLYPH = { answer: "answer", decision: "answer", follow_up: "follow_up", reply: "signal" };
+const LINKED_STATE = { action: "waiting on you", waiting: "waiting on you", resolved: "answered" };
+
+// One entry of an ask's family as a sentence. An entry from the thread route
+// names its words in `body`; the kind the sentence reads by is the role.
+function entrySentenceHTML(entry) {
+  const who = subjectHTML(entry);
+  if (entry.role === "ask" || entry.role === "linked_ask") return eventSentenceHTML(entry);
+  const body = esc(trimmed(entry.body) || trimmed(entry.payload?.body) || entry.summary);
+  if (entry.role === "decision") {
+    const verb = { approved: "approved", declined: "declined" }[entry.decision || entry.payload?.decision];
+    if (entry.payload?.expired) return `${who} ${verb || "decided"} at the deadline`;
+    const note = trimmed(entry.payload?.note);
+    return `${who} ${verb || "decided"}${note ? `: ${esc(note)}` : ""}`;
+  }
+  if (entry.role === "answer") {
+    if (entry.payload?.expired) return `${who} closed it at the deadline, unanswered`;
+    return `${who} answered: ${esc(answerLabel(trimmed(entry.body) || trimmed(entry.payload?.body) || entry.summary))}`;
+  }
+  if (entry.role === "follow_up") return `${who} followed up: ${body}`;
+  if (entry.role === "reply") return `${who} replied: ${body}`;
+  return `${who} added: ${body}`;
+}
+
+// An ask's family from the thread route, as the rows the item draws, in time
+// order. A linked ask sits where it was asked, and its own answer, follow-ups
+// and replies are set in under it, so each answer reads under its question.
+// `ended` names the session of the ask `endedAsk` when it has ended, for a
+// follow-up on that ask not yet given to the agent.
+export function threadRows(thread, { now = Date.now(), ended = "", endedAsk = "" } = {}) {
+  const entries = [...(thread?.entries || [])].sort((a, b) => (a.event_id < b.event_id ? -1 : a.event_id > b.event_id ? 1 : 0));
+  const root = thread?.event_id || entries[0]?.event_id || "";
+  const row = (entry, nested) => {
+    const linked = entry.role === "linked_ask" || nested;
+    let note = "";
+    let waiting = false;
+    // Only the opened ask's session is known, so only its follow-ups wait on it.
+    if (entry.role === "follow_up") note = followUpStatus(entry, { now, ended: entry.ask_id === endedAsk ? ended : "" });
+    if (entry.role === "linked_ask") {
+      waiting = entry.status === "action" || entry.status === "waiting";
+      note = `linked ask · ${LINKED_STATE[entry.status] || "closed"}`;
+    }
+    return {
+      id: entry.event_id,
+      askId: entry.ask_id || entry.event_id,
+      role: entry.role,
+      glyph: ROLE_GLYPH[entry.role] || entry.kind,
+      html: entrySentenceHTML(entry),
+      at: entry.created_at,
+      nested,
+      linked,
+      note,
+      waiting,
+    };
+  };
+  const linkedIds = new Set(entries.filter((entry) => entry.role === "linked_ask" && entry.event_id !== root).map((entry) => entry.event_id));
+  const under = (entry) => entry.role !== "linked_ask" && linkedIds.has(entry.ask_id);
+  const rows = [];
+  for (const entry of entries) {
+    if (under(entry)) continue;
+    rows.push(row(entry, false));
+    if (entry.role === "linked_ask") {
+      for (const own of entries) if (own.ask_id === entry.event_id && under(own)) rows.push(row(own, true));
+    }
+  }
+  return rows;
 }

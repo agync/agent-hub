@@ -1483,16 +1483,20 @@ html.has-dialog { overflow: hidden; }
   touch-action: pan-x;
 }
 .toast-text { flex: 1; }
-.toast-undo, .toast-close {
+.toast-undo, .toast-action, .toast-close {
   position: relative; flex: none; min-height: 32px; padding: 0 var(--s-3);
   border: 1px solid var(--line-strong); border-radius: var(--r-1);
   background: transparent; color: inherit;
   font-size: var(--t-13); font-weight: 600;
 }
 .toast-close { display: inline-flex; align-items: center; justify-content: center; }
+/* A next step, such as Follow up, with the key that presses it. */
+.toast-action { display: inline-flex; align-items: center; gap: var(--s-2); }
+.toast-action kbd { height: 18px; min-width: 18px; background: transparent; border-color: currentColor; border-bottom-width: 1px; color: inherit; }
 @media (pointer: coarse) {
   /* The drawn box stays 32px, as the design has it; the finger gets 44. */
-  .toast-undo::after, .toast-close::after { content: ""; position: absolute; inset: -6px; }
+  .toast-undo::after, .toast-action::after, .toast-close::after { content: ""; position: absolute; inset: -6px; }
+  .toast-action kbd { display: none; }
 }
 
 /* component: composer. The one control a reply or a comment is written in.
@@ -1547,6 +1551,9 @@ button.composer-send:not([disabled]):not([aria-disabled="true"]):hover {
   margin: var(--s-1) 0 0; min-height: var(--composer-line);
   font-size: var(--t-12); line-height: var(--composer-line); color: var(--ink-3);
 }
+/* The count against a limit the hub refuses past, from nine tenths of it. */
+.composer-count { margin: 0; font-size: var(--t-12); line-height: var(--composer-line); color: var(--ink-2); }
+.composer-count[hidden] { display: none; }
 @media (pointer: coarse) {
   .composer-field {
     min-height: var(--tap);
@@ -2634,7 +2641,7 @@ button.is-copied, button.is-copied:hover { color: var(--ok); }
 .item-answer { display: flex; flex-direction: column; gap: var(--s-4); margin-top: var(--s-6); padding-top: var(--s-4); border-top: 1px solid var(--ink-3); }
 .item-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .item-acts button, .item .composer-option { display: inline-flex; align-items: center; gap: var(--s-2); }
-.item-answer button.item-ghost { display: inline-flex; align-items: center; gap: var(--s-2); border-color: transparent; color: var(--ink-2); }
+.item-answer button.item-ghost, .item-follow-card button.item-ghost { display: inline-flex; align-items: center; gap: var(--s-2); border-color: transparent; color: var(--ink-2); }
 .item-foot { display: flex; align-items: center; gap: var(--s-3); }
 .item-foot .item-after { flex: 1; min-width: 0; }
 .item-foot .item-ghost { margin-right: calc(-1 * var(--s-4)); }
@@ -2653,6 +2660,33 @@ button.is-copied, button.is-copied:hover { color: var(--ok); }
 .item-ts { margin: 0; font-size: var(--t-15); line-height: 1.6; color: var(--ink); overflow-wrap: anywhere; }
 .item-ts b { font-weight: 600; }
 .item-trow > .item-time { line-height: 24px; color: var(--ink-3); text-align: right; }
+/* An ask's family. A follow-up stands behind a 2px rule; a linked ask sits on
+   the sunken ground, its own answer set in one step under it; the item on
+   screen is the row marked current. */
+.item-tlist { list-style: none; margin: 0; padding: 0; }
+.item-tb { min-width: 0; }
+.item-tnote { margin: 0; font-size: var(--t-13); color: var(--ink-3); }
+.item-tnote.is-wait { color: var(--accent); }
+.item-trow.is-follow { box-shadow: inset 2px 0 0 var(--ink-3); margin-left: calc(-1 * var(--s-2)); padding-left: var(--s-2); }
+.item-trow.is-linked { background: var(--surface-2); margin-inline: calc(-1 * var(--s-2)); padding-inline: var(--s-2); }
+.item-trow.is-nested { padding-left: calc(var(--s-2) + var(--s-4)); }
+.item-trow[aria-current="true"] .item-ts { font-weight: 500; }
+.item-tlink { color: inherit; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+.item-tlink:hover { text-decoration-color: var(--ink-2); }
+.item-re { margin-top: var(--s-1); font-size: var(--t-13); }
+.item-re a { color: var(--ink-2); text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
+
+/* The end of an answered ask: Follow up, and the composer it opens in place,
+   quoting what it follows up on and what the agent was told last. */
+.item-follow { margin-top: var(--s-4); }
+.item-follow > .item-foot[hidden] { display: none; }
+.item-follow-open { display: inline-flex; align-items: center; gap: var(--s-2); }
+.item-follow-card { margin-top: var(--s-2); padding: var(--s-4); border: 1px solid var(--line-strong); border-radius: var(--r-2); }
+.item-follow-card[hidden] { display: none; }
+.item-follow-quote { margin: 0 0 var(--s-3); padding-left: var(--s-3); border-left: 2px solid var(--line-strong); font-size: var(--t-13); color: var(--ink-2); }
+.item-follow-quote b { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
+.item-follow-card .composer { margin: 0; }
+.item-follow-foot { margin-top: var(--s-2); }
 
 /* The margin. On a narrow stage it follows the item and keeps only what is
    related: the receipts are already under the title. */
@@ -2742,11 +2776,12 @@ a.item-step:hover { background: var(--surface-2); color: var(--ink); }
   .shell-controls.item-controls { display: none; }
   .item-main { padding-top: var(--s-4); }
   .item-due { display: none; }
-  .item-acts, .item-answer .item-foot button.item-ghost { display: none; }
+  .item-acts, .item-answer .item-foot button.item-ghost, .item-follow-open { display: none; }
   .item-answer { margin-top: var(--s-5); }
   /* What the bar covers is never the end of the item: the body runs on past
      it by the bar's own height and a gutter. */
   .item-pad.has-thumb { padding-bottom: calc(var(--s-2) + 28px + var(--s-1) + 52px + var(--s-3) + var(--s-6) + env(safe-area-inset-bottom, 0px)); }
+  .item-thumb[hidden] { display: none; }
   .item-thumb {
     display: block; position: fixed; inset: auto 0 0 0; z-index: 20;
     padding: var(--s-2) var(--s-4) calc(var(--s-3) + env(safe-area-inset-bottom, 0px));
@@ -7719,6 +7754,9 @@ dialog.dialog-project-delete {
    beside them and a click on the row to select it are left alone. */
 .now-ask-open { color: inherit; text-decoration: underline; text-decoration-color: var(--line-strong); text-underline-offset: 3px; }
 .now-ask-open:hover { text-decoration-color: var(--ink-2); }
+/* A linked ask names the ask it follows from on a line of its own. An inline
+   block, so the sentence's underline does not run under it. */
+.now-re { display: inline-block; width: 100%; font-size: var(--t-13); line-height: 1.5; color: var(--ink-3); }
 
 /* The verbs, at the end of the sentence. Only the selected row fills its
    primary; every other row's verbs are outlines. */

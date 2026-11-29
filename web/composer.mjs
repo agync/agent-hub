@@ -32,8 +32,10 @@ const TOUCH = () => Boolean(globalThis.matchMedia?.("(pointer: coarse)").matches
 // empty: why the send control does nothing yet, shown while the field is
 // blank. options: the answers the asker suggested, each sent as the body when
 // pressed. numbered: whether each suggested answer answers to its number key,
-// which a screen that owns the whole keyboard turns on. maxLength: the hub's own limit, when it has one. send: what to call
-// with the body; it rejects with the message the reader needs to see.
+// which a screen that owns the whole keyboard turns on. maxLength: the hub's own limit, when it has one. limit: a
+// limit the hub refuses past rather than one the field cuts at, counted from
+// nine tenths of it as the decision note's is. send: what to call with the
+// body; it rejects with the message the reader needs to see.
 export function composer({
   label,
   options = [],
@@ -42,11 +44,13 @@ export function composer({
   empty = "Write a reply to send it.",
   numbered = false,
   maxLength = 0,
+  limit = 0,
   send,
 }) {
   sequence += 1;
   const hintId = `composer-hint-${sequence}`;
   const errorId = `composer-error-${sequence}`;
+  const countId = `composer-count-${sequence}`;
 
   const form = document.createElement("form");
   form.className = "composer";
@@ -59,7 +63,7 @@ export function composer({
   field.placeholder = placeholder;
   if (maxLength) field.maxLength = maxLength;
   field.setAttribute("aria-label", label);
-  field.setAttribute("aria-describedby", `${hintId} ${errorId}`);
+  field.setAttribute("aria-describedby", limit ? `${hintId} ${countId} ${errorId}` : `${hintId} ${errorId}`);
 
   const button = document.createElement("button");
   button.type = "submit";
@@ -75,6 +79,14 @@ export function composer({
   const hint = document.createElement("p");
   hint.className = "composer-hint";
   hint.id = hintId;
+
+  // How long the words are against the hub's limit, in its own measure:
+  // characters of the trimmed text. It describes the field; crossing the
+  // limit is said once, on the alert line, rather than at every key.
+  const count = document.createElement("p");
+  count.className = "composer-count";
+  count.id = countId;
+  count.hidden = true;
 
   const error = document.createElement("p");
   error.className = "composer-error";
@@ -125,7 +137,9 @@ export function composer({
     extras.push(own);
     form.append(group);
   }
-  form.append(row, hint, error);
+  form.append(row, hint);
+  if (limit) form.append(count);
+  form.append(error);
 
   // The field's height is its row count, so the stylesheet owns every length
   // and the script only counts lines. Counted from one row: counting from the
@@ -141,6 +155,8 @@ export function composer({
     field.rows = Math.max(1, Math.min(MAX_LINES, lines));
   }
 
+  let wasOver = false;
+
   function sync() {
     const blank = !field.value.trim();
     button.setAttribute("aria-disabled", String(blank));
@@ -149,6 +165,17 @@ export function composer({
     // stays, empty, and the send control is described by nothing.
     const keys = TOUCH() ? "" : `${SEND_KEYS} to ${action.toLowerCase()}`;
     hint.textContent = blank ? empty : keys;
+    if (limit) {
+      const length = [...field.value.trim()].length;
+      count.hidden = length < limit * 0.9;
+      count.textContent = `${length} of ${limit} characters${length > limit ? `, ${length - limit} over the limit` : ""}`;
+      const over = length > limit;
+      if (over !== wasOver) {
+        wasOver = over;
+        error.hidden = !over;
+        error.textContent = over ? `Over the ${limit} character limit.` : "";
+      }
+    }
     fit();
   }
 

@@ -22,8 +22,10 @@ const BEHAVIOUR = {
 // row decides what each key does on it. A control a whole screen owns, such as
 // a tier's fold, names its key in `data-screen-key` instead. An opened item
 // names `j` and `k` on its previous and next controls, so the keys move from
-// item to item there and through the rows everywhere else.
-const ROW_KEYS = /^[1-9adejkrsq]$|^E$/;
+// item to item there and through the rows everywhere else. A toast that
+// offers a next step names its key the same way, and is pressed by it while it
+// stands and the screen has nothing of its own on that key.
+const ROW_KEYS = /^[1-9adefjkrsq]$|^E$/;
 
 // The screens the selection moves through. The other screens are fields and
 // cards rather than a list, so a selection there would have nothing to mean.
@@ -48,6 +50,7 @@ const SHORTCUTS = [
   ["r", "Reply on the selected row"],
   ["e", "Mark the selected idea done"],
   ["s", "Snooze the selected ask for an hour, or bring it back"],
+  ["f", "Follow up on an answered item, or on the ask the toast names"],
   ["q", "Show or hide the quiet tier on Now"],
   ["E", "Mark everything since you looked as seen"],
   ["c", "Toggle the comments aside"],
@@ -241,7 +244,9 @@ function keyed(event) {
   const key = CSS.escape(event.key);
   const row = chosen();
   const target =
-    row?.querySelector(`[data-key~="${key}"]`) || main.querySelector(`[data-screen-key~="${key}"]`);
+    row?.querySelector(`[data-key~="${key}"]`) ||
+    main.querySelector(`[data-screen-key~="${key}"]`) ||
+    document.querySelector(`.toast-region [data-screen-key~="${key}"]`);
   if (!target) return false;
   event.preventDefault();
   target.click();

@@ -30,6 +30,16 @@ software release notes and the repository changelog.
   version the menu names as a `.md` or `.html` file, a protected artifact warns before every
   share or save, comments can be written from the phone, and an artifact opens from the copy
   the phone kept when the hub is out of reach.
+### Follow up and read an ask's thread in the app
+
+* **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) adds
+  Follow up on an answer (the control, `f`, the toast's Follow up, the 2000
+  character limit, and what Delivered means) and Replies and linked asks, and
+  says the thread lists an ask's whole family and that an answered item opens
+  however old it is.
+* **Update**: [Human interface](/design/human-interface.md) describes the
+  family thread, Follow up on an answered item and on a phone's bar, "re:" on
+  a linked ask, and the `f` key.
 
 ### Agent replies and linked asks
 

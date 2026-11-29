@@ -5,6 +5,8 @@
 import { describe, expect, it } from "vitest";
 import {
   askQueue,
+  askStateWords,
+  canFollowUp,
   canWait,
   clip,
   clockTime,
@@ -12,8 +14,11 @@ import {
   eventSentenceHTML,
   askSentenceHTML,
   feedSentenceHTML,
+  followUpStatus,
+  lastTold,
   needsYou,
   needsYouCount,
+  parentLine,
   queuePlace,
   readSnoozes,
   relatedAsks,
@@ -23,6 +28,7 @@ import {
   snooze,
   summaryHTML,
   threadReplies,
+  threadRows,
   unsnooze,
   word,
 } from "../../web/now-model.mjs";
@@ -412,11 +418,26 @@ describe("the opened item's thread", () => {
     );
     const html = replySentenceHTML({ kind: "signal", actor: "bot", summary: "<i>later</i>" });
     expect(html).not.toContain("<i>");
-    expect(text(html)).toBe("bot added: <i>later</i>");
+    expect(text(html)).toBe("bot replied: <i>later</i>");
+  });
+
+  it("reads a follow-up as the reader's own correction", () => {
+    const html = replySentenceHTML({ kind: "follow_up", actor: "human", summary: 'follow-up on "x": wait', payload: { body: "wait for #88" } });
+    expect(text(html)).toBe("you followed up: wait for #88");
+  });
+
+  it("keeps an idea's addendum as an addition", () => {
+    expect(text(replySentenceHTML({ kind: "idea", actor: "bot", summary: "also the docs" }))).toBe("bot added: also the docs");
   });
 });
 
 describe("a feed row's sentence", () => {
+  it("reads a signal on an ask's thread as the agent replying", () => {
+    const reply = { id: "e5", thread_id: "e1", kind: "signal", actor: "bot", summary: "holding, #88 lands in about 2h" };
+    expect(text(feedSentenceHTML(reply))).toBe("bot replied: holding, #88 lands in about 2h");
+    expect(text(feedSentenceHTML({ ...reply, thread_id: null }))).toBe("bot noted: holding, #88 lands in about 2h");
+  });
+
   it("reads an open ask the way Now reads it", () => {
     const event = { kind: "approval", actor: "build-bot", summary: "Ship 1.10", inbox_status: "action" };
     expect(text(feedSentenceHTML(event, "Ship 1.10"))).toBe("build-bot wants a decision: Ship 1.10");
@@ -443,5 +464,171 @@ describe("a feed row's sentence", () => {
 
   it("gives the clock alone", () => {
     expect(clockTime(new Date(2026, 10, 20, 9, 5).getTime())).toBe("09:05");
+  });
+});
+
+// An ask's family as the thread route returns it: the first ask, its answer, a
+// linked ask the agent posted, the reader's follow-up on the first ask, the
+// agent's reply, and the answer to the linked ask, in event id order.
+const BOT = { kind: "participant", member: "laptop", agent: "release-bot", session: { id: "s1", name: "release-1-4" } };
+const YOU = { kind: "human" };
+const at = (minute) => new Date(2026, 10, 21, 14, minute).toISOString();
+const entry = (event_id, role, fields = {}) => ({
+  event_id,
+  role,
+  kind: { ask: "question", linked_ask: "question", answer: "answer", decision: "answer", follow_up: "follow_up", reply: "signal" }[role],
+  ask_id: "e01",
+  summary: "",
+  payload: null,
+  actor: "laptop",
+  author: BOT,
+  origin: null,
+  created_at: at(Number(event_id.slice(1))),
+  ...fields,
+});
+const family = (more = []) => ({
+  event_id: "e01",
+  project_id: "checks",
+  entries: [
+    entry("e01", "ask", { summary: "Cut 1.4 today?", status: "resolved" }),
+    entry("e02", "answer", { summary: "re: Cut 1.4 today?", body: "Cut it", author: YOU, actor: "human" }),
+    entry("e03", "linked_ask", { ask_id: "e03", parent_id: "e01", summary: "Cut without #89?", status: "resolved" }),
+    entry("e04", "follow_up", { summary: 'follow-up on "Cut 1.4 today?": wait for #88', body: "wait for #88", author: YOU, actor: "human", delivered_at: at(10) }),
+    entry("e05", "reply", { summary: "holding, #88 lands in about 2h" }),
+    entry("e06", "answer", { ask_id: "e03", summary: "re: Cut without #89?", body: "yes", author: YOU, actor: "human" }),
+    ...more,
+  ],
+});
+
+describe("an ask's thread", () => {
+  it("reads the family in time order, with a linked ask's own answer set in under it", () => {
+    const rows = threadRows(family(), { now: Date.parse(at(30)) });
+    expect(rows.map((row) => row.id)).toEqual(["e01", "e02", "e03", "e06", "e04", "e05"]);
+    expect(rows.map((row) => row.nested)).toEqual([false, false, false, true, false, false]);
+    expect(rows.map((row) => row.linked)).toEqual([false, false, true, true, false, false]);
+  });
+
+  it("says who and what at each step", () => {
+    const rows = threadRows(family(), { now: Date.parse(at(30)) });
+    expect(rows.map((row) => text(row.html))).toEqual([
+      "release-1-4 asked: Cut 1.4 today?",
+      "you answered: Cut it",
+      "release-1-4 asked: Cut without #89?",
+      "you answered: yes",
+      "you followed up: wait for #88",
+      "release-1-4 replied: holding, #88 lands in about 2h",
+    ]);
+    expect(rows.map((row) => row.glyph)).toEqual(["question", "answer", "question", "answer", "follow_up", "signal"]);
+    expect(rows.map((row) => row.at)).toEqual([at(1), at(2), at(3), at(6), at(4), at(5)]);
+  });
+
+  it("notes a linked ask's state and a follow-up's delivery under them", () => {
+    const rows = threadRows(family(), { now: Date.parse(at(30)) });
+    expect(rows[2].note).toBe("linked ask · answered");
+    expect(rows[2].waiting).toBe(false);
+    expect(rows[4].note).toBe("Delivered 14:10, given to the agent");
+    const open = threadRows(
+      { event_id: "e01", entries: [entry("e01", "ask", { status: "resolved" }), entry("e03", "linked_ask", { ask_id: "e03", parent_id: "e01", status: "action" })] },
+      { now: Date.parse(at(30)) },
+    );
+    expect(open[1].note).toBe("linked ask · waiting on you");
+    expect(open[1].waiting).toBe(true);
+  });
+
+  it("waits on an ended session only for that session's own ask", () => {
+    const thread = {
+      event_id: "e01",
+      entries: [
+        entry("e01", "ask", { status: "resolved" }),
+        entry("e02", "follow_up", { body: "a", author: YOU }),
+        entry("e03", "linked_ask", { ask_id: "e03", parent_id: "e01", status: "resolved" }),
+        entry("e04", "follow_up", { ask_id: "e03", body: "b", author: YOU }),
+      ],
+    };
+    const rows = threadRows(thread, { now: Date.parse(at(30)), ended: "release-1-4", endedAsk: "e01" });
+    expect(rows.find((row) => row.id === "e02").note).toBe("Sent, given to the agent when release-1-4 resumes");
+    expect(rows.find((row) => row.id === "e04").note).toBe("Sent, not yet given to the agent");
+    expect(rows.map((row) => row.askId)).toEqual(["e01", "e01", "e03", "e03"]);
+  });
+
+  it("reads an answer the agent marked as its pick without the suffix", () => {
+    const rows = threadRows({
+      event_id: "e01",
+      entries: [entry("e01", "ask", { summary: "Which port?" }), entry("e02", "answer", { body: "8080 (recommended)", author: YOU })],
+    });
+    expect(text(rows[1].html)).toBe("you answered: 8080");
+    expect(text(replySentenceHTML({ kind: "answer", actor: "human", summary: "re: x", payload: { body: "8080 (recommended)" } }))).toBe(
+      "you answered: 8080",
+    );
+    expect(lastTold({ answer: { body: "8080 (recommended)" } })).toBe("8080");
+  });
+
+  it("reads a decision as what was decided, with its note", () => {
+    const rows = threadRows({
+      event_id: "e01",
+      entries: [
+        entry("e01", "ask", { kind: "approval", summary: "Run the migration?", status: "resolved" }),
+        entry("e02", "decision", { decision: "approved", body: "Approved: staging only", payload: { decision: "approved", note: "staging only" }, author: YOU, actor: "human" }),
+      ],
+    });
+    expect(text(rows[0].html)).toBe("release-1-4 asked for a decision: Run the migration?");
+    expect(text(rows[1].html)).toBe("you approved: staging only");
+  });
+
+  it("escapes what the agent and the reader wrote", () => {
+    const rows = threadRows({
+      event_id: "e01",
+      entries: [entry("e01", "ask", { summary: "<b>x</b>" }), entry("e02", "follow_up", { body: "<img src=x>", author: YOU })],
+    });
+    expect(rows.map((row) => row.html).join("")).not.toMatch(/<img|<b>x/);
+  });
+});
+
+describe("a follow-up's delivery", () => {
+  const now = Date.parse(at(30));
+  it("says Delivered with the time it was given to the agent", () => {
+    expect(followUpStatus({ delivered_at: at(10) }, { now })).toBe("Delivered 14:10, given to the agent");
+  });
+
+  it("says it was sent and not yet given, while the session runs", () => {
+    expect(followUpStatus({}, { now })).toBe("Sent, not yet given to the agent");
+  });
+
+  it("names the session it waits for when that session has ended", () => {
+    expect(followUpStatus({}, { now, ended: "feat-payments" })).toBe("Sent, given to the agent when feat-payments resumes");
+  });
+});
+
+describe("an answered ask's state", () => {
+  it("adds a follow-up and the linked asks to the outcome", () => {
+    expect(askStateWords("Answered", { followedUp: true, linked: 1 })).toEqual({
+      line: "Answered · followed up · 1 linked ask",
+      title: "Answered, followed up",
+    });
+    expect(askStateWords("Approved", { followedUp: false, linked: 2 })).toEqual({ line: "Approved · 2 linked asks", title: "Approved" });
+    expect(askStateWords("Answered", {})).toEqual({ line: "Answered", title: "Answered" });
+  });
+
+  it("is followed up only once it is answered or decided, and never on an enrolment", () => {
+    expect(canFollowUp({ kind: "question", status: "resolved" })).toBe(true);
+    expect(canFollowUp({ kind: "approval", status: "resolved", payload: {} })).toBe(true);
+    expect(canFollowUp({ kind: "question", status: "action" })).toBe(false);
+    expect(canFollowUp({ kind: "idea", status: "resolved" })).toBe(false);
+    expect(canFollowUp({ kind: "approval", status: "resolved", payload: { action: "enrol_request" } })).toBe(false);
+  });
+
+  it("quotes what the agent was told last: the newest follow-up, else the answer or decision", () => {
+    expect(lastTold({ answer: { body: "8080" } })).toBe("8080");
+    expect(lastTold({ answer: { body: "8080" }, follow_ups: [{ body: "9090" }, { body: "9091" }] })).toBe("9091");
+    expect(lastTold({ decision: { decision: "approved", note: "staging only" } })).toBe("Approved: staging only");
+    expect(lastTold({ decision: { decision: "declined", note: null } })).toBe("Declined");
+  });
+});
+
+describe("a linked ask's line", () => {
+  it("names the ask it follows from", () => {
+    expect(parentLine({ event_id: "e01", summary: "Cut 1.4 today?" })).toBe("re: Cut 1.4 today?");
+    expect(parentLine({ event_id: "e01", summary: null })).toBe("re: an ask that was pruned");
+    expect(parentLine(undefined)).toBe("");
   });
 });

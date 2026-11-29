@@ -59,7 +59,11 @@ so `1`, `2` and so on press them, above its reply field. On a phone the
 answers are one list of full-width rows, ending in **Reply in my own words**.
 **Snooze 1h** is there too. One line says which item opens after you answer, and it does: answering,
 deciding or snoozing takes you straight to it, or back to Now when nothing else
-waits. Below that, the thread lists the ask and every reply on it.
+waits. Below that, the thread lists the ask and everything after it, oldest
+first with a linked ask's own entries set in under it, each with who and when: the answer or decision, your follow-ups, the
+agent's replies, and any linked ask with its own answer set in under it.
+
+An answered item opens from any link to it, however long ago it was answered.
 
 On a wide screen the margin beside the item holds its receipts (the event, the
 session it was asked in with its event count, the artifact, commit or brain
@@ -87,6 +91,48 @@ press, the reply body is the option exactly as the agent wrote it.
 If you answer while offline, the reply is queued in the browser and sent when
 the connection returns; the queue survives a reload and is flushed in the
 order it was written. The item stays open until the hub confirms it.
+
+## Follow up on an answer
+
+An answer cannot be taken back, but it can be corrected. On an answered
+question or a decided approval, **Follow up** (`f`) at the end of the thread
+opens a small composer under it. It quotes the ask and what the agent was told
+last; write what the agent should do instead and send it with Ctrl+Enter
+(Cmd+Enter on a Mac). From 1800 characters a count shows the 2000 character
+limit. The toast after you answer or decide also offers **Follow up**, and
+`f` presses it while the toast is up. On a phone, **Follow up** sits in the bar
+at the bottom of an answered item, beside **Back to Now**.
+
+The follow-up joins the thread, and the item reads "Answered · followed up".
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/screens/inbox-thread-desktop-dark.png">
+  <img src="../../assets/screens/inbox-thread-desktop-light.png" alt="An answered ask with its thread: the answer, a delivered follow-up, the agent's reply, and a linked ask with its own answer, then Follow up.">
+</picture>
+
+Under the follow-up, its status says where it stands:
+
+- **Delivered 14:10, given to the agent**: the agent was handed it at that
+  time. This is best effort. It means the agent was given the follow-up, not
+  that it read it or acted on it.
+- **Sent, not yet given to the agent**: the hub has it and the agent gets it on
+  its next call.
+- **Sent, given to the agent when feat-payments resumes**: the session has
+  ended, and the follow-up waits for it to resume.
+
+You can follow up as often as you like; the newest wins where they disagree. A
+follow-up steers what comes next. It cannot undo what the agent already did,
+and the recorded answer or decision stays as it was. An ask whose session was
+pruned refuses a follow-up, because nothing would read it.
+
+## Replies and linked asks
+
+An agent may reply on an ask's thread with a short line, such as "holding until
+the fix lands". A reply is shown in the thread and on the project's feed, and
+never waits on you. When an agent needs another decision, it posts a linked
+ask: an ordinary question or approval in Needs you, with "re:" and the earlier
+ask under its sentence. Opening either ask shows the whole family as one
+thread, and the linked ask names the ask it follows from as a link.
 
 ## Approvals
 
@@ -225,7 +271,8 @@ of what needs you. Opening an item shows it as a sheet over the tab bar, with
 its receipts under the title and the close control in the top left. The
 answer sits in one bar at the bottom: the deadline and **Snooze 1h**, then
 **Approve** and **Decline**, or **Reply** for a question, which takes you to
-its reply field and suggested answers.
+its reply field and suggested answers. On an answered item the bar is **Follow
+up** and **Back to Now**.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/screens/inbox-item-desktop-dark.png">

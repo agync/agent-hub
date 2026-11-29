@@ -13,14 +13,18 @@ import { bylineOf, receiptsHTML, subjectHTML } from "./author.mjs";
 import { enqueue } from "./offline-queue.mjs";
 import { composer } from "./composer.mjs";
 import { confirmAction } from "./dialog.mjs";
-import { esc, kindMark, kindName, main, optionsAttr, optionsFrom, paint, projectName, stale } from "./dom.mjs";
+import { answerLabel, esc, kindMark, kindName, main, optionsAttr, optionsFrom, paint, projectName, stale } from "./dom.mjs";
 import { glyphSvg } from "./glyphs.mjs";
 import { registerPane } from "./keys.mjs";
 import { expiredWords, subjectAndMessage } from "./feed.mjs";
 import {
   askQueue,
+  askStateWords,
+  canFollowUp,
   clip,
   eventSentenceHTML,
+  lastTold,
+  parentLine,
   placeTime,
   queuePlace,
   readSnoozes,
@@ -28,6 +32,7 @@ import {
   replySentenceHTML,
   snooze,
   threadReplies,
+  threadRows,
   unsnooze,
 } from "./now-model.mjs";
 import { render } from "./router.mjs";
@@ -47,9 +52,22 @@ const waits = (item) => item.status === "action" || item.status === "waiting";
 
 const itemHref = (id) => `#/inbox?open=${encodeURIComponent(id)}`;
 
+const hashParams = () => new URLSearchParams(location.hash.split("?")[1] || "");
+
 function openId() {
-  return new URLSearchParams(location.hash.split("?")[1] || "").get("open") || "";
+  return hashParams().get("open") || "";
 }
+
+// The toast after an answer offers a follow-up on what was answered: it opens
+// the item with the follow-up composer open, and `f` presses it while the
+// toast stands.
+export const followUpAction = (id) => ({
+  label: "Follow up",
+  key: "f",
+  run: () => {
+    location.hash = `${itemHref(id)}&follow=1`;
+  },
+});
 
 // The open item is what Esc closes, for as long as it is on screen. The pane
 // goes when the item does and when the route leaves it, so Esc on another
@@ -147,7 +165,7 @@ function noteOf(item) {
     return String(item.decision.note).trim();
   }
   if (item.answer && item.answer.body) {
-    return String(item.answer.body).trim();
+    return answerLabel(item.answer.body);
   }
   const payload = item.payload || {};
   if (payload.answer) return String(payload.answer).trim();
@@ -211,9 +229,19 @@ const dl = (lines, cls, label) =>
 
 // The margin's ledger: the receipts, then when it was asked and what happens
 // if the reader stays silent.
-function marginReceipts(item, session, snoozedUntil) {
+function marginReceipts(item, session, snoozedUntil, rows = []) {
   const lines = receipts(item, session);
   lines.push(["Asked", `${itemStamp(item.created_at)} <span class="item-quiet">· ${esc(relative(item.created_at))}</span>`]);
+  const follows = item.follow_ups || [];
+  if (follows.length) {
+    const newest = Date.parse(follows.at(-1).delivered_at || "");
+    const said = Number.isFinite(newest) ? `delivered ${placeTime(newest)}` : "not yet delivered";
+    lines.push(["Follow-ups", `${follows.length} <span class="item-quiet">· ${esc(said)}</span>`]);
+  }
+  const replies = rows.filter((row) => row.role === "reply").length;
+  if (replies) lines.push(["Agent replies", String(replies)]);
+  const linked = rows.filter((row) => row.role === "linked_ask").length;
+  if (linked) lines.push(["Linked asks", String(linked)]);
   const due = deadlineLine(item);
   if (due) lines.push([waits(item) ? "If silent" : "Deadline", esc(due)]);
   if (snoozedUntil) lines.push(["Snoozed", `until ${esc(placeTime(snoozedUntil))}, on this device`]);
@@ -257,6 +285,34 @@ function replySentence(reply) {
   if (reply.kind !== "answer" || !verb || reply.payload?.expired) return replySentenceHTML(reply);
   const note = typeof reply.payload.note === "string" ? reply.payload.note.trim() : "";
   return `${subjectHTML(reply)} ${verb}${note ? `: ${esc(note)}` : ""}`;
+}
+
+// An ask's family from the thread route, on the shared row anatomy: glyph, the
+// sentence, the time. A follow-up stands behind a 2px rule with its delivery
+// under it; a linked ask sits on the sunken ground with its own answer set in
+// under it, and opens as its own item.
+function familyHTML(item, rows) {
+  if (rows.length < 2) return "";
+  const row = (entry) => {
+    const own = entry.id === item.event_id;
+    const opens = entry.role === "linked_ask" && !own;
+    const sentence = opens ? `<a class="item-tlink" href="${esc(itemHref(entry.id))}">${entry.html}</a>` : entry.html;
+    const cls = ["item-trow", entry.role === "follow_up" ? "is-follow" : "", entry.linked ? "is-linked" : "", entry.nested ? "is-nested" : ""]
+      .filter(Boolean)
+      .join(" ");
+    return `<li class="${cls}"${own ? ' aria-current="true"' : ""}>
+      <span class="item-tk">${kindMark(entry.glyph)}</span>
+      <div class="item-tb">
+        <p class="item-ts">${sentence}</p>
+        ${entry.note ? `<p class="item-tnote${entry.waiting ? " is-wait" : ""}">${esc(entry.note)}</p>` : ""}
+      </div>
+      ${itemStamp(entry.at)}
+    </li>`;
+  };
+  return `<section class="item-thread" aria-labelledby="item-thread-label">
+    <h3 class="section-label" id="item-thread-label">Thread</h3>
+    <ol class="item-tlist">${rows.map(row).join("")}</ol>
+  </section>`;
 }
 
 // The replies so far, on the shared row anatomy: glyph, the sentence, the time.
@@ -329,9 +385,35 @@ function answerBlock(item, snoozedUntil, after) {
   </section>`;
 }
 
+// The end of an answered ask: nothing waits on the reader, and Follow up (`f`)
+// opens a composer in place to tell the agent what to do instead. The card
+// stays empty until it is opened.
+function followBlock(item, pruned) {
+  if (!canFollowUp(item)) return "";
+  if (pruned) {
+    return `<section class="item-follow" aria-label="Follow up">
+    <div class="item-foot"><p class="item-after">Nothing waits on you here. The session it was asked in was pruned, so nothing would read a follow-up.</p></div>
+  </section>`;
+  }
+  return `<section class="item-follow" aria-label="Follow up">
+    <div class="item-foot">
+      <p class="item-after">Nothing waits on you here.</p>
+      <button type="button" class="item-follow-open" data-item="follow-up" data-screen-key="f" aria-expanded="false" aria-controls="item-follow-card">Follow up${kbd("f")}</button>
+    </div>
+    <div class="item-follow-card" id="item-follow-card" hidden></div>
+  </section>`;
+}
+
 // The phone's thumb bar: the deadline line with Snooze, and under it the
-// primary verbs at 52px, fixed to the bottom of the sheet.
-function thumbBar(item, snoozedUntil) {
+// primary verbs at 52px, fixed to the bottom of the sheet. An answered ask's
+// bar is Follow up and the way back to Now.
+function thumbBar(item, snoozedUntil, pruned = false) {
+  if (canFollowUp(item)) {
+    const follow = pruned ? "" : `<button type="button" data-item="follow-up" aria-expanded="false" aria-controls="item-follow-card">Follow up</button>`;
+    return `<div class="item-thumb is-done" role="group" aria-label="Answered">
+      <div class="item-thumb-main">${follow}<button type="button" class="action" data-item="back">Back to Now</button></div>
+    </div>`;
+  }
   if (!waits(item)) return "";
   const due = deadlineLine(item);
   let mainVerbs = "";
@@ -350,7 +432,7 @@ function thumbBar(item, snoozedUntil) {
 
 const KIND_WORD = { approval: "Approval", question: "Question", idea: "Idea" };
 
-function stateWord(item, outcome, isEnrol, later) {
+function stateWord(item, outcome, isEnrol, later, state = null) {
   if (waits(item) && isEnrol) return `<span class="item-state is-wait"><span class="item-dot" aria-hidden="true"></span>Pending enrolment</span>`;
   if (waits(item) && item.kind === "idea") return `<span class="item-state">Open</span>`;
   // An ask that can wait is still the reader's, but nothing breaks before
@@ -359,19 +441,22 @@ function stateWord(item, outcome, isEnrol, later) {
   if (waits(item)) return `<span class="item-state is-wait"><span class="item-dot" aria-hidden="true"></span>Waiting on you</span>`;
   // The check says it is done, which a decline is not the opposite of, so a
   // declined outcome is the word alone.
-  if (/^declined/i.test(outcome)) return `<span class="item-state">${esc(outcome)}</span>`;
-  return outcome ? `<span class="item-state">${glyphSvg("resolve", { size: 14, strokeWidth: 2 })}${esc(outcome)}</span>` : "";
+  const line = state ? state.line : outcome;
+  if (/^declined/i.test(outcome)) return `<span class="item-state">${esc(line)}</span>`;
+  return outcome ? `<span class="item-state">${glyphSvg("resolve", { size: 14, strokeWidth: 2 })}${esc(line)}</span>` : "";
 }
 
 // The whole item: kind and state, title, byline, receipts, the agent's body,
 // the answer block and the thread. An item's body is markdown, so it renders
 // through the same renderer as a feed event's body.
-async function detail(item, { session, replies, snoozedUntil, after, later }) {
+async function detail(item, { session, replies, rows, state, snoozedUntil, after, later, pruned }) {
   const body = bodyOf(item);
   const renderedBody = body ? await renderMarkdown(body) : "";
   const isResolved = item.status === "resolved";
   const outcome = isResolved ? outcomeOf(item) : "";
-  const answered = replies.some((reply) => reply.kind === "answer");
+  const answered = rows.length
+    ? rows.some((row) => row.askId === item.event_id && (row.role === "answer" || row.role === "decision"))
+    : replies.some((reply) => reply.kind === "answer");
   const note = isResolved && !answered ? noteOf(item) : "";
   const enrol = enrolOf(item);
   const isEnrol = enrol !== null;
@@ -392,29 +477,31 @@ async function detail(item, { session, replies, snoozedUntil, after, later }) {
   return `<article class="inbox-detail item-main" aria-labelledby="inbox-detail-title">
     <p class="item-kindline">
       <span class="item-kind">${kindMark(item.kind)}${esc(KIND_WORD[item.kind] || kindName(item.kind))}</span>
-      ${stateWord(item, outcome, isEnrol, later)}
+      ${stateWord(item, outcome, isEnrol, later, state)}
       ${due ? `<span class="item-due">${clock()}${esc(due)}</span>` : ""}
     </p>
     <h2 class="item-title" id="inbox-detail-title">${esc(subject)}</h2>
     <p class="item-from inbox-detail-meta">${byline}</p>
+    ${item.parent ? `<p class="item-re">${item.parent.summary ? `<a href="${esc(itemHref(item.parent.event_id))}">${esc(parentLine(item.parent))}</a>` : esc(parentLine(item.parent))}</p>` : ""}
     ${dl(strip, "item-rstrip", "Receipts")}
     ${message ? `<p class="inbox-detail-message">${esc(message)}</p>` : ""}
     ${isEnrol ? `<div class="inbox-detail-reason"><strong>Why they are asking:</strong> ${esc(enrol || "No reason was given.")}${enrolLink(item)}</div>` : ""}
     ${body ? `<div class="inbox-detail-body markdown-body">${renderedBody}</div>` : ""}
     ${note ? `<div class="inbox-detail-resolved-note"><strong>${outcome === "Approved" || outcome === "Declined" ? "Decision note" : "Answer"}:</strong> ${esc(note)}</div>` : ""}
     ${answerBlock(item, snoozedUntil, after)}
-    ${threadHTML(item, replies)}
+    ${rows.length ? familyHTML(item, rows) : threadHTML(item, replies)}
+    ${followBlock(item, pruned)}
   </article>`;
 }
 
 // The header: a close control, where the item sits among the asks, and the
 // previous and next controls that walk them.
-function head(item, place) {
+function head(item, place, state = null) {
   const step = (target, label, drawn, key) =>
     target
       ? `<a class="item-step" href="${esc(itemHref(target.event_id))}" aria-label="${label}" data-screen-key="${key}">${drawn}</a>`
       : `<button type="button" class="item-step" aria-label="${label}" disabled>${drawn}</button>`;
-  const title = place.place || outcomeOf(item) || KIND_WORD[item.kind] || kindName(item.kind);
+  const title = place.place || state?.title || outcomeOf(item) || KIND_WORD[item.kind] || kindName(item.kind);
   return `<div class="shell-head item-head">
     <a class="shell-slot shell-back item-close" href="${BACK}" aria-label="Close, back to Now" data-item-close>${glyphSvg("close", { size: 20, strokeWidth: 1.8 })}</a>
     <div class="shell-title">
@@ -460,8 +547,9 @@ function mountReply() {
           return;
         }
         const subject = named(summary, "the question");
+        const id = /** @type {HTMLElement} */ (slot).dataset.id;
         await leave(landing);
-        toast(`Answer sent on ${subject}, recorded on the feed.`);
+        toast(`Answer sent on ${subject}, recorded on the feed.`, undefined, { action: followUpAction(id) });
       }
     },
   });
@@ -528,8 +616,36 @@ async function repliesOf(item) {
   }
 }
 
+// An ask's family, from the thread route: the ask, its answer or decision,
+// the reader's follow-ups, the agent's replies, and linked asks with their own
+// answers. An idea has none, and a hub that cannot say leaves the thread to
+// the feed's replies.
+async function familyOf(item) {
+  if (item.kind !== "question" && item.kind !== "approval") return null;
+  try {
+    return await api(`/api/v1/inbox/${encodeURIComponent(item.event_id)}/thread`);
+  } catch {
+    return null;
+  }
+}
+
+// An item the lists did not carry, such as an ask answered long ago, read by
+// its own id. A link to something pruned is not found.
+async function itemById(id) {
+  if (!id) return null;
+  try {
+    return await api(`/api/v1/inbox/${encodeURIComponent(id)}`);
+  } catch {
+    return null;
+  }
+}
+
+// The follow-up being written on the item on screen, for Esc and the verbs.
+let following = null;
+
 export async function inbox(gen) {
   const id = openId();
+  const wantsFollow = hashParams().get("follow") === "1";
   // An item is read from the lists it can be in. Unread items accumulate
   // without expiry, so each set is fetched on its own rather than from one
   // page that could cut the item off the end.
@@ -539,7 +655,7 @@ export async function inbox(gen) {
     ),
   );
   const items = sets.flatMap((set) => set.items || []);
-  let opened = items.find((item) => item.event_id === id);
+  let opened = items.find((item) => item.event_id === id) || (await itemById(id));
   // Opening an item is reading it.
   if (opened && opened.status === "unread") {
     const marked = await api(`/api/v1/inbox/${encodeURIComponent(opened.event_id)}/read`, { method: "POST" });
@@ -554,7 +670,8 @@ export async function inbox(gen) {
     toast("That item is no longer waiting. Showing what needs you.");
     return;
   }
-  const [session, replies] = await Promise.all([sessionOf(opened), repliesOf(opened)]);
+  const [session, family] = await Promise.all([sessionOf(opened), familyOf(opened)]);
+  const replies = family ? [] : await repliesOf(opened);
   if (stale(gen)) return;
   const at = Date.now();
   const snoozes = readSnoozes(at);
@@ -562,26 +679,42 @@ export async function inbox(gen) {
   const queue = askQueue(items, { now: at, snoozes });
   const place = queuePlace(queue, opened.event_id);
   shown = { id: opened.event_id, summary: opened.summary, landing: place.after ? itemHref(place.after.event_id) : BACK };
+  following = null;
+  const ended = session && session.status === "ended" ? session.session_name || "" : "";
+  const rows = family ? threadRows(family, { ended, endedAsk: opened.event_id }) : [];
+  // The session list no longer has the one it was asked in: pruned, and the
+  // hub refuses a follow-up nothing would read.
+  const pruned = Boolean(opened.session_id) && !session;
+  const linked = opened.event_id === family?.event_id ? rows.filter((row) => row.role === "linked_ask").length : 0;
+  const state =
+    opened.status === "resolved"
+      ? askStateWords(outcomeOf(opened), { followedUp: (opened.follow_ups || []).length > 0, linked })
+      : null;
 
   // Esc closes the card unless an answer is half written in it. The words are
   // the card's, so it does not matter whether focus is in the field or on the
-  // Send button beside it: closing would throw them away either way.
+  // Send button beside it: closing would throw them away either way. An empty
+  // follow-up composer closes first, and the card stays.
   unregisterCard = registerPane(() => {
     const draft = /** @type {HTMLInputElement} */ (main.querySelector(".inbox-detail .composer-field"));
     if (draft && draft.value.trim()) return;
+    if (following) {
+      closeFollowUp();
+      return;
+    }
     leave().catch(failed);
   });
 
   const later = queue.later.some((other) => other.event_id === opened.event_id);
-  const article = await detail(opened, { session, replies, snoozedUntil, after: place.after, later });
+  const article = await detail(opened, { session, replies, rows, state, snoozedUntil, after: place.after, later, pruned });
   if (stale(gen)) return;
-  const thumb = thumbBar(opened, snoozedUntil);
+  const thumb = thumbBar(opened, snoozedUntil, pruned);
   paint(
     gen,
     shellHTML({
       noIndex: true,
       segment: "inbox",
-      stageHead: head(opened, place),
+      stageHead: head(opened, place, state),
       stageControls: controls(place),
       stageBody: `<div class="shell-pad item-pad item-sheet${thumb ? " has-thumb" : ""}">
         <div class="item"><div class="item-grid">
@@ -589,7 +722,7 @@ export async function inbox(gen) {
           <aside class="item-mar" aria-label="Receipts and related">
             <section class="item-blk item-blk-rcpt" aria-labelledby="item-rcpt-label">
               <h3 class="section-label" id="item-rcpt-label">Receipts</h3>
-              ${marginReceipts(opened, session, snoozedUntil)}
+              ${marginReceipts(opened, session, snoozedUntil, rows)}
             </section>
             ${relatedList(opened, queue)}
           </aside>
@@ -601,6 +734,110 @@ export async function inbox(gen) {
   installShellLayout(main);
   mountReply();
   mountCopies();
+  // Opened from the toast's Follow up: the composer is open on arrival, and
+  // the address drops the ask so a repaint does not open it again.
+  pending = canFollowUp(opened) && !pruned ? { item: opened, session } : null;
+  if (wantsFollow && pending) {
+    history.replaceState(history.state, "", itemHref(opened.event_id));
+    openFollowUp();
+  }
+}
+
+// The answered item on screen, for the Follow up control to open on.
+let pending = null;
+
+// A key that names one send, so a retry of the same words is the same
+// follow-up. Random bytes rather than randomUUID, which an http origin lacks.
+function idempotencyKey() {
+  const bytes = new Uint8Array(16);
+  globalThis.crypto.getRandomValues(bytes);
+  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+// The limit the hub refuses a follow-up past, in characters of trimmed text.
+const FOLLOW_UP_LIMIT = 2000;
+
+// Send a follow-up, or queue it when the hub cannot be reached. True means it
+// was queued rather than sent.
+async function sendFollowUp(id, body, key) {
+  const url = `/api/v1/inbox/${encodeURIComponent(id)}/follow-up`;
+  const payload = JSON.stringify({ body, idempotency_key: key });
+  try {
+    await api(url, { method: "POST", body: payload });
+    return false;
+  } catch (error) {
+    if (isOfflineError(error)) {
+      await enqueue({ method: "POST", url, body: payload });
+      return true;
+    }
+    if (error.status === 413) throw new Error(`The follow-up is over the ${FOLLOW_UP_LIMIT} character limit.`);
+    throw error;
+  }
+}
+
+// Open the follow-up composer in place, under the thread: what it follows up
+// on and what the agent was told last, the field, and when the agent gets it.
+// Pressing Follow up again moves back into it.
+function openFollowUp(item = pending?.item, session = pending?.session) {
+  const card = /** @type {HTMLElement} */ (main.querySelector("#item-follow-card"));
+  if (!card || !item) return;
+  if (following) {
+    following.focus();
+    return;
+  }
+  const agent = bylineOf(item).subject;
+  const subject = subjectAndMessage(item.summary).subject;
+  const told = lastTold(item);
+  const ended = session && session.status === "ended" ? session.session_name : "";
+  const when = ended ? `${agent} gets it when ${ended} resumes.` : `${agent} gets it on its next hub call.`;
+  card.innerHTML = `<blockquote class="item-follow-quote">
+      <p>Following up on <b>${esc(subject)}</b></p>
+      ${told ? `<p>The agent was told: <b>${esc(clip(told, 120))}</b>${(item.follow_ups || []).length ? " (newest)" : ""}</p>` : ""}
+    </blockquote>
+    <div class="item-follow-slot"></div>
+    <div class="item-foot item-follow-foot">
+      <p class="item-after">${esc(when)} It steers what comes next; it cannot undo what already ran.</p>
+      <button type="button" class="item-ghost" data-item="follow-cancel">Cancel</button>
+    </div>`;
+  const key = idempotencyKey();
+  const reply = composer({
+    label: `Follow up on ${subject}`,
+    placeholder: `Tell ${agent} what to do instead`,
+    action: "Send follow-up",
+    empty: "Write a follow-up to send it.",
+    limit: FOLLOW_UP_LIMIT,
+    send: async (body) => {
+      const queued = await sendFollowUp(item.event_id, body, key);
+      following = null;
+      await render();
+      toast(queued ? "Queued, will send when online." : `Follow-up sent on ${named(item.summary, "the ask")}, recorded on the feed.`);
+    },
+  });
+  card.querySelector(".item-follow-slot").appendChild(reply.element);
+  card.hidden = false;
+  for (const opener of main.querySelectorAll('[data-item="follow-up"]')) opener.setAttribute("aria-expanded", "true");
+  main.querySelector(".item-follow > .item-foot")?.setAttribute("hidden", "");
+  // The card carries its own send and Cancel, so a phone's bar steps aside and
+  // leaves the field clear above the keyboard.
+  main.querySelector(".item-thumb.is-done")?.setAttribute("hidden", "");
+  following = reply;
+  card.scrollIntoView({ block: "nearest" });
+  reply.focus();
+}
+
+function closeFollowUp() {
+  const card = /** @type {HTMLElement} */ (main.querySelector("#item-follow-card"));
+  following = null;
+  if (!card) return;
+  card.hidden = true;
+  card.innerHTML = "";
+  for (const opener of main.querySelectorAll('[data-item="follow-up"]')) opener.setAttribute("aria-expanded", "false");
+  main.querySelector(".item-thumb.is-done")?.removeAttribute("hidden");
+  main.querySelector(".item-follow > .item-foot")?.removeAttribute("hidden");
+  // Back to the Follow up this width draws: the body's on a desktop, the bar's
+  // on a phone.
+  const opener = [...main.querySelectorAll('[data-item="follow-up"]')].find((el) => el.getClientRects().length);
+  /** @type {HTMLElement} */ (opener)?.focus();
 }
 
 const sendAnswer = (id, body) =>
@@ -635,6 +872,8 @@ function isOfflineError(error) {
 
 window.addEventListener("agent-hub:queue-flushed", () => {
   const screen = location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
+  // A follow-up half written is the reader's; the repaint waits for the next.
+  if (following && /** @type {HTMLTextAreaElement} */ (main.querySelector(".item-follow-card .composer-field"))?.value.trim()) return;
   if (screen === "" || screen === "home" || screen === "inbox") render();
 });
 
@@ -688,7 +927,7 @@ export async function answer(id, button, { onSent } = {}) {
         return;
       }
       await render();
-      toast(`Answer sent on ${subject}, recorded on the feed.`);
+      toast(`Answer sent on ${subject}, recorded on the feed.`, undefined, { action: followUpAction(id) });
       onSent?.();
     },
   });
@@ -768,7 +1007,11 @@ async function ask(id, decision, { title, danger, tone, done, summary, landing }
   });
   if (confirmed) {
     if (queued) toast("Queued, will send when online.");
-    else toast(`${done} ${named(summary, "this action")}${noted ? " with your note" : ""}, recorded on the feed.`);
+    else {
+      toast(`${done} ${named(summary, "this action")}${noted ? " with your note" : ""}, recorded on the feed.`, undefined, {
+        action: followUpAction(id),
+      });
+    }
   }
 }
 
@@ -836,6 +1079,9 @@ main.addEventListener("click", (event) => {
   else if (verb === "decline") work = declineApproval(id, summary, { landing });
   else if (verb === "resolve") work = actOnIdea(id, "resolved", summary, landing);
   else if (verb === "clear") work = actOnIdea(id, "cleared", summary, landing);
+  else if (verb === "follow-up") openFollowUp();
+  else if (verb === "follow-cancel") closeFollowUp();
+  else if (verb === "back") work = leave();
   else if (verb === "reply") {
     const field = /** @type {HTMLElement} */ (main.querySelector(".inbox-detail .composer-field"));
     field?.scrollIntoView({ block: "center" });

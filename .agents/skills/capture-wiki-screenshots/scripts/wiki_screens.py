@@ -177,6 +177,13 @@ def captures(seeded: dict, older_version: int) -> list[tuple[str, str, str]]:
             "main .inbox-detail .item-title",
             "inbox-item",
         ),
+        # An answered ask with its whole thread: the answer, a delivered
+        # follow-up, the agent's reply and a linked ask with its own answer.
+        (
+            "inbox?open={thread_id}".format(**seeded),
+            "main .inbox-detail .item-thread",
+            "inbox-thread",
+        ),
         ("projects", "main .projects-screen .project-row", "projects"),
         (f"projects/{project}/feed", "main .shell-index .feed-day .feed-row", "feed"),
         (f"projects/{project}/sessions", "main .session-row", "sessions"),
@@ -298,6 +305,44 @@ def seed_notify_targets(port: int) -> None:
         created = json.loads(harness.request(port, "POST", "/api/v1/notify/targets", target))
         if target.get("enabled", True):
             harness.request(port, "POST", f"/api/v1/notify/targets/{created['id']}/test")
+
+
+def seed_thread(port: int, token: str) -> dict[str, str]:
+    """An ask's family and a linked ask still waiting, through a member's agent.
+
+    The first ask is answered, followed up, replied to and linked to a second
+    ask the human answered, so its thread shows every kind of entry. The agent
+    reads its inbox after the follow-up, which hands it over, so the follow-up
+    reads as delivered. A second answered ask has a linked ask still open, so
+    Now shows one with the "re:" line. Returns the first ask's id.
+    """
+    project = harness.PROJECT_ID
+    bot = harness.member_connection(port, project, "release-1-4", token, "release-bot")
+    ask = harness.member_call(port, bot, "question_post", {
+        "project_id": project, "subject": "Cut 1.4 today?", "options": ["Cut it", "Wait a day"],
+    })["event_id"]
+    harness.request(port, "POST", f"/api/v1/questions/{ask}/answer", {"body": "Cut it"})
+    harness.request(port, "POST", f"/api/v1/inbox/{ask}/follow-up", {"body": "Wait for #88 to land first."})
+    harness.member_call(port, bot, "inbox_read", {"project_id": project, "status": "resolved"})
+    harness.member_call(port, bot, "signal_append", {
+        "project_id": project, "kind": "signal", "thread_id": ask, "summary": "Holding, #88 lands in about 2h.",
+    })
+    linked = harness.member_call(port, bot, "question_post", {
+        "project_id": project, "subject": "Cut without #89?", "options": ["yes", "no, wait for #89"], "parent_id": ask,
+    })["event_id"]
+    harness.request(port, "POST", f"/api/v1/questions/{linked}/answer", {"body": "yes"})
+
+    dev = harness.member_connection(port, project, "feat-payments", token, "claude-code")
+    port_ask = harness.member_call(port, dev, "question_post", {
+        "project_id": project, "subject": "Which port should the dev server bind?",
+        "options": ["8080 (recommended)", "3000", "9090"],
+    })["event_id"]
+    harness.request(port, "POST", f"/api/v1/questions/{port_ask}/answer", {"body": "8080 (recommended)"})
+    harness.member_call(port, dev, "question_post", {
+        "project_id": project, "subject": "Bind 8080 on every interface?",
+        "options": ["yes", "no, loopback only"], "parent_id": port_ask,
+    })
+    return {"thread_id": ask}
 
 
 def shot(page, stem: str, width: str, theme: str) -> Path:
@@ -455,6 +500,7 @@ def run() -> int:
         # Agents and shared sessions, so the bylines, the Who menu and the
         # member stage have something to show.
         harness.seed_identity(port, tokens)
+        seeded.update(seed_thread(port, tokens["laptop"]))
         # The seeded member holds a live token, so Members shows Reissue and
         # the token dialog is the same state at every width and theme.
         harness.request(port, "POST", f"/api/v1/members/{harness.AGENT_ID}/token")
