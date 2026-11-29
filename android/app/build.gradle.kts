@@ -23,12 +23,10 @@ val keystoreProperties: Properties? =
     }
   }
 
-// Tendril comes from its Kotlin binding. A locally built AAR (make android/tendril)
-// wins; otherwise the published coordinate is used.
+// Tendril comes from its Kotlin binding, the AAR that make android/tendril puts in place.
 val tendrilAar: File =
   (findProperty("tendrilAar") as String?)?.let(::File)
     ?: rootProject.layout.projectDirectory.file("build/tendril/tendril-android.aar").asFile
-val tendrilVersion: String = (findProperty("tendrilVersion") as String?) ?: libs.versions.tendrilFallback.get()
 
 // Where the app gets its hub from. "seeded" runs the whole app against built-in sample data (no
 // network); "tendril" is the real transport. Debug builds and the screenshots default to seeded, the
@@ -144,11 +142,8 @@ dependencies {
   implementation(libs.commonmark.tables)
   implementation(libs.glance.appwidget)
 
-  if (tendrilAar.isFile) {
-    implementation(files(tendrilAar))
-  } else {
-    implementation("dev.agync:tendril-android:$tendrilVersion")
-  }
+  require(tendrilAar.isFile) { "Tendril's AAR is missing at $tendrilAar. Run make android/tendril." }
+  implementation(files(tendrilAar))
 
   debugImplementation(libs.compose.ui.test.manifest)
 

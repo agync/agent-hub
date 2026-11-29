@@ -6,7 +6,7 @@ Kotlin and Jetpack Compose app. `DESIGN.md` has the Android rules it is held to.
 
 | Target | What it does |
 |---|---|
-| `make android/tendril` | Builds Tendril's Kotlin binding into `android/build/tendril/` from a checkout (`TENDRIL_DIR=path`, `TENDRIL_REF` pins the commit) |
+| `make android/tendril` | Downloads Tendril's release AAR into `android/build/tendril/` and checks its pinned SHA-256; with `TENDRIL_DIR=path` it builds the binding from a checkout instead (`TENDRIL_REF` picks the tag or commit, default `v0.3.0`) |
 | `make android/build` | Debug APK |
 | `make android/test` | Unit tests, Compose UI tests and a render of every screen |
 | `make android/screenshots` | Writes every screen, light and dark, to `android/app/build/screenshots` |
@@ -15,12 +15,12 @@ Kotlin and Jetpack Compose app. `DESIGN.md` has the Android rules it is held to.
 | `make android/device DEVICE=serial` | Installs the debug build (package `dev.agync.agenthub.debug`, never colliding with a release install) and launches it. `HUB_TRANSPORT=tendril` tries a real hub |
 | `make android/emu` | Boots the existing emulator and installs the debug build; refuses an x86_64 image, since the app is arm64 only |
 | `make android/smoke DEVICE=serial` | Runs the instrumented test that loads Tendril's native library and creates an endpoint, on a device |
-| `make android/test-hub HUB_BIN=path TENDRIL_DIR=path` | Runs the transport against a real hub binary and a real Tendril initiator: pair, confirm, `/devices/me`, `/home`, approve, unpair |
+| `make android/test-hub HUB_BIN=path TENDRIL_DIR=path` | Builds the host Tendril library from `TENDRIL_DIR`, then runs the transport against a real hub binary and a real Tendril initiator: pair, confirm, `/devices/me`, `/home`, approve, unpair |
 | `make android/release` | Signed release APK, with `ANDROID_KEYSTORE_PROPERTIES=path/to/keystore.properties` |
 | `make android/apk VERSION=x.y.z` | Unsigned release APK with that version, as the release workflow builds it before signing |
 
 Needs the Android SDK (`ANDROID_HOME`, default `~/Android/Sdk`, with platform 37 and build-tools),
-a JDK 17 or 21, and for the Tendril binding an NDK, CMake 3.22.1 and the Rust target
+a JDK 17 or 21, and, only to build the Tendril binding from a checkout, an NDK, CMake 3.22.1 and the Rust target
 `aarch64-linux-android`. `android/scripts/gradle.sh` finds them, runs Gradle under a CPU cap, and
 installs nothing. The app ships `arm64-v8a` only, because Tendril does.
 
