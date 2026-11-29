@@ -37,6 +37,9 @@ pub struct InboxItem {
     /// disagree.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub follow_ups: Vec<FollowUp>,
+    /// The earlier ask this one follows from, when it is a linked ask.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent: Option<Parent>,
     /// When the asking agent said the item resolves itself, if it set a
     /// deadline. An RFC 3339 UTC stamp in whole seconds.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -115,6 +118,14 @@ pub struct FollowUp {
     pub delivered_at: Option<String>,
     /// Who wrote it.
     pub author: crate::author::AuthorView,
+}
+
+/// The ask a linked ask follows from, as its inbox entry shows it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Parent {
+    pub event_id: String,
+    /// The parent's one line. Null when the parent is no longer held.
+    pub summary: Option<String>,
 }
 
 /// Status counts for the home summary.
@@ -580,6 +591,7 @@ async fn list_as(
     attach_decisions(&conn, &mut items).await?;
     attach_answers(&conn, &mut items).await?;
     attach_follow_ups(&conn, &mut items).await?;
+    attach_parents(&conn, &mut items).await?;
     // The follow-ups are a second read. One that committed after the page
     // was selected would move its item's cursor key past items the page never
     // saw, so it waits for the next read.
@@ -837,6 +849,51 @@ async fn attach_follow_ups(conn: &Connection, items: &mut [InboxItem]) -> Result
     Ok(())
 }
 
+/// Give each linked ask on a page the ask it follows from, in one read for the
+/// page. A parent is always in the linked ask's own project.
+async fn attach_parents(conn: &Connection, items: &mut [InboxItem]) -> Result<()> {
+    let asks: Vec<&str> = items
+        .iter()
+        .filter(|item| item.kind == "question" || item.kind == "approval")
+        .map(|item| item.event_id.as_str())
+        .collect();
+    if asks.is_empty() {
+        return Ok(());
+    }
+    let holes: Vec<String> = (1..=asks.len()).map(|at| format!("?{at}")).collect();
+    let mut rows = conn
+        .query(
+            &format!(
+                "SELECT e.id, e.parent_id, p.summary FROM events e
+                 LEFT JOIN events p ON p.id = e.parent_id AND p.project_id = e.project_id
+                 WHERE e.parent_id IS NOT NULL AND e.id IN ({})",
+                holes.join(", ")
+            ),
+            asks.iter()
+                .map(|id| Value::Text(id.to_string()))
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .map_err(engine)?;
+    let mut found: Vec<(String, Parent)> = Vec::new();
+    while let Some(row) = rows.next().await.map_err(engine)? {
+        found.push((
+            required_text(&row, 0)?,
+            Parent {
+                event_id: required_text(&row, 1)?,
+                summary: text_at(&row, 2)?,
+            },
+        ));
+    }
+    for item in items.iter_mut() {
+        item.parent = found
+            .iter()
+            .find(|(id, _)| *id == item.event_id)
+            .map(|(_, parent)| parent.clone());
+    }
+    Ok(())
+}
+
 /// Record that the follow-ups with these ids were handed to an agent, keeping
 /// the first time each was. Runs inside the settle that moved the cursor past
 /// them.
@@ -877,6 +934,7 @@ pub async fn open_items(db: &Database, limit: i64) -> Result<Vec<InboxItem>> {
         items.push(item_from_row(&row)?);
     }
     drop(rows);
+    attach_parents(&conn, &mut items).await?;
     name_projects(&conn, &mut items).await?;
     Ok(items)
 }
@@ -1347,6 +1405,7 @@ fn item_from_row(row: &Row) -> Result<InboxItem> {
         decision: None,
         answer: None,
         follow_ups: Vec::new(),
+        parent: None,
         project_display_name: None,
         expires_at: text_at(row, 9)?,
         on_expiry: text_at(row, 10)?,

@@ -38,6 +38,7 @@ async fn seed_question(state: &AppState, subject: &str) -> String {
             idempotency_key: None,
             session_id: None,
             deadline: None,
+            parent_id: None,
         },
     )
     .await
@@ -59,6 +60,7 @@ async fn seed_question_with_options(state: &AppState, subject: &str, options: &[
             idempotency_key: None,
             session_id: None,
             deadline: None,
+            parent_id: None,
         },
     )
     .await
@@ -157,6 +159,7 @@ async fn an_item_names_the_session_it_was_asked_in() {
             idempotency_key: None,
             session_id: Some("s-run-7"),
             deadline: None,
+            parent_id: None,
         },
     )
     .await
@@ -1131,6 +1134,7 @@ async fn refused_options_post_no_question() {
             idempotency_key: None,
             session_id: None,
             deadline: None,
+            parent_id: None,
         },
     )
     .await

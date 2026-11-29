@@ -137,6 +137,7 @@ pub async fn append(
         idempotency_key,
         event,
         None,
+        None,
     )
     .await
     .map(|appended| appended.id)
@@ -166,6 +167,7 @@ pub async fn append_action(
         idempotency_key,
         event,
         None,
+        None,
     )
     .await
     .map(|appended| appended.id)
@@ -180,7 +182,9 @@ pub struct Appended {
 }
 
 /// [`append_action_with_deadline`], also saying whether the write was a
-/// replay.
+/// replay. `parent_id` links the ask to an earlier question or approval in the
+/// same project; see [`resolve_parent`].
+#[allow(clippy::too_many_arguments)]
 pub async fn append_action_outcome(
     db: &Database,
     caps: &crate::limits::InboxCaps,
@@ -189,6 +193,7 @@ pub async fn append_action_outcome(
     idempotency_key: Option<&str>,
     event: NewEvent,
     deadline: Option<&crate::store::inbox::Deadline>,
+    parent_id: Option<&str>,
 ) -> Result<Appended> {
     append_with_caps(
         db,
@@ -198,6 +203,7 @@ pub async fn append_action_outcome(
         idempotency_key,
         event,
         deadline,
+        parent_id,
     )
     .await
 }
@@ -224,6 +230,7 @@ pub async fn append_action_with_deadline(
         idempotency_key,
         event,
         deadline,
+        None,
     )
     .await
     .map(|appended| appended.id)
@@ -244,12 +251,15 @@ pub async fn append_for_principal(
         idempotency_key,
         event,
         None,
+        None,
     )
     .await
     .map(|appended| appended.id)
 }
 
-/// An open item written under a principal, with the deadline the agent set.
+/// An open item written under a principal, with the deadline the agent set
+/// and the earlier ask it links to, if any.
+#[allow(clippy::too_many_arguments)]
 pub async fn append_action_for_principal(
     db: &Database,
     caps: &crate::limits::InboxCaps,
@@ -258,6 +268,7 @@ pub async fn append_action_for_principal(
     idempotency_key: Option<&str>,
     event: NewEvent,
     deadline: Option<&crate::store::inbox::Deadline>,
+    parent_id: Option<&str>,
 ) -> Result<Appended> {
     append_with_caps_and_principal(
         db,
@@ -267,10 +278,12 @@ pub async fn append_action_for_principal(
         idempotency_key,
         event,
         deadline,
+        parent_id,
     )
     .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn append_with_caps(
     db: &Database,
     caps: Option<&crate::limits::InboxCaps>,
@@ -279,6 +292,7 @@ async fn append_with_caps(
     idempotency_key: Option<&str>,
     event: NewEvent,
     deadline: Option<&crate::store::inbox::Deadline>,
+    parent_id: Option<&str>,
 ) -> Result<Appended> {
     let tx = super::begin_write(db).await?;
     let appended = append_in_tx_capped(
@@ -288,6 +302,7 @@ async fn append_with_caps(
         writer,
         idempotency_key,
         event,
+        parent_id,
     )
     .await?;
     if !appended.replayed
@@ -299,6 +314,7 @@ async fn append_with_caps(
     Ok(appended)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn append_with_caps_and_principal(
     db: &Database,
     caps: Option<&crate::limits::InboxCaps>,
@@ -307,6 +323,7 @@ async fn append_with_caps_and_principal(
     idempotency_key: Option<&str>,
     event: NewEvent,
     deadline: Option<&crate::store::inbox::Deadline>,
+    parent_id: Option<&str>,
 ) -> Result<Appended> {
     let tx = super::begin_write(db).await?;
     crate::policy::authorize_in_tx(
@@ -324,6 +341,7 @@ async fn append_with_caps_and_principal(
         &writer,
         idempotency_key,
         event,
+        parent_id,
     )
     .await?;
     if !appended.replayed
@@ -348,9 +366,17 @@ pub(crate) async fn append_in_tx(
     idempotency_key: Option<&str>,
     event: NewEvent,
 ) -> Result<String> {
-    append_in_tx_capped(tx, None, events_per_project, writer, idempotency_key, event)
-        .await
-        .map(|appended| appended.id)
+    append_in_tx_capped(
+        tx,
+        None,
+        events_per_project,
+        writer,
+        idempotency_key,
+        event,
+        None,
+    )
+    .await
+    .map(|appended| appended.id)
 }
 
 /// Append an event, reporting whether it is new. A write an idempotency key
@@ -362,6 +388,7 @@ async fn append_in_tx_capped(
     writer: &crate::author::Writer,
     idempotency_key: Option<&str>,
     event: NewEvent,
+    parent_id: Option<&str>,
 ) -> Result<Appended> {
     let actor = writer.actor();
     validate_kind(&event.kind)?;
@@ -466,6 +493,11 @@ async fn append_in_tx_capped(
         }
     }
 
+    let parent_id = match parent_id {
+        Some(parent) => Some(resolve_parent(tx, &event, parent).await?),
+        None => None,
+    };
+
     // Checked before any row is written, so a refused write leaves nothing
     // behind and the count and the insert share one transaction.
     if needs_action && let Some(caps) = caps {
@@ -487,8 +519,8 @@ async fn append_in_tx_capped(
         .or_else(|| writer.author.session().map(str::to_string));
     tx.execute(
         "INSERT INTO events(id, project_id, kind, actor, summary, payload, thread_id, needs_action,
-            created_at, session_id, author_kind, member_id, agent, origin)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            created_at, session_id, author_kind, member_id, agent, origin, parent_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)",
         vec![
             Value::Text(id.clone()),
             Value::Text(event.project_id.clone()),
@@ -504,6 +536,7 @@ async fn append_in_tx_capped(
             optional_text(writer.author.member()),
             optional_text(writer.author.agent()),
             optional_text(writer.origin.as_column()),
+            optional_text(parent_id.as_deref()),
         ],
     )
     .await
@@ -554,6 +587,91 @@ async fn append_in_tx_capped(
         id,
         replayed: false,
     })
+}
+
+/// What the writer needs to know about an ask another event links to or
+/// replies under.
+pub(crate) struct AskLink {
+    pub kind: String,
+    pub project_id: String,
+    /// The first ask of the family, when this one is a linked ask.
+    pub parent_id: Option<String>,
+    /// The thread the event sits on: its own id for a question.
+    pub thread_id: Option<String>,
+}
+
+impl AskLink {
+    pub(crate) fn is_ask(&self) -> bool {
+        self.kind == "question" || self.kind == "approval"
+    }
+}
+
+pub(crate) async fn ask_link(conn: &Connection, id: &str) -> Result<Option<AskLink>> {
+    let mut rows = conn
+        .query(
+            "SELECT kind, project_id, parent_id, thread_id FROM events WHERE id = ?1",
+            vec![Value::Text(id.to_string())],
+        )
+        .await
+        .map_err(engine)?;
+    match rows.next().await.map_err(engine)? {
+        Some(row) => Ok(Some(AskLink {
+            kind: required_text(&row, 0)?,
+            project_id: required_text(&row, 1)?,
+            parent_id: text_at(&row, 2)?,
+            thread_id: text_at(&row, 3)?,
+        })),
+        None => Ok(None),
+    }
+}
+
+/// The first ask of the family the ask `id` belongs to: the ask it links to,
+/// the first ask of the thread it sits in when it is an approval inside
+/// another ask's thread, or itself.
+async fn first_ask(conn: &Connection, id: &str, link: AskLink) -> Result<String> {
+    if let Some(parent) = link.parent_id {
+        return Ok(parent);
+    }
+    match link.thread_id.filter(|thread| thread != id) {
+        Some(thread) => Ok(ask_link(conn, &thread)
+            .await?
+            .and_then(|root| root.parent_id)
+            .unwrap_or(thread)),
+        None => Ok(id.to_string()),
+    }
+}
+
+/// The ask a new question or approval is stored against when it names
+/// `parent` as the ask it follows from.
+///
+/// The parent must be a question or an approval in the same project. A link
+/// to a linked ask is stored against the first ask of its family, as an idea
+/// addendum lands on the idea it extends, so a family is one level deep and
+/// never a tree. A linked ask still roots its own thread, so it cannot also
+/// sit inside another ask's thread.
+async fn resolve_parent(conn: &Connection, event: &NewEvent, parent: &str) -> Result<String> {
+    if event.kind != "question" && event.kind != "approval" {
+        return Err(Error::InvalidArgument(format!(
+            "a {} cannot link to an earlier ask; only a question or an approval takes parent_id",
+            event.kind
+        )));
+    }
+    if event.thread_id.is_some() {
+        return Err(Error::InvalidArgument(
+            "an ask names parent_id or thread_id, not both".to_string(),
+        ));
+    }
+    let link = match ask_link(conn, parent).await? {
+        Some(link) if link.project_id == event.project_id => link,
+        _ => return Err(Error::NotFound(format!("event {parent} not found"))),
+    };
+    if !link.is_ask() {
+        return Err(Error::InvalidArgument(format!(
+            "event {parent} is a {}; parent_id names a question or an approval",
+            link.kind
+        )));
+    }
+    first_ask(conn, parent, link).await
 }
 
 /// How far the human has read one project's feed.

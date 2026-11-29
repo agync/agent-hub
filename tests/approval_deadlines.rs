@@ -78,6 +78,7 @@ async fn post_question(db: &turso::Database, subject: &str, deadline: Deadline) 
             idempotency_key: None,
             session_id: None,
             deadline: Some(deadline),
+            parent_id: None,
         },
     )
     .await

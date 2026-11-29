@@ -36,6 +36,7 @@ async fn signal_cannot_replay_question_id() {
             idempotency_key: Some("shared-key"),
             session_id: None,
             deadline: None,
+            parent_id: None,
         },
     )
     .await
@@ -87,6 +88,7 @@ async fn resolved_question_refuses_second_answer() {
             idempotency_key: None,
             session_id: None,
             deadline: None,
+            parent_id: None,
         },
     )
     .await
@@ -293,6 +295,7 @@ async fn signal_key_cannot_resolve_question_without_answer() {
             idempotency_key: None,
             session_id: None,
             deadline: None,
+            parent_id: None,
         },
     )
     .await
@@ -341,6 +344,7 @@ async fn answer_key_cannot_replay_across_different_questions() {
             idempotency_key: None,
             session_id: None,
             deadline: None,
+            parent_id: None,
         },
     )
     .await
@@ -359,6 +363,7 @@ async fn answer_key_cannot_replay_across_different_questions() {
             idempotency_key: None,
             session_id: None,
             deadline: None,
+            parent_id: None,
         },
     )
     .await

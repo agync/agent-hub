@@ -30,6 +30,7 @@ fn question(subject: &str) -> NewQuestion<'_> {
         idempotency_key: None,
         session_id: None,
         deadline: None,
+        parent_id: None,
     }
 }
 
@@ -44,6 +45,7 @@ fn question_by<'a>(actor: &'a str, subject: &'a str) -> NewQuestion<'a> {
         idempotency_key: None,
         session_id: None,
         deadline: None,
+        parent_id: None,
     }
 }
 
