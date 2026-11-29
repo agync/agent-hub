@@ -146,7 +146,8 @@ pub async fn revoke(db: &Database, id: &str) -> Result<()> {
     .await
 }
 
-/// Forget a pending phone the operator refused, so it can pair again.
+/// Forget a pending phone the operator refused. Its key is revoked in
+/// Tendril, so the phone pairs again only under a new identity.
 pub async fn forget_pending(db: &Database, id: &str) -> Result<()> {
     let _turn = super::write_turn().await?;
     let conn = super::connect(db)?;

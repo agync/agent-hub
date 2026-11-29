@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use tendril_core::identity::EndpointIdentity;
 use tendril_core::pairing::{
@@ -35,12 +35,26 @@ use crate::store::devices::{self, DeviceState};
 /// The reason a phone's sessions are closed with when it is unpaired.
 const UNPAIRED: &str = "this phone was unpaired";
 
+/// The reason a session is closed with while the hub's row still says the
+/// phone is pending.
+const NOT_CONFIRMED: &str = "this phone is not confirmed yet";
+
+/// The reason a session is closed with when the hub cannot read the phone's
+/// row.
+const ROW_UNREADABLE: &str = "the hub could not check this phone";
+
 /// How long an accept loop waits on its queue before it looks again.
 const QUEUE_WAIT: Duration = Duration::from_secs(3600);
 
 /// How often the host closes pairing once no code is live, and stops when it
 /// has nothing to serve.
 const IDLE_CHECK: Duration = Duration::from_secs(5);
+
+/// How long a host that refused or unpaired a phone keeps serving, so the
+/// phone can still be told. It matches the phone's own wait for a
+/// confirmation. It is held in memory: a restart drops it, and the phone then
+/// waits it out.
+const NOTICE_LINGER: Duration = Duration::from_secs(15 * 60);
 
 /// The longest a close frame may take to leave before the session is shut.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
@@ -70,6 +84,8 @@ pub struct Host {
     work: StdMutex<JoinSet<()>>,
     /// The wake configuration, checked and held for a later wake provider.
     wake: Option<WakeTransportSettings>,
+    /// Until when the host stays up after refusing or unpairing a phone.
+    linger_until: StdMutex<Option<Instant>>,
 }
 
 impl Host {
@@ -151,6 +167,7 @@ impl Host {
             tasks: StdMutex::new(vec![timer]),
             work: StdMutex::new(JoinSet::new()),
             wake,
+            linger_until: StdMutex::new(None),
         });
 
         // A failure from here on stops what already runs: the listeners and
@@ -253,8 +270,9 @@ impl Host {
         }
     }
 
-    /// No code live, and no pairing attempt or session running. Whether a
-    /// phone is paired is the slot's to ask, against the store.
+    /// No code live, no pairing attempt or session running, and no refusal
+    /// still waiting to be heard. Whether a phone is paired is the slot's to
+    /// ask, against the store.
     pub(super) fn is_idle(&self) -> bool {
         // A pairing attempt or session still running counts as work: a claim
         // burns its code before the phone's row is written, and stopping in
@@ -268,6 +286,7 @@ impl Host {
             !work.is_empty()
         };
         !working
+            && !self.lingering()
             && self.live_codes() == 0
             && self
                 .live
@@ -276,6 +295,22 @@ impl Host {
                 .values()
                 .flatten()
                 .all(|session| session.strong_count() == 0)
+    }
+
+    /// Stay up for [`NOTICE_LINGER`], to deliver a notice just recorded.
+    fn linger(&self) {
+        *self
+            .linger_until
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(Instant::now() + NOTICE_LINGER);
+    }
+
+    fn lingering(&self) -> bool {
+        self.linger_until
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some_and(|until| until > Instant::now())
     }
 
     /// Withdraw every live code: none of them can be claimed any more.
@@ -288,16 +323,19 @@ impl Host {
         self.router.set_pair_enabled(false);
     }
 
-    /// Revoke in Tendril's roster every phone the hub unpaired while the
-    /// host was not running.
+    /// Revoke in Tendril's roster, with a notice, every phone the hub
+    /// unpaired while the host was not running.
     async fn reconcile_revoked(&self) -> Result<()> {
+        let now = unix_ms() / 1000;
         for device in devices::list(&self.db).await? {
             if device.state != DeviceState::Revoked {
                 continue;
             }
             let id = device.id;
             self.update_roster(move |roster| match roster.get(&id) {
-                Some(entry) if entry.state != PeerState::Revoked => roster.revoke_peer(&id),
+                Some(entry) if entry.state != PeerState::Revoked => {
+                    roster.revoke_peer_at(&id, true, now)
+                }
                 _ => Ok(()),
             })
             .await?;
@@ -413,7 +451,9 @@ impl Host {
         devices::activate(&self.db, device_id).await
     }
 
-    /// Refuse a pending phone: Tendril forgets it and so does the hub.
+    /// Refuse a pending phone: the hub forgets it, and Tendril revokes its key
+    /// with a notice, so the phone is told on its next connect. The host stays
+    /// up for [`NOTICE_LINGER`] to tell it.
     pub(super) async fn refuse(&self, device_id: &str) -> Result<()> {
         let device = self.device(device_id).await?;
         if device.state != DeviceState::Pending {
@@ -422,25 +462,31 @@ impl Host {
             ));
         }
         let id = device_id.to_string();
-        self.update_roster(move |roster| roster.remove_pending_peer(&id))
+        let now = unix_ms() / 1000;
+        self.update_roster(move |roster| roster.revoke_peer_at(&id, true, now))
             .await?;
+        self.linger();
         devices::forget_pending(&self.db, device_id).await
     }
 
     /// Unpair a phone. The hub refuses its requests first, Tendril revokes
-    /// its key, and every live session closes with Tendril's revoked code.
+    /// its key with a notice, and every live session closes with Tendril's
+    /// revoked code. A phone that was offline hears the notice on its next
+    /// connect, and the host stays up for [`NOTICE_LINGER`] to tell it.
     pub(super) async fn revoke(&self, device_id: &str) -> Result<()> {
         devices::revoke(&self.db, device_id).await?;
         let id = device_id.to_string();
-        if let Err(err) = self
-            .update_roster(move |roster| roster.revoke_peer(&id))
+        let now = unix_ms() / 1000;
+        match self
+            .update_roster(move |roster| roster.revoke_peer_at(&id, true, now))
             .await
         {
-            tracing::warn!(
+            Ok(()) => self.linger(),
+            Err(err) => tracing::warn!(
                 device = %device_id,
                 error = %err,
                 "phone unpaired in the hub but not in Tendril's roster",
-            );
+            ),
         }
         self.close_sessions(device_id).await;
         Ok(())
@@ -623,13 +669,28 @@ impl Host {
             .entry(device_id.clone())
             .or_default()
             .push(Arc::downgrade(&session));
-        let active = matches!(
-            devices::get(&self.db, &device_id).await,
-            Ok(Some(device)) if device.state == DeviceState::Active
-        ) && roster
+        let row = match devices::get(&self.db, &device_id).await {
+            Ok(row) => row.map(|device| device.state),
+            Err(err) => {
+                // Not knowing is not the phone being unpaired: a revoked
+                // close would make the app forget its pairing for good.
+                tracing::warn!(device = %device_id, error = %err, "phones: could not read a phone's row");
+                close(&session, SessionCloseCode::NORMAL, ROW_UNREADABLE).await;
+                self.forget_session(&device_id, &session);
+                return;
+            }
+        };
+        let admitted = roster
             .get(&device_id)
             .is_some_and(|entry| entry.state == PeerState::Active);
-        if !active {
+        if row == Some(DeviceState::Pending) && admitted {
+            // The operator's confirm reached Tendril and the hub's row has
+            // not caught up. The phone is not unpaired; it asks again.
+            close(&session, SessionCloseCode::NORMAL, NOT_CONFIRMED).await;
+            self.forget_session(&device_id, &session);
+            return;
+        }
+        if row != Some(DeviceState::Active) || !admitted {
             close(&session, SessionCloseCode::REVOKED, UNPAIRED).await;
             self.forget_session(&device_id, &session);
             return;

@@ -67,7 +67,18 @@ looking at can be claimed, and the host takes pairing streams only while one
 is live. The phone
 pairs, both sides show the check string, and the phone stays pending until the
 operator confirms the string in the web app, which calls Tendril's confirm with
-it. Refusing removes the pending peer from Tendril's roster.
+it. Refusing forgets the phone's row and revokes the peer in Tendril's roster
+with a notice, so the phone is told it was refused the next time it connects
+and does not sit out its confirmation window. The host stays up for 15
+minutes after refusing or unpairing a phone, even when none is left, so there
+is a host to tell it; that linger is held in memory, and a restart drops it. A
+session that
+reaches the hub between the operator's confirm in Tendril and the update of
+the hub's row is closed normally, not as unpaired, so the phone asks again
+instead of reading a refusal. A session whose row the hub cannot read is
+closed normally too: a failed read says nothing about the phone, and an
+unpaired close would make the app forget its pairing. Tendril keeps the refused key as revoked, so
+a refused phone pairs again only under a new identity.
 
 ### One principal: the operator on a phone
 
@@ -138,9 +149,9 @@ the kind of custom layer this decision removes.
 
 Unpairing marks the row unpaired first, so a request in flight is refused with
 `unauthenticated` and the reason `device_unpaired`, then revokes the peer in
-Tendril's roster, then closes every live session of the phone with Tendril's
-revoked close code, 4001. A phone unpaired while the host was not running is
-revoked in the roster when the host starts.
+Tendril's roster with a notice, then closes every live session of the phone
+with Tendril's revoked close code, 4001. A phone unpaired while the host was
+not running is revoked in the roster, with a notice, when the host starts.
 
 Every request over a phone's session checks the phone's row first, so a phone
 unpaired while its session is open is refused on its next request even before
@@ -157,7 +168,9 @@ the hub.
 
 `HUB_PHONES_WAKE_FILE` names a private file of Tendril's wake configuration
 keys. It is read and checked when the host starts and kept for a later wake
-provider (iOS, APNs). Nothing sends a wake yet.
+provider (iOS, APNs). Nothing sends a wake yet. Tendril checks the target as
+it reads the file: a URL naming a link-local or metadata address, or a
+cleartext `http` URL that is not loopback, stops the host from starting.
 
 ### Version
 
@@ -186,10 +199,13 @@ until the Windows build of the p2p-iroh stack is verified.
   unpairing it; nothing on the phone is a bearer token that works elsewhere.
 - Tendril answers a pending phone with an authenticated refusal, so a phone
   that connects before the operator confirms it can tell "not confirmed yet"
-  from "unreachable". A revoked phone gets one only when the hub records a
-  notice at revocation, and the hub records none yet: a phone that was offline
-  when it was unpaired sees its connection end with no close frame, and tells
-  "unpaired" from "unreachable" only by its own record and repeated refusals.
+  from "unreachable". A refused or unpaired phone gets the same, as a revoked
+  refusal, because the hub records a notice when it revokes. The notice is kept
+  for 30 days and is heard only while the host runs, which it does while any
+  phone is paired and for 15 minutes after a refusal or an unpairing. A phone
+  that comes back after the host stopped, or after the 30 days, still sees its
+  connection fail and tells "unpaired" from "unreachable" by its own record
+  and repeated failures.
 - The path a phone connected over is Tendril's to report. The hub does not
   show it until Tendril exposes it.
 

@@ -6,6 +6,19 @@ software release notes and the repository changelog.
 
 ## 2026-11-29
 
+### A refused phone hears it
+
+* **Update**: [Phones](/operate/phones.md) says a phone the operator refuses or
+  unpairs is told on its next connect, and the hub keeps listening for 15 minutes
+  after it refuses the last pending phone. [ADR 0041](/adr/0041-phones-pair-and-connect-through-tendril.md)
+  records the notice, the linger, the normal close for a session that arrives
+  between the operator's confirm and the update of the hub's row, and the check of
+  a wake file's target at start. [Configuration](/reference/configuration.md)
+  names the wake targets that stop the phone host. The hub also keeps listening
+  for 15 minutes after an unpair, tells a phone unpaired while the hub was down
+  when the hub starts, and closes a session normally when it cannot read the
+  phone's row.
+
 ### Phones move to Tendril 0.3.0
 
 * **Update**: [ADR 0041](/adr/0041-phones-pair-and-connect-through-tendril.md)

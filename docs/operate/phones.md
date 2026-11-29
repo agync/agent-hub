@@ -33,7 +33,9 @@ Phones are not available on Windows hubs yet.
    address instead.
 3. Both screens show a check string. Compare them. If they are the same, press
    **They match, confirm**. If they differ, press **They differ, refuse**:
-   something stands between the hub and the phone.
+   something stands between the hub and the phone. The phone is told it was
+   refused the next time it asks, usually within about ten seconds, and the hub keeps
+   listening for it for 15 minutes.
 4. After the confirm the screen waits for the phone to pick it up, which
    usually takes a few seconds, and then says the phone is paired. If two
    minutes pass with no word from the phone, open Agent Hub on it.
@@ -91,7 +93,9 @@ name, such as a tailnet name or one behind a reverse proxy, set
 
 Press **Unpair** beside the phone in **Settings > Phones**. A connected phone
 stops at once and shows "This phone was unpaired". A phone that is offline is
-refused on its next try. Pairing it again needs a new code.
+told so on its next try while the hub is running its phone listener, which it
+does while any phone is paired and for 15 minutes after an unpair. The notice
+is kept for 30 days. Pairing it again needs a new code.
 
 ## Backups
 
