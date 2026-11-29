@@ -55,6 +55,13 @@ added; and `HUB_PHONES_RELAY=off` keeps phones to the LAN and a tailnet. Add a
 phone says so in one line. If the relay cannot be reached, the host still
 serves phones directly.
 
+The hub does not publish its address to Pkarr, the public name service the
+relay operator runs, and does not resolve through it. Phones reach the hub by
+the routes in the signed URI and in the route set Tendril sends them, through
+dialers that never look a record up, so a record would only tell anyone who
+asks which relay the hub's node id lives on and refresh from the hub's address.
+The node id and the home relay do not change.
+
 ### Pairing
 
 Settings > Phones issues a Tendril code, always the long three-group kind so

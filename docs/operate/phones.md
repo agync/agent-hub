@@ -59,8 +59,9 @@ address, so its phones connect through the relay.
 
 The relay is the one place the hub uses a service it does not run. It carries
 the phone's end-to-end encrypted session and sees no content, only that two
-keys talk, and nothing reaches it before a phone is added. Set
-`HUB_PHONES_RELAY=off` to keep phones to the LAN and a tailnet.
+keys talk, and nothing reaches it before a phone is added. The hub publishes
+nothing about itself to the public name service that goes with the relay
+(Pkarr). Set `HUB_PHONES_RELAY=off` to keep phones to the LAN and a tailnet.
 
 In a container, the phone listener is `0.0.0.0:47319` and the image, the
 compose file and the Quadlet unit publish port 47319. Publish it to the

@@ -118,7 +118,7 @@ impl Host {
         // it still serves phones on the LAN and a tailnet.
         if settings.relay == PhoneRelay::N0 {
             match P2pListener::bind_with_options(
-                P2pOptions::default(),
+                relay_options(),
                 Some(identity.derive_p2p_identity_seed()),
             )
             .await
@@ -761,6 +761,16 @@ impl Host {
     }
 }
 
+/// The options of the hub's relay listener: the public relays, and nothing
+/// published or looked up through Pkarr. Phones dial the signed and URI routes
+/// through hint dialers that never resolve a record, so the record would only
+/// tell the public where the hub's node id lives and from which address.
+fn relay_options() -> P2pOptions {
+    P2pOptions::default()
+        .with_publish_pkarr(false)
+        .with_resolve_pkarr(false)
+}
+
 /// Whether a pairing stream came over the LAN, which decides whether a short
 /// LAN code may be claimed on it. A direct connection from outside the
 /// private ranges is remote, as Tendril's own host decides.
@@ -927,6 +937,13 @@ fn is_format(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_relay_listener_publishes_nothing_to_pkarr() {
+        let options = relay_options();
+        assert!(!options.publish_pkarr, "the hub's address is not published");
+        assert!(!options.resolve_pkarr, "the hub looks nothing up");
+    }
 
     #[test]
     fn a_phone_name_loses_controls_and_bidi_marks() {
