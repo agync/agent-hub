@@ -7,7 +7,7 @@ import { SUBJECT_MAX, expiredWords, formatEventSummary, stageSubject, subjectAnd
 import { deadlineWords, untilCompact } from "../../web/time.mjs";
 import { displayTitle, terms, wikiPreview } from "../../web/search.mjs";
 import { anchorQuote } from "../../web/comments.mjs";
-import { answerOptions, optionsAttr, optionsFrom, questionOptions } from "../../web/dom.mjs";
+import { answerOptions, answerLabel, kindMark, kindName, optionsAttr, optionsFrom, questionOptions } from "../../web/dom.mjs";
 import { composer } from "../../web/composer.mjs";
 import { eventRow } from "../../web/now.mjs";
 
@@ -189,10 +189,70 @@ describe("formatEventSummary", () => {
     expect(summary("approval", "Approved the WAL engine.")).toBe("approved the WAL engine.");
   });
 
+  it("reads a follow-up as the reader following up on the ask", () => {
+    expect(summary("follow_up", 'follow-up on "Cut 1.4 today?": wait for #88')).toBe('followed up on "Cut 1.4 today?": wait for #88');
+  });
+
   it("leaves a line it has no reading for alone", () => {
     expect(summary("session", "nothing conventional here")).toBe("nothing conventional here");
     expect(summary("comment", "Asked: is this a question?")).toBe("Asked: is this a question?");
     expect(formatEventSummary({ kind: "signal" })).toBe("");
+  });
+});
+
+describe("an answer as the reader reads it", () => {
+  it("drops the recommendation suffix, as an answer's label does", () => {
+    expect(answerLabel("8080 (recommended)")).toBe("8080");
+    expect(answerLabel("8080 (Recommended) ")).toBe("8080");
+    expect(answerLabel("Cut it")).toBe("Cut it");
+    // A value that is only the suffix keeps its words.
+    expect(answerLabel("(recommended)")).toBe("(recommended)");
+  });
+});
+
+describe("a follow-up's kind", () => {
+  it("has its own glyph and word, not the generic ones", () => {
+    expect(kindName("follow_up")).toBe("Follow-up");
+    expect(kindMark("follow_up")).not.toBe(kindMark("signal").replace('data-kind="signal"', 'data-kind="follow_up"'));
+    expect(kindMark("follow_up")).not.toBe(kindMark("answer").replace('data-kind="answer"', 'data-kind="follow_up"'));
+  });
+});
+
+describe("the composer's limit", () => {
+  const build = () => {
+    const made = composer({ label: "Follow up", limit: 20, send: async () => {} });
+    document.body.appendChild(made.element);
+    const field = made.element.querySelector("textarea");
+    const count = made.element.querySelector(".composer-count");
+    const type = (value) => {
+      field.value = value;
+      field.dispatchEvent(new Event("input"));
+    };
+    return { field, count, type };
+  };
+
+  it("shows the count only near the limit, and says how far over", () => {
+    const { field, count, type } = build();
+    type("a".repeat(10));
+    expect(count.hidden).toBe(true);
+    type("a".repeat(18));
+    expect(count.hidden).toBe(false);
+    expect(count.textContent).toBe("18 of 20 characters");
+    type("a".repeat(23));
+    expect(count.textContent).toBe("23 of 20 characters, 3 over the limit");
+    // The hub refuses a long one; the field does not cut a paste short.
+    expect(field.maxLength).toBe(-1);
+    expect(field.getAttribute("aria-describedby")).toContain(count.id);
+  });
+
+  it("says once, on its alert line, that the words are past the limit", () => {
+    const { field, type } = build();
+    const alert = field.form.querySelector('[role="alert"]');
+    type("a".repeat(21));
+    expect(alert.hidden).toBe(false);
+    expect(alert.textContent).toBe("Over the 20 character limit.");
+    type("a".repeat(19));
+    expect(alert.hidden).toBe(true);
   });
 });
 

@@ -6,7 +6,7 @@ import { api } from "./api.mjs";
 import { askerKey, receiptsHTML, subjectHTML } from "./author.mjs";
 import { confirmAction } from "./dialog.mjs";
 import { outcomeOf } from "./inbox.mjs";
-import { esc, glyph, isOpen, kindMark, main, waitingMarks } from "./dom.mjs";
+import { answerLabel, esc, glyph, isOpen, kindMark, main, waitingMarks } from "./dom.mjs";
 import { emptyStateHTML, EMPTY_COPY } from "./empty.mjs";
 import { registerPane } from "./keys.mjs";
 import { focusAfterRender, render } from "./router.mjs";
@@ -297,6 +297,9 @@ export function formatEventSummary(event) {
     if (/^answered\s+/i.test(summary)) return `answered ${summary.replace(/^answered\s+/i, "")}`;
     return `answered ${summary}`;
   }
+  if (event.kind === "follow_up") {
+    return summary.replace(/^follow-up on\b/i, "followed up on");
+  }
   if (event.kind === "session") {
     const started = summary.match(/^session\s+(.+?)\s+started$/i);
     if (started) return `started ${started[1]}`;
@@ -503,36 +506,26 @@ function dayHead(group) {
   return `<h2 class="day"><span>${esc(group.label)}</span>${sub ? ` <span class="feed-day-sub">${esc(sub)}</span>` : ""}</h2>`;
 }
 
+// The kinds a feed row sets in under the ask whose thread they are on: an
+// answer, the reader's follow-up on it, and an idea's addendum.
+const NESTED = new Set(["answer", "follow_up", "idea"]);
+const nested = (item) => NESTED.has(item.kind) && item.thread_id && item.thread_id !== item.id;
+
 function dayGroups(groups, baseline, selectedId = "") {
   // One reply map for the whole loaded set, so a reply and its root are
   // matched even if they land on different days inside the feed.
   const loaded = groups.flatMap((group) => collapseDayEvents(group.events));
   const repliesByRoot = new Map();
   for (const item of loaded) {
-    if (
-      (item.kind === "answer" || item.kind === "idea") &&
-      item.thread_id &&
-      item.thread_id !== item.id
-    ) {
+    if (nested(item)) {
       const key = item.thread_id;
       if (!repliesByRoot.has(key)) repliesByRoot.set(key, []);
       repliesByRoot.get(key).push(item);
     }
   }
   // A root that is actually present on the loaded page owns its replies; any
-  // answer whose root is not on the loaded page falls back to its own row.
-  const rootIds = new Set(
-    loaded
-      .filter(
-        (item) =>
-          !(
-            (item.kind === "answer" || item.kind === "idea") &&
-            item.thread_id &&
-            item.thread_id !== item.id
-          ),
-      )
-      .map((item) => item.id),
-  );
+  // reply whose root is not on the loaded page falls back to its own row.
+  const rootIds = new Set(loaded.filter((item) => !nested(item)).map((item) => item.id));
   return groups
     .map((group) => {
       const events = collapseDayEvents(group.events);
@@ -541,23 +534,14 @@ function dayGroups(groups, baseline, selectedId = "") {
           ? repliesByRoot.get(id).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
           : [];
       const visible = events
-        .filter(
-          (item) =>
-            !(
-              (item.kind === "answer" || item.kind === "idea") &&
-              item.thread_id &&
-              item.thread_id !== item.id
-            ),
-        )
+        .filter((item) => !nested(item))
         .map((item) =>
           item.collapsed
             ? collapsedArtifactRow(item, baseline)
             : feedRow(item, baseline, item.id === selectedId, repliesFor(item.id)),
         );
       const fallback = events
-        .filter((item) => item.kind === "answer" || item.kind === "idea")
-        .filter((item) => item.thread_id && item.thread_id !== item.id)
-        .filter((item) => !rootIds.has(item.thread_id))
+        .filter((item) => nested(item) && !rootIds.has(item.thread_id))
         .map((item) => feedRow(item, baseline, item.id === selectedId));
       const rows = visible.concat(fallback);
       // A day with nothing to show (for instance every row below was a reply)
@@ -678,13 +662,13 @@ export async function feedSection(current, stats = null, { chips = true } = {}) 
     counts = { total: 0 };
     for (const k of FEED_KINDS) counts[k.kind] = 0;
     for (const event of allEvents) {
-      if (event.kind === "answer") continue;
+      if (event.kind === "answer" || event.kind === "follow_up") continue;
       counts.total++;
     }
     for (const event of allEvents) {
-      // An answer is a reply on a thread: it is not an entry of its own, so
-      // it neither counts nor feeds the "All" total.
-      if (event.kind === "answer") continue;
+      // An answer or a follow-up is a reply on a thread: it is not an entry of
+      // its own, so it neither counts nor feeds the "All" total.
+      if (event.kind === "answer" || event.kind === "follow_up") continue;
       if (counts[event.kind] != null) counts[event.kind]++;
     }
   }
@@ -745,6 +729,7 @@ const KIND_WORD = {
   finished: "Finished",
   question: "Question",
   answer: "Answer",
+  follow_up: "Follow-up",
   approval: "Approval",
   artifact: "Artifact",
   session: "Session",
@@ -803,7 +788,7 @@ function scoreDetail(event, projectId) {
 // event the stage shows is the thread's root, and the control row names that
 // one too.
 export function stageRoot(event, projectId) {
-  if (!event || event.kind !== "answer" || !event.thread_id) return event;
+  if (!event || (event.kind !== "answer" && event.kind !== "follow_up") || !event.thread_id) return event;
   const visit = feedVisit(projectId);
   const found = visit?.events?.find((candidate) => candidate.id === event.thread_id || candidate.event_id === event.thread_id);
   return found || event;
@@ -815,12 +800,14 @@ export async function eventStage(event, projectId) {
   }
   const visit = feedVisit(projectId);
   event = stageRoot(event, projectId);
-  const rootId = event.kind === "answer" && event.thread_id ? event.thread_id : event.id || event.event_id;
+  const rootId = (event.kind === "answer" || event.kind === "follow_up") && event.thread_id ? event.thread_id : event.id || event.event_id;
+  // The thread is every event that names this one as its root: the answer,
+  // the reader's follow-ups and the agent's replies on an ask.
   const threadReplies = visit?.events
     ? visit.events
         .filter(
           (candidate) =>
-            candidate.kind === "answer" &&
+            candidate.thread_id &&
             (candidate.thread_id === rootId || candidate.thread_id === event.id || candidate.thread_id === event.event_id) &&
             (candidate.id || candidate.event_id) !== (event.id || event.event_id),
         )
@@ -833,7 +820,9 @@ export async function eventStage(event, projectId) {
   // it with its leading sentence and reads the rest as prose. A question's
   // short subject keeps the title it always had.
   const { subject, message } = subjectAndMessage(stageSubject(event));
-  const body = typeof event.payload?.body === "string" ? event.payload.body.trim() : "";
+  const raw = typeof event.payload?.body === "string" ? event.payload.body.trim() : "";
+  // An answer opened on its own, its ask not loaded, reads as its label.
+  const body = event.kind === "answer" ? answerLabel(raw) : raw;
   const renderedBody = body ? await renderMarkdown(body) : "";
   const detail =
     event.kind === "anchor"

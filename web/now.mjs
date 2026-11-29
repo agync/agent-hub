@@ -6,17 +6,18 @@
 
 import { api } from "./api.mjs";
 import { bylineOf, foldSessions, liveCountText } from "./author.mjs";
-import { answerOptions, esc, glyph, kindMark, kindName, main, paint, projectName, recMark, stale } from "./dom.mjs";
+import { answerLabel, answerOptions, esc, glyph, kindMark, kindName, main, paint, projectName, recMark, stale } from "./dom.mjs";
 import { EMPTY_COPY, emptyStateHTML } from "./empty.mjs";
 import { formatEventSummary } from "./feed.mjs";
 import { glyphSvg } from "./glyphs.mjs";
-import { actOnIdea, answer, answerWith, approve, declineApproval, named } from "./inbox.mjs";
+import { actOnIdea, answer, answerWith, approve, declineApproval, followUpAction, named } from "./inbox.mjs";
 import { clearSelection, registerScreen, selectRow } from "./keys.mjs";
 import {
   askSentenceHTML,
   endingLine,
   feedSentenceHTML,
   needsYou,
+  parentLine,
   placeTime,
   readSnoozes,
   sinceAndQuiet,
@@ -179,7 +180,7 @@ function askRow(item, snoozes, later) {
     <div class="now-main">
       ${mark}
       <div class="now-body">
-        <p class="now-s"><a class="now-ask-open" href="#/inbox?open=${encodeURIComponent(item.event_id)}" data-open data-id="${esc(item.event_id)}">${askSentenceHTML(item)}</a><span class="now-acts">${acts.html}</span><span class="now-foot">${acts.foot}</span></p>
+        <p class="now-s"><a class="now-ask-open" href="#/inbox?open=${encodeURIComponent(item.event_id)}" data-open data-id="${esc(item.event_id)}">${askSentenceHTML(item)}${item.parent ? `<span class="now-re">${esc(parentLine(item.parent))}</span>` : ""}</a><span class="now-acts">${acts.html}</span><span class="now-foot">${acts.foot}</span></p>
       </div>
       ${stamp(item.created_at)}
     </div>
@@ -511,7 +512,12 @@ main.addEventListener("click", (event) => {
     next();
     work = answerWith(id, button.dataset.choice).then(async (queued) => {
       await render();
-      toast(queued ? "Queued, will send when online." : `Answered ${named(summary, id)} with \u201c${button.dataset.label || button.dataset.choice}\u201d, recorded on the feed.`);
+      if (queued) toast("Queued, will send when online.");
+      else {
+        toast(`Answered ${named(summary, id)} with \u201c${button.dataset.label || answerLabel(button.dataset.choice)}\u201d, recorded on the feed.`, undefined, {
+          action: followUpAction(id),
+        });
+      }
     });
   } else if (verb === "reply") {
     work = answer(id, button, { onSent: () => focusAskAt(index) });

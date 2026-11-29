@@ -326,8 +326,15 @@ on above its composer, with the agent's pick first as 1; on a phone one list
 of rows with the pick tinted) and one line naming the item that opens once this
 one is answered. Answering, deciding or snoozing opens it, so a reader works
 through what needs them without going back to Now. A code block in the body
-carries the copy glyph on a row of its own above it. The thread lists the ask
-and the replies on it, each a glyph, the agent and what it said, and the time.
+carries the copy glyph on a row of its own above it. The thread lists the ask's
+whole family in time order, a linked ask's own entries set in under it, each a glyph, who and what they said, and the time:
+the ask, its answer or decision, the reader's follow-ups with their delivery
+under them, the agent's replies, and linked asks on the sunken ground with
+their own answers set in under them. An answered ask ends with **Follow up**
+(`f`), which opens a composer in place under the thread; the toast after an
+answer offers the same. A follow-up's delivery reads "Delivered 14:10, given to
+the agent", best effort and never "read". A linked ask says "re:" and the ask
+it follows from on Now and under its byline, and opens in its family's thread.
 
 On a wide stage a margin beside the item holds its receipts (the event, the
 session by name with its event count, the artifact, commit and brain key its
@@ -337,8 +344,9 @@ it links. On a narrow stage the receipts sit under the title instead.
 
 On a phone the item is a sheet over the tab bar, with a grabber, a close
 control and the receipts under the title. One thumb bar is fixed to the bottom:
-the deadline line with Snooze 1h, and under it the primary verbs at 52px. The
-item scrolls on past the bar, so nothing is hidden under it.
+the deadline line with Snooze 1h, and under it the primary verbs at 52px. An
+answered item's bar is Follow up and Back to Now. The item scrolls on past the
+bar, so nothing is hidden under it.
 
 An item the asking agent gave a deadline says what the deadline will do, in
 words with the time left, never a ticking countdown; an item the hub resolved
@@ -790,7 +798,8 @@ fix rather than repeating the refusal.
   screen, Enter or `o` opens the selected row, `a` approves, `r` replies; on
   Now `1` to `9` press an ask's numbered verbs, `e` marks an idea done, `s`
   snoozes an ask or brings it back, `q` shows the quiet tier and `E` marks
-  everything seen,
+  everything seen, `f` follows up on an answered item or on the ask the toast
+  after an answer names,
   Ctrl+Enter (Cmd+Enter on an Apple device) sends from a composer, `c` toggles
   the aside, Esc closes what is on top, and the arrows move a focused splitter.
   The selection is a real focus move, so the ring shows it; painting a list

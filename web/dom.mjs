@@ -63,6 +63,9 @@ const MARKS = {
   finished: mark("M 5 12l5 5L20 7"),
   question: "?",
   answer: mark("M 10 16l-4-4 4-4 M 6 12h7a5 5 0 0 1 5 5v1"),
+  // The reader's later word on an ask they answered: an arrow that turns over
+  // and comes down ahead, where an answer's turns back.
+  follow_up: mark("M 5 16a7 7 0 0 1 13.4-3 M 19 8v5h-5"),
   approval: "!",
   artifact: mark("M 6 3h9l4 4v14H6z M 8 12h8 M 8 16h8"),
   session: mark("M 12 3a9 9 0 1 0 0 18z", true),
@@ -84,6 +87,7 @@ const NAMES = {
   finished: "Finished",
   question: "Question",
   answer: "Answer",
+  follow_up: "Follow-up",
   approval: "Approval",
   artifact: "Artifact",
   session: "Session",
@@ -130,6 +134,13 @@ export function questionOptions(payload) {
 
 const RECOMMENDED_SUFFIX = /\s*\(recommended\)\s*$/i;
 
+// An answer as the reader reads it: the option's label, without the suffix
+// the agent marked its pick with. What was sent to the agent keeps it.
+export function answerLabel(value) {
+  const text = String(value ?? "").trim();
+  return text.replace(RECOMMENDED_SUFFIX, "") || text;
+}
+
 // The answers a question offers, each as the value that is sent and the label
 // that is shown. Agents mark their pick by ending an option with
 // "(recommended)", which the hub stores as part of the text; the label drops
@@ -146,8 +157,7 @@ export function answerOptions(payload) {
     const marked = RECOMMENDED_SUFFIX.test(value);
     const recommended = marked && !found;
     if (recommended) found = true;
-    const label = marked ? value.replace(RECOMMENDED_SUFFIX, "") : value;
-    return { value, label: label || value.trim(), recommended };
+    return { value, label: marked ? answerLabel(value) : value, recommended };
   });
   const pick = options.findIndex((option) => option.recommended);
   return pick > 0 ? [options[pick], ...options.slice(0, pick), ...options.slice(pick + 1)] : options;

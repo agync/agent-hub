@@ -571,7 +571,9 @@ structure, not to line length.
 - **Kind glyph badge.** A 24px box holding the kind's mark in ink, with no fill
   behind it: kinds are not tinted. A dot for signal, a check for finished, a
   question mark, an exclamation mark for approval, a document for artifact, a
-  half disc for session, a bookmark for anchor and a star for score. The badge
+  half disc for session, a bookmark for anchor and a star for score. An answer
+  is an arrow that turns back, and a follow-up an arrow that turns over and
+  comes down ahead, named "Follow-up". The badge
   is hidden from assistive technology and the row carries a visually hidden word
   for the kind instead.
 - **Chips and pills.** A chip is a filter: 2px radius and no border at rest;
@@ -687,7 +689,12 @@ structure, not to line length.
   fills `--danger` only when it deletes; a commit that only closes, such as
   Done on a new token, takes the action fill.
 - **Toast.** Ink fill, inverse text, one at a time. Auto-dismiss at 30s when it
-  carries an undo, 5s otherwise. It is a live region. It stands above the
+  carries an undo, 5s otherwise. It is a live region. A toast may offer one next
+  step beside its message, drawn as Undo is, with its key named on it and
+  pressed by that key while the toast stands: after an answer or a decision it
+  is **Follow up** (`f`), which opens the answered item with the follow-up
+  composer open. It keeps the plain 5s, held while the pointer or focus is on
+  the toast, and does not take focus. It stands above the
   bottom chrome actually drawn (the tab bar, or the item sheet's thumb bar) and,
   on a desktop, clears the stage's bottom controls such as an editor's Save. A
   toast about an item names it, in curly quotes and clamped to a line.
@@ -753,6 +760,11 @@ structure, not to line length.
     A sent field is emptied and keeps the caret.
   - **Refusal.** A refused send keeps the words in the field and says why on
     the composer's own alert line, "Nothing was sent:" and the hub's reason.
+  - **Limit.** A composer whose words the hub refuses past a length, such as a
+    follow-up's 2000 characters, counts them in the hub's measure (characters
+    of the trimmed text) on a line under the hint from nine tenths of the
+    limit, "1850 of 2000 characters", and says how far over it is. The field
+    does not cut a paste short; the hub refuses and nothing is sent.
   - **Phone.** The comment sheet and drawer, whose foot is a composer, clear
     the home indicator with the safe-area inset. They read the visual viewport,
     so with a keyboard open the drawer's foot sits on the keyboard and the
@@ -948,10 +960,43 @@ Projects register, Members and access, Connect, and the knowledge base.
     deciding, resolving, clearing and snoozing all open that item, replacing
     the address so Back does not return to something answered. Approve and
     Decline still ask in the decision dialog. Adding to an idea keeps it open.
-  - **The thread.** When the item has replies, the ask and each reply on the
-    shared row anatomy: the kind glyph, the session in 600 and what it said, the
-    mono time on the right. The replies are the events whose thread is the
-    item's, read forward from it on the project's feed.
+  - **The thread.** A question's or an approval's thread is its whole family,
+    read from the hub's thread route as an ordered list on the shared row
+    anatomy: the kind glyph, who in 600 and what they said, the mono time on
+    the right. In time order, except that a linked ask's own entries are set in
+    under it: the ask, its answer or decision, the reader's follow-ups ("you
+    followed up: ..."), the agent's replies ("release-bot replied: ..."), and
+    linked asks. A follow-up stands behind a 2px rule in
+    `--ink-3` with its delivery under it in `--ink-3`: "Delivered 14:10, given
+    to the agent", "Sent, not yet given to the agent", or "Sent, given to the
+    agent when feat-payments resumes" for an ended session. Delivered is best
+    effort, and the words say given, never read or done. A linked ask sits on
+    the sunken ground where it was asked, with "linked ask · answered" under it
+    (or "waiting on you" in copper), its own answer, follow-ups and replies set
+    in one step under it, and its sentence opens it. A linked ask's own item
+    shows the same family, with its own row marked current, and names the ask
+    it follows from under its byline, "re: Cut 1.4 today?", as a link, or as
+    "re: an ask that was pruned" in plain text. An idea
+    keeps the replies read forward from it on the project's feed.
+  - **Follow up.** An answered question or a decided approval, other than an
+    enrolment, ends with "Nothing waits on you here." and an outline **Follow
+    up** (`f`). It opens a composer in place under the thread, in a card: a
+    quote of what it follows up on and what the agent was told last (the
+    newest follow-up, else the answer or decision), the field with its count
+    near the 2000 character limit, one line saying when the agent gets it and
+    that it steers what comes next rather than undoing what ran, and Cancel.
+    Esc closes an empty composer and leaves the item open; a draft keeps it.
+    Sending repaints the item: the kind line reads "Answered · followed up",
+    with "· 1 linked ask" when there is one, the header "Answered, followed
+    up", and the follow-up joins the thread. Offline, it is queued as an
+    answer is. The margin adds Follow-ups (the count and the newest delivery),
+    Agent replies and Linked asks. When the session the ask was asked in has
+    been pruned, the line says nothing would read a follow-up and no control is
+    drawn. Past the limit the composer's alert line says so once. On a phone
+    the thumb bar of an answered ask
+    is **Follow up** and **Back to Now**, and the outline button in the body
+    gives way to it. An ask older than the lists the screen reads opens by its
+    own id.
   - Snoozing an item for an hour moves it to the can-wait end of Now's first
     tier and is remembered per device, not on the hub: a second device still
     shows it as needing the reader.
@@ -985,14 +1030,19 @@ Projects register, Members and access, Connect, and the knowledge base.
     it, over a darker rule. A row above the read cursor is ink with the unread
     dot under its time; a seen row is `--ink-2` with the subject at 500. A reply
     on a question's thread is set in under the row's sentence behind a 2px rule,
-    as one sentence with its own time. An ask that still waits carries "Waiting
+    as one sentence with its own time: an answer, and the reader's follow-up
+    ("you followed up: ..."), whose own row, when its ask is not on the page,
+    carries the follow-up glyph and reads "you followed up on ...". An agent's
+    signal on an ask's thread reads "release-bot replied: ..." on its own row. An ask that still waits carries "Waiting
     on you" in copper under its sentence and an **Answer** control that opens it
     as an item; the row itself opens the event in the stage.
   - **The event in the stage** opens with a kind line (the glyph and the
     kind's word, and "Waiting on you" in copper while it waits), the title, and
     a byline: the session, its receipts, the time and how long ago. A thread is
     drawn under it
-    on the same row anatomy as an opened item's.
+    on the same row anatomy as an opened item's: every loaded event on its
+    thread, so an ask's answer, the reader's follow-ups and the agent's replies.
+    A follow-up opened from the feed reads its ask's thread, as an answer does.
   - **Deviation: the feed keeps its index and stage.** The handoff draws the
     feed as one 680 stream in the stage with a "Working here" margin. The build
     keeps the project's shell: the rows are the index, so an event opens beside
@@ -1321,8 +1371,11 @@ Projects register, Members and access, Connect, and the knowledge base.
   an ask or brings it back, `q` shows or hides the quiet tier and `E` marks
   everything seen. On an opened item, `j` and `k` open the next and previous
   ask, `a` and `d` approve and decline, `e` resolves an idea, `s` snoozes,
-  `1` to `9` press a question's quick answers, `r` goes to the reply field and
-  Esc goes back to Now. A row's control names the keys that press it, so the
+  `1` to `9` press a question's quick answers, `r` goes to the reply field, `f`
+  opens the follow-up composer on an answered ask, and Esc closes an empty
+  follow-up composer or goes back to Now. While the toast after an answer
+  stands, `f` follows up on the ask it names, on any screen whose own controls
+  do not claim the key. A row's control names the keys that press it, so the
   map reads them off the row, and a screen's own control names its key in
   `data-screen-key`. Dialogs trap focus.
 - Time is short on a row and whole on request. No timestamp is a tab stop of

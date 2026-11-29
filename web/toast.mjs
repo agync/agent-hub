@@ -166,7 +166,15 @@ function swipeToDismiss(el) {
 
 // message: what happened, in the agent's voice. undo: the call that reverses
 // it, when the action is reversible; it is what makes the toast last 30 s.
-export function toast(message, undo) {
+// action: a next step offered beside the message, `{ label, key, run }`, such
+// as following up on what was just answered. It is pressed by its key while
+// the toast stands, and the toast keeps the plain 5 s.
+/**
+ * @param {string} message
+ * @param {Function} [undo]
+ * @param {{ action?: { label: string, key?: string, run: Function } }} [options]
+ */
+export function toast(message, undo, { action } = {}) {
   dismiss();
 
   const el = document.createElement("div");
@@ -192,6 +200,26 @@ export function toast(message, undo) {
       undo();
     });
     el.appendChild(undoButton);
+  }
+
+  if (action) {
+    const next = document.createElement("button");
+    next.type = "button";
+    next.className = "toast-action";
+    next.textContent = action.label;
+    if (action.key) {
+      next.dataset.screenKey = action.key;
+      next.setAttribute("aria-keyshortcuts", action.key);
+      const key = document.createElement("kbd");
+      key.setAttribute("aria-hidden", "true");
+      key.textContent = action.key;
+      next.appendChild(key);
+    }
+    next.addEventListener("click", () => {
+      dismiss();
+      action.run();
+    });
+    el.appendChild(next);
   }
 
   const close = iconButton("Dismiss", DISMISS_PATH);
@@ -220,5 +248,20 @@ export function toast(message, undo) {
     if (!writing()) undoButton.focus({ preventScroll: true });
   } else {
     current.timer = setTimeout(dismiss, PLAIN_MS);
+  }
+  // A next step stays while the reader is on it: the count stops under the
+  // pointer and while focus is inside, and starts again when both leave.
+  if (action && !undo) {
+    const held = current;
+    const hold = () => clearTimeout(held.timer);
+    const resume = () => {
+      if (current !== held || el.contains(document.activeElement) || el.matches(":hover")) return;
+      clearTimeout(held.timer);
+      held.timer = setTimeout(dismiss, PLAIN_MS);
+    };
+    el.addEventListener("pointerenter", hold);
+    el.addEventListener("focusin", hold);
+    el.addEventListener("pointerleave", resume);
+    el.addEventListener("focusout", () => setTimeout(resume));
   }
 }
