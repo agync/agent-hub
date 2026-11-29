@@ -561,6 +561,17 @@ class SeededHub(
     feedSeen[project] = eventId
   }
 
+  /** How many times this phone asked the hub to unpair it, and a hub from before it could, which turns the call away. */
+  @Volatile var unpairCalls: Int = 0
+  @Volatile var refuseUnpair: Boolean = false
+
+  override suspend fun unpairSelf() {
+    gate()
+    if (refuseUnpair) throw HubException.NotAllowed("devices/me")
+    unpairCalls++
+    revoked = true
+  }
+
   companion object {
     /** Sealed by the web app's own crypto module with [PROTECTED_PASSWORD]: a cross-implementation vector. */
     const val PROTECTED_PASSWORD = "correct horse battery"

@@ -40,6 +40,7 @@ class AlertEngine(
   private val foreground: StateFlow<Boolean> = ForegroundTracker.app.state,
 ) {
   private val notified = mutableSetOf<String>()
+  private val finishedPosted = mutableSetOf<String>()
   private var finishedSeen: MutableSet<String>? = null
   private var summarized: Int? = null
   private var connectionShown: Pair<String, String>? = null
@@ -84,6 +85,7 @@ class AlertEngine(
       for (e in plan.finished) {
         poster.postFinished(repo.hub.id, repo.hub.name, e)
         seen.add(e.id)
+        finishedPosted.add(e.id)
       }
     }
     // An ongoing notification posted again with the same words still wakes the system, so it is posted when they change.
@@ -98,6 +100,22 @@ class AlertEngine(
     val state = repo.state.value
     val key = AlertPlanner.groupKey(repo.hub.id).takeIf { summarized != null }
     for (ask in AlertPlanner.active(state, clock.instant(), prefs())) poster.post(repo.hub.id, repo.hub.name, ask, key)
+  }
+
+  /** Takes this hub's alerts out of the shade, as when the hub is forgotten, and forgets that they were posted. */
+  @Synchronized
+  fun clearShade() {
+    for (id in notified + finishedPosted) poster.cancel(repo.hub.id, id)
+    finishedPosted.clear()
+    poster.cancelSummary(repo.hub.id)
+    reset()
+  }
+
+  /** Says the Connected line again, as when another hub's name on it is gone. */
+  @Synchronized
+  fun repostConnection() {
+    connectionShown = null
+    apply()
   }
 
   /** Forget what the shade holds, after the person clears it or the phone is unpaired. */

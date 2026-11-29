@@ -45,6 +45,9 @@ sealed interface Route {
 
   data object Settings : Route
 
+  /** One paired hub's page under Settings: how it is connected, Use this hub, and Unpair. */
+  data class HubPage(val hubId: String) : Route
+
   data object Storage : Route
 
   data object Phones : Route
