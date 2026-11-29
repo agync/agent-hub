@@ -6,7 +6,11 @@ import dev.agync.agenthub.data.PruneUndo
 import dev.agync.agenthub.data.NowSnapshot
 import dev.agync.agenthub.data.Refusal
 import dev.agync.agenthub.model.ArtifactSummary
+import dev.agync.agenthub.model.ArtifactComment
+import dev.agync.agenthub.model.ArtifactKind
+import dev.agync.agenthub.model.ArtifactVersionInfo
 import dev.agync.agenthub.model.ArtifactView
+import dev.agync.agenthub.model.RawArtifact
 import dev.agync.agenthub.model.BrainEntry
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskStatus
@@ -33,6 +37,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -283,18 +288,54 @@ class TendrilHubClient(
     val comments = runCatching { transport.json("GET", "/api/v1/artifacts/${enc(id)}/comments").rows("comments", "items").mapNotNull { HubJson.comment(it, at()) } }.getOrDefault(emptyList())
     val shown = (detail.long("version") ?: summary.version.toLong()).toInt()
     val env = detail.sub("envelope")
+    val kind = ArtifactKind.of(detail.str("kind") ?: summary.kind.name)
+    val description = detail.str("description").orEmpty()
+    val label = detail.str("label")
     when {
       detail.bool("protected") == true && env != null && detail.str("content") != null ->
         // A protected artifact comes as ciphertext with its envelope; the phone opens it with the project password.
-        ArtifactView(summary.copy(protected = true), shown, summary.version, summary.at, "", emptyList(), SealedArtifact(Envelope(env.str("alg") ?: "", env.str("kdf") ?: "", (env.long("iterations") ?: 0).toInt(), env.str("salt") ?: "", env.str("iv") ?: ""), detail.str("content")!!))
-      detail.str("kind") == "markdown" ->
+        ArtifactView(
+          summary.copy(protected = true, kind = kind), shown, summary.version, summary.at, "", emptyList(),
+          SealedArtifact(Envelope(env.str("alg") ?: "", env.str("kdf") ?: "", (env.long("iterations") ?: 0).toInt(), env.str("salt") ?: "", env.str("iv") ?: ""), detail.str("content")!!),
+          kind, description, label,
+        )
+      kind == ArtifactKind.Markdown -> {
         // The frame route refuses markdown (the web app renders it in its own page), so it is rendered here, with raw HTML escaped.
-        ArtifactView(summary, shown, summary.version, summary.at, Markdown.page(detail.str("title") ?: summary.name, detail.str("content").orEmpty()), comments)
+        val source = detail.str("content").orEmpty()
+        ArtifactView(summary.copy(kind = kind), shown, summary.version, summary.at, Markdown.page(detail.str("title") ?: summary.name, source), comments, null, kind, description, label, source)
+      }
       else -> {
         val html = transport.call("GET", "/artifacts/${enc(id)}/frame" + (version?.let { "?version=$it" } ?: ""), accept = "text/html")
-        ArtifactView(summary, shown, summary.version, summary.at, html, comments)
+        ArtifactView(summary.copy(kind = kind), shown, summary.version, summary.at, html, comments, null, kind, description, label, detail.str("content").orEmpty())
       }
     }
+  }
+
+  override suspend fun artifactVersions(id: String): List<ArtifactVersionInfo> = mapped {
+    transport.json("GET", "/api/v1/artifacts/${enc(id)}/versions").rows("versions", "items").mapNotNull { HubJson.versionInfo(it, at()) }
+  }
+
+  override suspend fun artifactRaw(id: String, version: Int, protected: Boolean): RawArtifact = mapped {
+    val body = transport.call("GET", "/api/v1/artifacts/${enc(id)}/raw?version=$version", accept = "*/*")
+    if (!protected) return@mapped RawArtifact(body, null)
+    val o = runCatching { Json.parseToJsonElement(body).obj() }.getOrNull()
+    val env = o?.sub("envelope")
+    val cipher = o?.str("ciphertext")
+    if (env == null || cipher == null) throw HubException.Unreachable("unreadable")
+    RawArtifact(null, SealedArtifact(Envelope(env.str("alg") ?: "", env.str("kdf") ?: "", (env.long("iterations") ?: 0).toInt(), env.str("salt") ?: "", env.str("iv") ?: ""), cipher))
+  }
+
+  override suspend fun postArtifactComment(id: String, body: String, anchor: JsonObject?, anchorVersion: Int?, idempotencyKey: String): ArtifactComment = mapped {
+    val sent =
+      transport.json(
+        "POST", "/api/v1/artifacts/${enc(id)}/comments",
+        buildJsonObject {
+          put("body", body)
+          if (anchor != null) { put("anchor", anchor); if (anchorVersion != null) put("anchor_version", anchorVersion) }
+          put("idempotency_key", idempotencyKey)
+        },
+      ).obj()
+    sent?.let { HubJson.comment(it, at()) } ?: ArtifactComment(idempotencyKey, "you", at(), body, anchor?.str("quote"))
   }
 
   override suspend fun members(): List<Member> = mapped {

@@ -545,6 +545,8 @@ class FlowsTest {
     val app = App().paired()
     app.navigator.push(Route.Viewer("ar4"))
     show(app)
+    waitFor("Unlock to read")
+    compose.onNodeWithText("Unlock to read").performClick()
     waitForDesc("Password")
     compose.onNodeWithContentDescription("Password").performTextInput("not it")
     compose.onNodeWithText("Decrypt").performClick()

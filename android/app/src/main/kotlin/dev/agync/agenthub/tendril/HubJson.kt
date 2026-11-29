@@ -2,6 +2,8 @@ package dev.agync.agenthub.tendril
 
 import dev.agync.agenthub.model.AgentSeen
 import dev.agync.agenthub.model.ArtifactComment
+import dev.agync.agenthub.model.ArtifactKind
+import dev.agync.agenthub.model.ArtifactVersionInfo
 import dev.agync.agenthub.model.ArtifactSummary
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
@@ -185,12 +187,18 @@ internal object HubJson {
       tool = a.sub("author")?.str("agent") ?: a.str("actor") ?: "", version = (a.long("version") ?: 1).toInt(), bytes = a.long("size_bytes") ?: 0,
       at = a.time("updated_at") ?: now, comments = (a.long("comments_count") ?: 0).toInt(), live = a["live_version"].let { it != null && it !is kotlinx.serialization.json.JsonNull },
       protected = a.bool("protected") == true,
+      kind = ArtifactKind.of(a.str("kind")), description = a.str("description").orEmpty(), label = a.str("label"),
     )
+  }
+
+  fun versionInfo(v: JsonObject, now: Instant): ArtifactVersionInfo? {
+    val n = v.long("version") ?: return null
+    return ArtifactVersionInfo(n.toInt(), v.str("label"), v.str("description").orEmpty(), v.time("created_at"), v.sub("author")?.str("agent") ?: v.str("actor"), v.long("size_bytes") ?: 0)
   }
 
   fun comment(c: JsonObject, now: Instant): ArtifactComment? {
     val id = c.str("id") ?: return null
-    return ArtifactComment(id, c.sub("author")?.str("agent") ?: c.str("actor") ?: "someone", c.time("created_at") ?: now, c.str("body") ?: "", c.sub("anchor")?.str("quote"), c.str("status") == "resolved")
+    return ArtifactComment(id, c.sub("author")?.str("agent") ?: c.str("actor")?.let { if (it == "human") "you" else it } ?: "someone", c.time("created_at") ?: now, c.str("body") ?: "", c.sub("anchor")?.str("quote"), c.bool("done") == true || c.str("status") == "resolved")
   }
 
   fun member(m: JsonObject): Member? {

@@ -96,6 +96,8 @@ fun HubDialog(
   modifier: Modifier = Modifier,
   dismissLabel: String = "Cancel",
   destructive: Boolean = false,
+  /** False draws neither button filled: a choice with a cost that is not a deletion. */
+  filled: Boolean = true,
 ) {
   val c = Hub.colors
   Scrim(onDismiss) {
@@ -107,7 +109,7 @@ fun HubDialog(
       Text(body, style = Hub.type.meta.copy(fontSize = 15.sp, color = c.ink2), modifier = Modifier.padding(top = 12.dp))
       Row(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HubButton(dismissLabel, onDismiss, Modifier.weight(1f), size = dev.agync.agenthub.ui.theme.ButtonSize.Large)
-        HubButton(confirmLabel, onConfirm, Modifier.weight(1f), kind = if (destructive) ButtonKind.DangerPrimary else ButtonKind.Primary, size = dev.agync.agenthub.ui.theme.ButtonSize.Large)
+        HubButton(confirmLabel, onConfirm, Modifier.weight(1f), kind = if (destructive) ButtonKind.DangerPrimary else if (filled) ButtonKind.Primary else ButtonKind.Default, size = dev.agync.agenthub.ui.theme.ButtonSize.Large)
       }
     }
   }

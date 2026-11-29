@@ -21,6 +21,8 @@ class AppContainer(
   private val wipe: (PairedHub) -> Unit = {},
   /** How long an answer waits on the phone before it is sent. The app uses [HubRepository.HOLD]. */
   private val holdWindow: java.time.Duration = HubRepository.HOLD,
+  /** Where the phone keeps the last version of each artifact it opened. */
+  private val copies: ArtifactCopies = MemoryArtifactCopies(),
 ) {
   // Pairing a hub again brings a new identity: the repository built on the old one (a closed endpoint, a stuck unpaired
   // transport) is dropped with its files, so the next one is built on the new.
@@ -33,14 +35,16 @@ class AppContainer(
     repos.getOrPut(hub.id) {
       HubRepository(
         hub, clients.create(hub), store, clock,
-        onUnpaired = { id -> vault.forgetHub(id); registry.markUnpaired(id) },
+        onUnpaired = { id -> vault.forgetHub(id); copies.forget(id); registry.markUnpaired(id) },
         onActive = registry::markActive,
         holdWindow = holdWindow,
+        copies = copies,
       )
     }
 
   @Synchronized
   private fun dropRepository(hubId: String) {
+    copies.forget(hubId)
     repos.remove(hubId)?.close()
   }
 
@@ -53,6 +57,8 @@ class AppContainer(
   @Synchronized
   fun forget(hubId: String) {
     repos.remove(hubId)?.close(discard = true)
+    copies.forget(hubId)
+    store.put("artread.$hubId", null)
     vault.forgetHub(hubId)
     registry.state.value.hubs.firstOrNull { it.id == hubId }?.let(wipe)
     registry.remove(hubId)

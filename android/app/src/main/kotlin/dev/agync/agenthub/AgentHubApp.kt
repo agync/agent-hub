@@ -60,7 +60,8 @@ class AgentHubApp : Application() {
       val until = clock.instant().plusSeconds(90 * 60).toEpochMilli()
       store.put("snoozes.seeded-hub", dev.agync.agenthub.data.StoreJson.encodeToString(dev.agync.agenthub.data.Snoozes.serializer(), dev.agync.agenthub.data.Snoozes(mapOf("DS5REF" to until))))
     }
-    container = AppContainer(clock, store, pairing, clients, Fmt(), deviceName = android.os.Build.MODEL?.lowercase()?.replace(' ', '-') ?: "my-phone", vault = dev.agync.agenthub.data.PrefsPasswordVault(this), wipe = { hub -> hub.stateDir?.let { endpoints?.delete(it) } })
+    container = AppContainer(clock, store, pairing, clients, Fmt(), deviceName = android.os.Build.MODEL?.lowercase()?.replace(' ', '-') ?: "my-phone", vault = dev.agync.agenthub.data.PrefsPasswordVault(this), wipe = { hub -> hub.stateDir?.let { endpoints?.delete(it) } },
+      copies = dev.agync.agenthub.data.FileArtifactCopies(File(filesDir, "artifacts")))
     alerts = AlertCenter(this, container)
   }
 }

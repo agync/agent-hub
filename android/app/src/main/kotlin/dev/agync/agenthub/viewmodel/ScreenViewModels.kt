@@ -5,8 +5,12 @@ import androidx.lifecycle.viewModelScope
 import dev.agync.agenthub.data.HubException
 import dev.agync.agenthub.data.HubRepository
 import dev.agync.agenthub.data.PruneUndo
+import dev.agync.agenthub.data.CommentResult
+import dev.agync.agenthub.model.ArtifactChanges
 import dev.agync.agenthub.model.ArtifactSummary
+import dev.agync.agenthub.model.ArtifactVersionInfo
 import dev.agync.agenthub.model.ArtifactView
+import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.Member
 import dev.agync.agenthub.model.SessionState
 import dev.agync.agenthub.model.SessionSummary
@@ -95,25 +99,141 @@ class ArtifactsViewModel(val repo: HubRepository) : ViewModel() {
   val artifacts = Loader(viewModelScope, repo) { artifacts() }
   val filter = MutableStateFlow(ArtifactFilter.All)
 
-  fun filtered(all: List<ArtifactSummary>, f: ArtifactFilter): List<ArtifactSummary> =
+  /** The version of each artifact this phone marked read. */
+  val reads: StateFlow<Map<String, Int>> = repo.desk.reads.state
+
+  /** The waiting ask that links each artifact, by artifact id: what Waiting on you counts. */
+  fun waitingOn(state: dev.agync.agenthub.data.HubState): Map<String, Ask> =
+    state.snapshot?.asks.orEmpty().filter { it.waiting && it.receipts.artifact != null }.associateBy { it.receipts.artifact!! }
+
+  fun changed(a: ArtifactSummary, reads: Map<String, Int>): Boolean = reads[a.id]?.let { a.version > it } ?: false
+
+  fun filtered(all: List<ArtifactSummary>, f: ArtifactFilter, reads: Map<String, Int> = this.reads.value, waiting: Set<String> = emptySet()): List<ArtifactSummary> =
     when (f) {
+      ArtifactFilter.Changed -> all.filter { changed(it, reads) }
+      ArtifactFilter.Waiting -> all.filter { it.id in waiting }
       ArtifactFilter.All -> all
       ArtifactFilter.Live -> all.filter { it.live }
       ArtifactFilter.Protected -> all.filter { it.protected }
     }
 }
 
-enum class ArtifactFilter { All, Live, Protected }
+enum class ArtifactFilter { Changed, Waiting, All, Live, Protected }
+
+/** Where the viewer is: the summary it lands on, the page itself, or what changed since the version last read. */
+enum class ViewerMode { Summary, Reader, Changes }
+
+sealed interface ChangesState {
+  /** Nothing to compare: no version was marked read, or it is the one shown. */
+  data object None : ChangesState
+
+  data object Loading : ChangesState
+
+  data class Ready(val from: Int, val to: Int, val result: ArtifactChanges.Result) : ChangesState
+
+  /** The hub could not give one of the two versions. */
+  data object Failed : ChangesState
+}
+
+sealed interface CommentState {
+  data object Idle : CommentState
+
+  data object Sending : CommentState
+
+  /** [offline] is the hub being out of reach; otherwise it turned the comment down. */
+  data class Failed(val offline: Boolean, val detail: String?) : CommentState
+}
 
 class ViewerViewModel(val repo: HubRepository, val artifactId: String) : ViewModel() {
   private val shown = MutableStateFlow<Int?>(null)
-  val view = Loader(viewModelScope, repo) { artifact(artifactId, shown.value) }
+  private val desk = repo.desk
+  val view = Loader(viewModelScope, repo) { desk.open(artifactId, shown.value) }
+  val mode = MutableStateFlow(ViewerMode.Summary)
+
+  /** The heading the reader should scroll to once it shows the page, and which of the headings with those words. */
+  val pendingJump = MutableStateFlow<Pair<dev.agync.agenthub.model.Heading, Int>?>(null)
+
+  /** The version of this artifact marked read on this phone, or null. */
+  val lastRead: StateFlow<Map<String, Int>> = desk.reads.state
+
+  val changes = MutableStateFlow<ChangesState>(ChangesState.None)
+
+  /** The save the person just made, named in a note above the reader until closed. */
+  val saved = MutableStateFlow<dev.agync.agenthub.model.SavedFile?>(null)
+
+  val versions = MutableStateFlow<Load<List<ArtifactVersionInfo>>>(Load.Loading)
+  val comment = MutableStateFlow<CommentState>(CommentState.Idle)
+
+  /** One key per composed comment, so a send that is tried again is not posted twice. */
+  var commentKey: String = java.util.UUID.randomUUID().toString()
+    private set
+
+  /** The words the current key was first used for: other words are another comment and get their own key. */
+  private var keyedFor: String? = null
 
   /** The bar says a newer version was published; Show it. */
   fun showLatest() {
     val latest = (view.state.value as? Load.Ready)?.value?.latestVersion ?: return
-    shown.value = latest
+    show(latest)
+  }
+
+  fun show(version: Int) {
+    shown.value = version
+    changes.value = ChangesState.None
     view.reload()
+  }
+
+  fun markRead(version: Int) {
+    desk.reads.markRead(artifactId, version)
+    changes.value = ChangesState.None
+  }
+
+  /** Works out what changed since [from] for the version [v] shows. A newer request replaces an older one. */
+  private var comparing: kotlinx.coroutines.Job? = null
+
+  fun compare(v: ArtifactView, from: Int?) {
+    comparing?.cancel()
+    if (from == null || from >= v.shownVersion || v.sealed != null) { changes.value = ChangesState.None; return }
+    val current = changes.value
+    if (current is ChangesState.Ready && current.from == from && current.to == v.shownVersion) return
+    changes.value = ChangesState.Loading
+    comparing = viewModelScope.launch {
+      val r = desk.changes(v, from)
+      changes.value = if (r == null) ChangesState.Failed else ChangesState.Ready(from, v.shownVersion, r)
+    }
+  }
+
+  fun loadVersions() {
+    viewModelScope.launch {
+      val v = desk.versions(artifactId)
+      versions.value = if (v == null) Load.Unreachable else Load.Ready(v)
+    }
+  }
+
+  fun postComment(text: String, selection: dev.agync.agenthub.model.Selection?, onPosted: () -> Unit) {
+    val v = (view.state.value as? Load.Ready)?.value ?: return
+    if (comment.value == CommentState.Sending) return
+    val words = text.trim()
+    if (keyedFor != null && keyedFor != words) commentKey = java.util.UUID.randomUUID().toString()
+    keyedFor = words
+    comment.value = CommentState.Sending
+    viewModelScope.launch {
+      when (val r = desk.comment(artifactId, text, selection, v.shownVersion, commentKey)) {
+        is CommentResult.Posted -> {
+          commentKey = java.util.UUID.randomUUID().toString()
+          keyedFor = null
+          comment.value = CommentState.Idle
+          view.reload()
+          onPosted()
+        }
+        CommentResult.Offline -> comment.value = CommentState.Failed(true, null)
+        is CommentResult.Refused -> comment.value = CommentState.Failed(false, r.detail)
+      }
+    }
+  }
+
+  fun clearCommentError() {
+    if (comment.value is CommentState.Failed) comment.value = CommentState.Idle
   }
 }
 

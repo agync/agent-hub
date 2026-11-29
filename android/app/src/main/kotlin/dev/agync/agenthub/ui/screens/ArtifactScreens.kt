@@ -34,7 +34,26 @@ import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import dev.agync.agenthub.data.ArtifactHandoff
+import dev.agync.agenthub.model.ArtifactExport
+import dev.agync.agenthub.model.ArtifactKind
 import dev.agync.agenthub.model.ArtifactSummary
+import dev.agync.agenthub.model.Ask
+import dev.agync.agenthub.model.CommentAnchors
+import dev.agync.agenthub.model.Handoff
+import dev.agync.agenthub.model.SavedFile
+import dev.agync.agenthub.model.SealedArtifact
+import dev.agync.agenthub.model.Selection
+import dev.agync.agenthub.tendril.Markdown
+import dev.agync.agenthub.ui.FileHandoff
+import kotlinx.serialization.json.JsonPrimitive
 import dev.agync.agenthub.model.ArtifactView
 import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.ui.components.HeroNote
@@ -67,41 +86,65 @@ import dev.agync.agenthub.viewmodel.ViewerViewModel
 import java.time.Instant
 
 @Composable
-fun ArtifactRow(a: ArtifactSummary, fmt: Fmt, now: Instant, onClick: () -> Unit) {
+fun ArtifactRow(a: ArtifactSummary, fmt: Fmt, now: Instant, read: Int? = null, waiting: Boolean = false, onMore: (() -> Unit)? = null, onClick: () -> Unit) {
   val c = Hub.colors
-  HubRow(
-    glyph = { Glyph(if (a.protected) G.Lock else G.Doc, tint = c.ink2) },
-    trailing = fmt.stamp(a.at, now), onClick = onClick, clickLabel = "Open ${a.name}",
-    head = { Text(a.name, style = Hub.type.bodyStrong.copy(color = c.ink)) },
-  ) {
-    Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-      val base = buildList {
-        add(a.project); add(a.tool)
-        if (a.protected) add("protected") else if (!a.live) add("v${a.version}")
-      }.joinToString(" · ")
-      Text("$base ·", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2))
-      if (a.live) { StateWord("live", Dot.Live); Text("·", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2)) }
-      Text(Fmt.bytes(a.bytes) + if (a.comments > 0) " · ${a.comments} comments" else "", style = Hub.type.mono.copy(color = c.ink2))
+  Row(Modifier.height(IntrinsicSize.Min)) {
+    HubRow(
+      Modifier.weight(1f),
+      glyph = { Glyph(if (a.protected) G.Lock else G.Doc, tint = c.ink2) },
+      trailing = fmt.stamp(a.at, now), onClick = onClick, clickLabel = "Open ${a.name}", wait = waiting,
+      head = { Text(a.name, style = Hub.type.bodyStrong.copy(color = c.ink)) },
+    ) {
+      Row(Modifier.padding(top = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        val base = buildList {
+          add(a.project); add(a.tool)
+          if (a.protected) add("protected") else if (!a.live) add("v${a.version}")
+        }.joinToString(" · ")
+        Text("$base ·", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2))
+        if (a.live) { StateWord("live", Dot.Live); Text("·", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2)) }
+        Text(Fmt.bytes(a.bytes) + if (a.comments > 0) " · ${a.comments} comments" else "", style = Hub.type.mono.copy(color = c.ink2))
+      }
+      if (read != null && read < a.version) Text("You read v$read", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2), modifier = Modifier.padding(top = 2.dp))
+    }
+    if (onMore != null) Box(Modifier.width(48.dp).fillMaxHeight().hairlineBottom(c.line), contentAlignment = Alignment.TopCenter) {
+      HubIconButton(G.Dot3, "More for ${a.name}", onMore, Modifier.padding(top = 4.dp))
     }
   }
 }
+
+/** What the artifact list needs from outside the list: how an artifact leaves as a file, and where a message goes. */
+class ArtifactHandoffs(
+  val handoff: ArtifactHandoff,
+  val files: FileHandoff,
+  val onSaved: (SavedFile) -> Unit,
+  val onMessage: (String) -> Unit,
+  /** Opens the artifact in the hub's web app, when the hub said where that is. */
+  val onOpenWeb: ((ArtifactSummary) -> Unit)? = null,
+)
 
 @Composable
 fun ArtifactsScreen(
   vm: ArtifactsViewModel, fmt: Fmt, now: Instant, hubName: String, onSwitchHub: () -> Unit, onOpen: (ArtifactSummary) -> Unit,
   onSearch: () -> Unit, onFilter: () -> Unit, onRetry: () -> Unit, modifier: Modifier = Modifier,
+  waiting: Map<String, Ask> = emptyMap(), handoffs: ArtifactHandoffs? = null, initialMenu: ArtifactSummary? = null, initialRequest: HandoffRequest? = null,
 ) {
   val c = Hub.colors
   val load by vm.artifacts.state.collectAsState()
   val filter by vm.filter.collectAsState()
+  val reads by vm.reads.collectAsState()
   val all = (load as? Load.Ready)?.value.orEmpty()
   val today = all.count { java.time.Duration.between(it.at, now).toHours() < 24 }
+  var menu by remember { mutableStateOf(initialMenu) }
+  var request by remember { mutableStateOf(initialRequest) }
+  val changed = all.count { vm.changed(it, reads) }
   Column(modifier.fillMaxSize().background(c.bg)) {
     TopLevelHeader("Artifacts", if (load is Load.Ready) "${all.size} artifacts · $today changed today" else "", hubName, onSwitchHub) {
       HubIconButton(G.Search, "Search", onSearch)
       HubIconButton(G.Filter, "Filter", onFilter)
     }
     ToolsRow {
+      HubChip("Changed", filter == ArtifactFilter.Changed, { vm.filter.value = ArtifactFilter.Changed }, count = changed)
+      HubChip("Waiting on you", filter == ArtifactFilter.Waiting, { vm.filter.value = ArtifactFilter.Waiting }, count = all.count { it.id in waiting })
       HubChip("All", filter == ArtifactFilter.All, { vm.filter.value = ArtifactFilter.All }, count = all.size)
       HubChip("Live", filter == ArtifactFilter.Live, { vm.filter.value = ArtifactFilter.Live }, count = all.count { it.live })
       HubChip("Protected", filter == ArtifactFilter.Protected, { vm.filter.value = ArtifactFilter.Protected }, count = all.count { it.protected })
@@ -109,73 +152,71 @@ fun ArtifactsScreen(
     when (load) {
       Load.Loading -> Unit
       Load.Unreachable -> RetryNote("Artifacts could not be loaded.", onRetry)
-      is Load.Ready -> LazyColumn(Modifier.weight(1f)) { items(vm.filtered(all, filter), key = { it.id }) { a -> ArtifactRow(a, fmt, now) { onOpen(a) } } }
+      is Load.Ready -> {
+        val shown = vm.filtered(all, filter, reads, waiting.keys)
+        if (shown.isEmpty()) Text(emptyFilterNote(filter), style = Hub.type.body.copy(color = c.ink2), modifier = Modifier.padding(24.dp))
+        LazyColumn(Modifier.weight(1f)) {
+          items(shown, key = { it.id }) { a -> ArtifactRow(a, fmt, now, reads[a.id], a.id in waiting, if (handoffs != null) ({ menu = a }) else null) { onOpen(a) } }
+        }
+      }
     }
   }
+  if (handoffs != null) {
+    menu?.let { a ->
+      val target = ArtifactExport.target(a)
+      HubSheet(a.name, { menu = null }) {
+        SettingsRow(G.Share, "Share", Modifier.testTag("Share"), detail = AnnotatedString(ArtifactExport.menuLine(target)), onClick = { menu = null; request = HandoffRequest(target, Handoff.Share) })
+        SettingsRow(G.Down, "Save to device", Modifier.testTag("Save to device"), detail = AnnotatedString(ArtifactExport.saveLine(target)), onClick = { menu = null; request = HandoffRequest(target, Handoff.Save) })
+        handoffs.onOpenWeb?.let { open -> SettingsRow(G.Open, "Open in web app", onClick = { menu = null; open(a) }) }
+      }
+    }
+    HandoffHost(request, handoffs.handoff, handoffs.files, { request = null }, handoffs.onSaved, handoffs.onMessage)
+  }
 }
+
+private fun emptyFilterNote(f: ArtifactFilter) =
+  when (f) {
+    ArtifactFilter.Changed -> "Nothing has a version newer than the one you marked read. Open an artifact and mark a version read to follow it here."
+    ArtifactFilter.Waiting -> "No artifact has an ask waiting on you."
+    else -> "Nothing here."
+  }
 
 /**
- * The viewer. The artifact renders in a sandboxed web view and keeps its own look; the app adds
- * the version bar and the comment sheet around it. Protected artifacts ask for the project
- * password first (or the fingerprint that releases the remembered one).
+ * What the reader asks of the page it shows. The page answers; nothing of the app is handed to it: there is no
+ * JavaScript interface, and what is asked is a fixed script whose answer is read back by the app.
  */
-@Composable
-fun ViewerScreen(
-  vm: ViewerViewModel,
-  fmt: Fmt,
-  now: Instant,
-  gate: ProtectedGate,
-  hubId: String,
-  onBack: () -> Unit,
-  onMore: () -> Unit,
-  onUnreachable: () -> Unit = {},
-  modifier: Modifier = Modifier,
-) {
-  val c = Hub.colors
-  val load by vm.view.state.collectAsState()
-  var comments by rememberSaveable { mutableStateOf(false) }
-  Column(modifier.fillMaxSize().background(c.bg)) {
-    val v = (load as? Load.Ready)?.value
-    val name = v?.summary?.name.orEmpty()
-    val sub = v?.let { "${it.summary.project} · " + if (it.sealed != null) "protected" else "v${it.shownVersion} of ${it.latestVersion} · ${it.summary.tool}" }
-    SmallTopBar(name, subtitle = sub, onBack = onBack) {
-      if (v != null && v.sealed == null) HubIconButton(G.Comments, "Comments, ${v.comments.size}", { comments = !comments })
-    }
-    when {
-      load == Load.Unreachable -> RetryNote("This artifact could not be loaded.") { vm.view.reload(); onUnreachable() }
-      v == null -> Unit
-      v.sealed != null -> ProtectedBody(v, gate, hubId)
-      else -> {
-        if (v.latestVersion > v.shownVersion) Row(Modifier.fillMaxWidth().hairlineTop(c.line).hairlineBottom(c.line).background(c.sunk).heightIn(min = 48.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-          Glyph(G.Refresh, size = 20.dp, tint = c.ink2)
-          Text("v${v.latestVersion} published at ${fmt.time(v.latestAt)}", style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.weight(1f).padding(start = 8.dp))
-          TextAction("Show v${v.latestVersion}", vm::showLatest)
-        }
-        Box(Modifier.weight(1f).fillMaxWidth().background(c.raised)) { SandboxedPage(v.html) }
-        if (comments) CommentsPanel(v, fmt) { comments = false }
-      }
-    }
-  }
-}
+open class PageHandle {
+  internal var view: WebView? = null
+  private var heading: Pair<String, Int>? = null
 
-@Composable
-private fun CommentsPanel(v: ArtifactView, fmt: Fmt, onClose: () -> Unit) {
-  val c = Hub.colors
-  HubSheet(null, onClose) {
-    v.comments.forEach { cm ->
-      Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Text("${cm.by} · ${fmt.time(cm.at)}", style = Hub.type.mono.copy(color = c.ink2))
-        Text(cm.text, style = Hub.type.body.copy(fontSize = 15.sp, color = c.ink), modifier = Modifier.padding(top = 4.dp))
-      }
-    }
-    Text("Reply and resolve in the web app for now.", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 8.dp))
+  /** The words the person selected in the page, with the words around them, or null when nothing is selected. */
+  open fun selection(done: (Selection?) -> Unit) {
+    val v = view ?: return done(null)
+    v.evaluateJavascript(CommentAnchors.SELECTION_SCRIPT) { done(CommentAnchors.parseSelection(it)) }
+  }
+
+  /** Scrolls to the [occurrence]th heading that reads [text], once the page has loaded. */
+  open fun scrollToHeading(text: String, occurrence: Int) {
+    heading = text to occurrence
+    if (view?.progress == 100) applyHeading()
+  }
+
+  internal fun applyHeading() {
+    val (text, occurrence) = heading ?: return
+    heading = null
+    val clean = "[*_`]"
+    view?.evaluateJavascript(
+      "(function(){var norm=function(t){return t.replace(/$clean/g,'').replace(/\\s+/g,' ').trim()};var want=norm(${JsonPrimitive(text)});var n=$occurrence;" +
+        "var hs=document.querySelectorAll('h1,h2,h3,h4,h5,h6');for(var i=0;i<hs.length;i++){if(norm(hs[i].textContent)===want){if(n===0){hs[i].scrollIntoView();return;}n--;}}})()",
+      null,
+    )
   }
 }
 
 /** The page in a web view that can load nothing from the network and exposes nothing of the app. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun SandboxedPage(html: String, modifier: Modifier = Modifier) {
+fun SandboxedPage(html: String, modifier: Modifier = Modifier, handle: PageHandle? = null) {
   if (LocalInspectionMode.current) {
     Box(modifier.fillMaxSize())
     return
@@ -194,10 +235,14 @@ fun SandboxedPage(html: String, modifier: Modifier = Modifier) {
         setBackgroundColor(android.graphics.Color.TRANSPARENT)
         webViewClient = object : WebViewClient() {
           override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean = true
+
+          override fun onPageFinished(view: WebView?, url: String?) { handle?.applyHeading() }
         }
+        handle?.view = this
       }
     },
-    update = { loadIfChanged(it, html) },
+    update = { handle?.view = it; loadIfChanged(it, html) },
+    onRelease = { if (handle?.view === it) handle.view = null },
   )
 }
 
@@ -209,6 +254,11 @@ internal fun loadIfChanged(view: WebView, html: String): Boolean {
   return true
 }
 
+internal object Unlocked {
+  /** The page for text a protected artifact opened to: Markdown is rendered here, as it is for one that is not protected. */
+  fun page(v: ArtifactView, plain: String): String = if (v.kind == ArtifactKind.Markdown) Markdown.page(v.summary.name, plain) else plain
+}
+
 /** What the locked screen needs from outside: the stored password and the fingerprint prompt. */
 interface ProtectedGate {
   /** The remembered password for [project], released by the fingerprint, or null. */
@@ -218,25 +268,29 @@ interface ProtectedGate {
 
   /** Opens the protected artifact with [password]. Returns the page, or null when the password is wrong. */
   suspend fun open(view: ArtifactView, password: String): String?
+
+  /** Decrypts [sealed] with [password], or null when the password is wrong. */
+  suspend fun decrypt(sealed: SealedArtifact, password: String): String?
 }
 
 @Composable
-private fun ProtectedBody(v: ArtifactView, gate: ProtectedGate, hubId: String) {
+internal fun ProtectedBody(v: ArtifactView, gate: ProtectedGate, hubId: String, onOpened: (String) -> Unit, handle: PageHandle? = null) {
   val c = Hub.colors
   var password by rememberSaveable { mutableStateOf("") }
   var show by rememberSaveable { mutableStateOf(false) }
   var remember by rememberSaveable { mutableStateOf(true) }
   var html by androidx.compose.runtime.remember { mutableStateOf<String?>(null) }
+  val opened = androidx.compose.runtime.rememberUpdatedState(onOpened)
   var wrong by rememberSaveable { mutableStateOf(false) }
   var working by rememberSaveable { mutableStateOf(false) }
   val scope = androidx.compose.runtime.rememberCoroutineScope()
   val project = v.summary.project
   androidx.compose.runtime.LaunchedEffect(v.summary.id) {
-    gate.remembered(hubId, project)?.let { pw -> html = withContext(Dispatchers.Default) { gate.open(v, pw) } }
+    gate.remembered(hubId, project)?.let { pw -> withContext(Dispatchers.Default) { gate.open(v, pw) }?.let { html = it; opened.value(it) } }
   }
   val page = html
   if (page != null) {
-    Box(Modifier.fillMaxSize().background(c.raised)) { SandboxedPage(page) }
+    Box(Modifier.fillMaxSize().background(c.raised)) { SandboxedPage(Unlocked.page(v, page), handle = handle) }
     return
   }
   Column(Modifier.fillMaxSize().hairlineTop(c.line)) {
@@ -265,7 +319,7 @@ private fun ProtectedBody(v: ArtifactView, gate: ProtectedGate, hubId: String) {
           // Key stretching takes long enough to freeze the screen on the main thread.
           val opened = withContext(Dispatchers.Default) { gate.open(v, password) }
           working = false
-          if (opened == null) wrong = true else { if (remember) gate.remember(hubId, project, password); html = opened }
+          if (opened == null) wrong = true else { if (remember) gate.remember(hubId, project, password); html = opened; onOpened(opened) }
         }
       }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary, size = ButtonSize.Large, enabled = password.isNotEmpty() && !working)
     }

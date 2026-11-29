@@ -2,7 +2,10 @@ package dev.agync.agenthub.data
 
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.ArtifactSummary
+import dev.agync.agenthub.model.ArtifactComment
+import dev.agync.agenthub.model.ArtifactVersionInfo
 import dev.agync.agenthub.model.ArtifactView
+import dev.agync.agenthub.model.RawArtifact
 import dev.agync.agenthub.model.BrainEntry
 import dev.agync.agenthub.model.FeedEvent
 import dev.agync.agenthub.model.HubInfo
@@ -13,6 +16,7 @@ import dev.agync.agenthub.model.SessionSummary
 import dev.agync.agenthub.model.Storage
 import java.time.Instant
 import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.JsonObject
 
 /** Why the hub turned an answer away. The hub tells the two apart; the phone says which. */
 sealed interface Refusal {
@@ -103,6 +107,18 @@ interface HubClient {
   suspend fun artifacts(): List<ArtifactSummary>
 
   suspend fun artifact(id: String, version: Int? = null): ArtifactView
+
+  /** An artifact's version history, oldest first. */
+  suspend fun artifactVersions(id: String): List<ArtifactVersionInfo>
+
+  /** The bytes of one version, from the hub's raw route: text, or for a protected artifact its sealed form. */
+  suspend fun artifactRaw(id: String, version: Int, protected: Boolean): RawArtifact
+
+  /**
+   * A comment on the artifact, written as the person. [anchor] is a text anchor or null for the whole artifact, and
+   * [anchorVersion] the version it was made on. [idempotencyKey] makes a retry return the first comment.
+   */
+  suspend fun postArtifactComment(id: String, body: String, anchor: JsonObject?, anchorVersion: Int?, idempotencyKey: String): ArtifactComment
 
   suspend fun members(): List<Member>
 

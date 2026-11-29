@@ -45,7 +45,9 @@ import dev.agync.agenthub.ui.components.HubDialog
 import dev.agync.agenthub.ui.components.HubSheet
 import dev.agync.agenthub.ui.components.HubSnackbar
 import dev.agync.agenthub.ui.components.SettingsRow
+import dev.agync.agenthub.ui.screens.ArtifactHandoffs
 import dev.agync.agenthub.ui.screens.ArtifactsScreen
+import dev.agync.agenthub.data.ArtifactHandoff
 import dev.agync.agenthub.ui.screens.DigestActions
 import dev.agync.agenthub.ui.screens.DigestScreen
 import dev.agync.agenthub.ui.screens.SearchScreen
@@ -130,6 +132,9 @@ interface Platform {
   val voice: dev.agync.agenthub.voice.VoiceKit
 
   val protectedGate: ProtectedGate
+
+  /** The share sheet and the save screen, for an artifact as a file. */
+  val files: FileHandoff get() = FileHandoff.None
 
   @Composable fun Scanner(onScanned: (String) -> Unit, onDenied: () -> Unit)
 }
@@ -362,7 +367,15 @@ private fun RouteContent(
     }
     Route.Artifacts -> {
       val vm: ArtifactsViewModel = viewModel(key = "artifacts-" + repo.hub.id, factory = viewModelFactory { initializer { ArtifactsViewModel(repo) } })
-      ArtifactsScreen(vm, fmt, now, repo.hub.name, nowActions.onSwitchHub, { nav.push(Route.Viewer(it.id)) }, nowActions.onSearch, {}, vm.artifacts::reload)
+      val handoff = remember(repo, platform) { ArtifactHandoff(repo, { platform.protectedGate.remembered(repo.hub.id, it) }, platform.protectedGate::decrypt) }
+      ArtifactsScreen(
+        vm, fmt, now, repo.hub.name, nowActions.onSwitchHub, { nav.push(Route.Viewer(it.id)) }, nowActions.onSearch, {}, vm.artifacts::reload,
+        waiting = vm.waitingOn(state),
+        handoffs = ArtifactHandoffs(
+          handoff, platform.files, { saved -> snack(Snack("Saved ${saved.name}", "Open") { platform.files.open(saved) }) }, { snack(Snack(it)) },
+          webUrl?.let { { a -> openWeb("/artifacts/" + a.id) } },
+        ),
+      )
     }
     Route.Hub -> {
       val vm: HubViewModel = viewModel(key = "hub-" + repo.hub.id, factory = viewModelFactory { initializer { HubViewModel(repo) } })
@@ -417,7 +430,11 @@ private fun RouteContent(
     }
     is Route.Viewer -> {
       val vm: ViewerViewModel = viewModel(key = "viewer-" + route.artifactId, factory = viewModelFactory { initializer { ViewerViewModel(repo, route.artifactId) } })
-      ViewerScreen(vm, fmt, now, platform.protectedGate, repo.hub.id, { nav.pop() }, {})
+      val linked = state.snapshot?.asks?.firstOrNull { it.waiting && it.receipts.artifact == route.artifactId }
+      ViewerScreen(
+        vm, fmt, now, platform.protectedGate, repo.hub.id, { nav.pop() }, {},
+        askFor = linked, onAnswer = { nav.push(Route.Item(it.id)) }, files = platform.files, onOpenWeb = webUrl?.let { { openWeb("/artifacts/" + route.artifactId) } }, onMessage = { snack(Snack(it)) },
+      )
     }
     Route.Search -> {
       val vm: SearchViewModel = viewModel(key = "search-" + repo.hub.id, factory = viewModelFactory { initializer { SearchViewModel(repo) } })

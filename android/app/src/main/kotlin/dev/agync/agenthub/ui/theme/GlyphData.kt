@@ -4,6 +4,8 @@ package dev.agync.agenthub.ui.theme
 internal val GLYPH_SVG: Map<String, String> = mapOf(
   "now" to "<path d=\"M4 13h4l1.5 3h5L16 13h4\"/><path d=\"M5.5 6.5 4 13v5a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5l-1.5-6.5a1 1 0 0 0-1-.8h-11a1 1 0 0 0-1 .8Z\"/>",
   "folder" to "<path d=\"M3.5 7.5a1 1 0 0 1 1-1h4.6l2 2h8.4a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1Z\"/>",
+  "down" to "<path d=\"M12 4v11M7 10l5 5 5-5M5 20h14\"/>",
+  "heads" to "<path d=\"M4 6h16M4 12h10M4 18h13\"/>",
   "doc" to "<path d=\"M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5Z\"/><path d=\"M14 3.5V8h4\"/><path d=\"M9 12.5h6M9 16h6\"/>",
   "hub" to "<circle cx=\"12\" cy=\"5.5\" r=\"2\"/><circle cx=\"5.5\" cy=\"17.5\" r=\"2\"/><circle cx=\"18.5\" cy=\"17.5\" r=\"2\"/><path d=\"M11 7.3 6.5 15.7M13 7.3l4.5 8.4M7.5 17.5h9\"/>",
   "search" to "<circle cx=\"10.5\" cy=\"10.5\" r=\"6\"/><path d=\"m15 15 5 5\"/>",
