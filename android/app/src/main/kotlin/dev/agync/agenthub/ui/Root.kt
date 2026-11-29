@@ -36,6 +36,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.agync.agenthub.data.AppContainer
 import dev.agync.agenthub.data.DevicePrefs
 import dev.agync.agenthub.data.HubRepository
+import dev.agync.agenthub.data.UnpairOutcome
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.RowState
@@ -52,6 +53,7 @@ import dev.agync.agenthub.ui.screens.DigestActions
 import dev.agync.agenthub.ui.screens.DigestScreen
 import dev.agync.agenthub.ui.screens.SearchScreen
 import dev.agync.agenthub.ui.screens.BrainEntryScreen
+import dev.agync.agenthub.ui.screens.HubPage
 import dev.agync.agenthub.ui.screens.HubScreen
 import dev.agync.agenthub.ui.screens.ItemActions
 import dev.agync.agenthub.ui.screens.ItemScreen
@@ -460,7 +462,7 @@ private fun RouteContent(
       SettingsScreen(
         reg.hubs, reg.currentId, state.lastVia, emptyMap(), prefs, container.vault.projects(repo.hub.id),
         SettingsActions(
-          onBack = { nav.pop() }, onPairAnother = onPair, onSelectHub = { container.registry.select(it.id) },
+          onBack = { nav.pop() }, onPairAnother = onPair, onOpenHub = { nav.push(Route.HubPage(it.id)) },
           // The service reads the setting, so it is written first.
           onStayConnected = { v -> container.prefs.update { it.copy(stayConnected = v) }; platform.setStayConnected(v) },
           onAlertKinds = platform::openNotificationSettings, onFingerprint = { v -> container.prefs.update { it.copy(fingerprintBeforeApproving = v) } },
@@ -469,6 +471,23 @@ private fun RouteContent(
           onVoice = { nav.push(Route.Voice) },
         ),
       )
+    }
+    is Route.HubPage -> {
+      val reg by container.registry.state.collectAsState()
+      val hub = reg.hubs.firstOrNull { it.id == route.hubId }
+      // Once the hub is gone: back to Settings when another is paired, else the app asks to pair and Now is where it comes back to.
+      fun left() {
+        if (nav.current != route) return
+        if (container.registry.state.value.hubs.isEmpty()) nav.selectTab(Route.Now) else nav.pop()
+      }
+      if (hub != null) {
+        HubPage(
+          hub, hub.id == reg.currentId, state.lastVia.takeIf { hub.id == reg.currentId }, { nav.pop() }, { container.registry.select(hub.id) },
+          { container.unpair(hub.id).also { if (it == UnpairOutcome.Done) left() } }, { container.forget(hub.id); left() },
+        )
+      } else {
+        LaunchedEffect(Unit) { left() }
+      }
     }
     Route.Storage -> {
       val vm: HubViewModel = viewModel(key = "hub-" + repo.hub.id, factory = viewModelFactory { initializer { HubViewModel(repo) } })

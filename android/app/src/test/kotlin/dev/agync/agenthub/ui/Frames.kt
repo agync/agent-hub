@@ -90,7 +90,7 @@ object Frames {
       "item-question", "item-question-rec", "item-approval", "item-enrol", "item-queued", "item-refused", "item-resolved",
       "projects", "project-feed", "project-sessions", "session", "artifacts", "artifact-viewer", "artifact-locked",
       "artifact-menu", "artifact-summary-plain", "artifact-summary-protected", "artifact-changes", "artifact-reader", "artifact-headings", "artifact-more", "artifact-versions", "artifact-saved", "artifact-share-warning", "artifact-save-warning", "artifact-offline", "artifact-compose", "artifact-comments",
-      "hub", "member", "settings", "storage-prune", "tablet", "nav-200", "search",
+      "hub", "member", "settings", "hub-page", "hub-page-other", "hub-unpair", "hub-unpair-unreachable", "storage-prune", "tablet", "nav-200", "search",
     )
 
   private fun rigLoaded(): Fixtures.Rig = Fixtures.rig().also { runBlocking { it.repo.refresh() } }
@@ -490,6 +490,12 @@ object Frames {
           listOf(Fixtures.hub, dev.agync.agenthub.data.PairedHub("work-lab", "work-lab", "pixel-phone")), Fixtures.hub.id, "LAN", mapOf("work-lab" to 1), DevicePrefs(), listOf("space-a"),
           SettingsActions({}, {}, {}, {}, {}, {}, {}, {}, {}),
         )
+      }
+      "hub-page", "hub-page-other", "hub-unpair", "hub-unpair-unreachable" -> {
+        val other = name == "hub-page-other"
+        val hub = if (other) dev.agync.agenthub.data.PairedHub("work-lab", "work-lab", "pixel-phone", wire = 2) else Fixtures.hub
+        val step = when (name) { "hub-unpair" -> dev.agync.agenthub.ui.screens.UnpairStep.Confirm; "hub-unpair-unreachable" -> dev.agync.agenthub.ui.screens.UnpairStep.Unreachable; else -> dev.agync.agenthub.ui.screens.UnpairStep.Closed }
+        Frame(name) { dev.agync.agenthub.ui.screens.HubPage(hub, !other, "LAN", {}, {}, { dev.agync.agenthub.data.UnpairOutcome.Done }, {}, initialStep = step) }
       }
       "storage-prune" -> Frame(name) { StorageScreen(HubViewModel(rig.repo), fmt, {}, showPrune = true) }
       "tablet" -> Frame(name, tablet = true) { TabletPreview(rig, fmt) }

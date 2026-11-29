@@ -289,8 +289,10 @@ class RealHubTest {
       // A Wire v1 dial of the same hub is refused by Tendril, which holds the phone's floor at 2.
       assertTrue("a wire 2 phone is not accepted over Wire v1", runCatching { endpoint.connect(targetHostId = handshake.hubId).use { it.pollEvent(2000) } }.isFailure)
 
-      assertEquals(200, hub.admin(http, "DELETE", "/api/v1/devices/$id", sameOrigin = true).first)
-      assertTrue("the unpaired Wire v2 phone is told apart", unpaired(client))
+      // The phone unpairs itself: the hub answers, then closes the session, and the row stays as unpaired.
+      runBlocking { client.unpairSelf() }
+      assertEquals("revoked", devices(hub).single { it["id"]!!.jsonPrimitive.content == id }["state"]!!.jsonPrimitive.content)
+      assertTrue("the phone that unpaired itself is told apart", unpaired(client))
     } finally {
       endpoint.close()
       hub.process.destroy()

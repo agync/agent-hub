@@ -105,6 +105,35 @@ class AlertCenterTest {
     assertNotSame("the alert engine kept the old hub's repository", oldEngine, alerts.engine(hub.id))
   }
 
+  @Test fun `forgetting a hub takes what its alerts left in the shade away`() {
+    val c = container()
+    c.registry.add(hub)
+    c.prefs.update { it.copy(stayConnected = true) }
+    val alerts = center(c)
+    alerts.sync()
+    runBlocking { alerts.engine(hub.id)!!.onTick() }
+    val approval = (hub.id + "/" + "7HQ2KD").hashCode()
+    assertNotNull("the approval was posted", shown(approval))
+    c.forget(hub.id)
+    assertNull("the forgotten hub's alert is gone", shown(approval))
+    assertNull(alerts.engine(hub.id))
+  }
+
+  @Test fun `forgetting one of two hubs leaves the Connected line naming the other`() {
+    val c = container()
+    val other = PairedHub("work-lab", "work-lab", "pixel-phone", stateDir = "dir-2")
+    c.registry.add(hub)
+    c.registry.add(other)
+    c.prefs.update { it.copy(stayConnected = true) }
+    val alerts = center(c)
+    alerts.sync()
+    runBlocking { alerts.engine(hub.id)!!.onTick(); alerts.engine(other.id)!!.onTick() }
+    c.forget(hub.id)
+    val line = shown(SystemAlertPoster.CONNECTION_ID)
+    assertNotNull("the Connected line is still up", line)
+    assertTrue("it names the hub that is left", line!!.extras.getString(android.app.Notification.EXTRA_TITLE).orEmpty().contains("work-lab"))
+  }
+
   @Test fun `stopping leaves no collector running and no Connected notification, even when the hub changes after`() {
     val c = container()
     c.registry.add(hub)

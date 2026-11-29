@@ -152,4 +152,10 @@ interface HubClient {
 
   /** Moves the hub's cursor for a project's feed up to [eventId]. It never moves back. */
   suspend fun markFeedSeen(project: String, eventId: String)
+
+  /**
+   * Asks the hub to unpair this phone: the hub marks it unpaired and revokes its key. Throws [HubException.Unpaired]
+   * when the hub already refuses this phone, which is the same outcome.
+   */
+  suspend fun unpairSelf()
 }

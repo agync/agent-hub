@@ -448,6 +448,22 @@ class TransportTest {
     assertTrue(seen.single().body!!.utf8().contains("\"event_id\":\"EV9\""))
   }
 
+  @Test fun `the phone unpairs itself with a DELETE on devices me`() = runBlocking {
+    respond = { MockResponse.Builder().code(204).build() }
+    client().unpairSelf()
+    assertEquals("DELETE /api/v1/devices/me", seen.single().method + " " + seen.single().url.encodedPath)
+    assertNull(seen.single().headers["Authorization"])
+  }
+
+  @Test fun `a hub that refuses a phone this call, or does not know it, is told apart from one that is gone`() {
+    respond = { json(403, """{"code":"forbidden","details":{"reason":"operator_only"},"detail":"a phone does not reach this"}""") }
+    assertThrows(HubException.NotAllowed::class.java) { runBlocking { client().unpairSelf() } }
+    respond = { json(405, """{"code":"method_not_allowed"}""") }
+    assertThrows(HubException.Rejected::class.java) { runBlocking { client().unpairSelf() } }
+    respond = { json(401, """{"code":"unauthenticated","details":{"reason":"device_unpaired"}}""") }
+    assertThrows(HubException.Unpaired::class.java) { runBlocking { client().unpairSelf() } }
+  }
+
   @Test fun `one brain entry is read by session and path, and none there is null, not an outage`() = runBlocking {
     respond = { req ->
       if (req.url.queryParameter("path") == "/kv/plan") json(body = """{"path":"/kv/plan","type":"key","size_bytes":9,"content":"drain one","written_at":null}""")

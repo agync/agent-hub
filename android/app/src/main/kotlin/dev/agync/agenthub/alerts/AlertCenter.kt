@@ -81,6 +81,8 @@ class AlertCenter(
     val hubs = container.registry.state.value.hubs
     val stay = container.prefs.state.value.stayConnected && hubs.isNotEmpty()
     if (!stay) {
+      // The last hub forgotten leaves nothing for the shade to point at.
+      if (hubs.isEmpty()) held.values.forEach { it.engine.clearShade() }
       stopHeld()
       holdService(false)
       serviceRunning = false
@@ -89,7 +91,7 @@ class AlertCenter(
     for ((id, h) in held.toList()) {
       val hub = hubs.firstOrNull { it.id == id }
       // A hub that left, or that was paired again and so has a new repository, must not keep its old session.
-      if (hub == null || container.repository(hub) !== h.repo) stop(id)
+      if (hub == null || container.repository(hub) !== h.repo) stop(id, clearShade = hub == null)
     }
     for (hub in hubs) {
       if (held.containsKey(hub.id)) continue
@@ -128,8 +130,15 @@ class AlertCenter(
     }
   }
 
-  private fun stop(hubId: String) {
-    held.remove(hubId)?.jobs?.forEach(Job::cancel)
+  private fun stop(hubId: String, clearShade: Boolean = false) {
+    val h = held.remove(hubId) ?: return
+    h.jobs.forEach(Job::cancel)
+    if (clearShade) {
+      h.engine.clearShade()
+      // The one Connected line may name this hub: take it down, and let a hub still held say it again.
+      poster.clearConnection()
+      held.values.forEach { it.engine.repostConnection() }
+    }
   }
 
   private fun stopHeld() {

@@ -225,6 +225,23 @@ class AlertEngineTest {
     assertTrue(poster.finished.isEmpty())
   }
 
+  @Test fun `clearing the shade takes finished work down with the asks`() = runTest {
+    val seeded = SeededHub(Fixtures.clock())
+    var extra: dev.agync.agenthub.model.FeedEvent? = null
+    val adding = object : HubClient by seeded {
+      override suspend fun now(): NowSnapshot = seeded.now().let { n -> n.copy(recent = listOfNotNull(extra) + n.recent) }
+    }
+    val repo = HubRepository(Fixtures.hub, adding, MemoryStore(), Fixtures.clock())
+    val poster = RecordingPoster()
+    val e = AlertEngine(repo, poster, { DevicePrefs(alertFinished = true) }, Fixtures.clock(), MutableStateFlow(true))
+    e.onTick()
+    extra = dev.agync.agenthub.model.FeedEvent("PUB1", dev.agync.agenthub.model.EventKind.Published, "docs-sweep", "published the guide", at = Fixtures.now)
+    e.onTick()
+    assertEquals(listOf("PUB1"), poster.finished)
+    e.clearShade()
+    assertTrue("the finished-work alert was taken down", "PUB1" in poster.cancelled)
+  }
+
   @Test fun `a tick makes a refetch after the window, and not before`() = runTest {
     val seeded = SeededHub(Fixtures.clock())
     var fetches = 0

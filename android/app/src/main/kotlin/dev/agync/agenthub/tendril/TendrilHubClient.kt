@@ -415,6 +415,10 @@ class TendrilHubClient(
     mapped { transport.json("POST", "/api/v1/projects/${pid(project)}/feed/seen", buildJsonObject { put("event_id", eventId) }) }
   }
 
+  override suspend fun unpairSelf() {
+    mapped { transport.call("DELETE", "/api/v1/devices/me") }
+  }
+
   private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
 
   companion object {

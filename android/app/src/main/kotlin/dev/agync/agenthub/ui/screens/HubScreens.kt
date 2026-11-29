@@ -146,7 +146,7 @@ fun MemberScreen(vm: MemberViewModel, fmt: Fmt, now: Instant, onBack: () -> Unit
 data class SettingsActions(
   val onBack: () -> Unit,
   val onPairAnother: () -> Unit,
-  val onSelectHub: (PairedHub) -> Unit,
+  val onOpenHub: (PairedHub) -> Unit,
   val onStayConnected: (Boolean) -> Unit,
   val onAlertKinds: () -> Unit,
   val onFingerprint: (Boolean) -> Unit,
@@ -169,12 +169,15 @@ fun SettingsScreen(
       hubs.forEach { h ->
         val n = needs[h.id] ?: 0
         SettingsRow(
-          if (h.id == currentId) G.Hub else G.Hub, h.name, onClick = { actions.onSelectHub(h) },
+          G.Hub, h.name, onClick = { actions.onOpenHub(h) },
           detail = buildAnnotatedString {
             append((via?.let { "Connected via $it" } ?: "Connected") + if (h.id == currentId) " · this phone is ${h.deviceName}" else "")
             if (n > 0 && h.id != currentId) { append(" · "); withStyle(SpanStyle(color = c.accent, fontFamily = dev.agync.agenthub.ui.theme.PlexMono)) { append("$n needs you") } }
           },
-          end = { if (h.id == currentId) Glyph(G.Check, tint = c.ink, description = "Current hub") },
+          end = {
+            if (h.id == currentId) Glyph(G.Check, tint = c.ink, description = "Current hub")
+            Glyph(G.ChevR, tint = c.ink3)
+          },
         )
       }
       SettingsRow(G.Plus, "Pair another hub", onClick = actions.onPairAnother)

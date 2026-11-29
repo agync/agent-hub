@@ -100,4 +100,114 @@ class SettingsFlowsTest {
     assertTrue(app.container.prefs.state.value.stayConnected)
     assertEquals(true, app.platform.stay)
   }
+
+  @Test fun `a hub row opens the hub's page, and Use this hub is offered only for a hub that is not current`() {
+    val app = SettingsApp(twoHubs = true)
+    show(app)
+    waitFor("Pair another hub")
+    compose.onNode(hasText("work-lab") and hasClickAction()).performClick()
+    waitFor("Unpair this phone")
+    waitFor("Wire 2")
+    waitFor("pixel-phone")
+    assertEquals("a tap opens the page and changes nothing else", Fixtures.hub.id, app.container.registry.state.value.currentId)
+    compose.onNode(hasText("Use this hub") and hasClickAction()).performClick()
+    compose.waitUntil(5_000) { app.container.registry.state.value.currentId == "work-lab" }
+    compose.waitUntil(5_000) { gone("Use this hub") }
+  }
+
+  @Test fun `the current hub's page has no Use this hub, and says how it is connected`() {
+    val app = SettingsApp()
+    show(app)
+    waitFor("Pair another hub")
+    compose.onNode(hasText("home hub") and hasClickAction()).performClick()
+    waitFor("Unpair this phone")
+    assertTrue(gone("Use this hub"))
+    waitFor("Connected")
+  }
+
+  @Test fun `Unpair asks first, the hub is asked to remove the phone, and the hub is forgotten`() {
+    val app = SettingsApp()
+    show(app)
+    waitFor("Pair another hub")
+    compose.onNode(hasText("home hub") and hasClickAction()).performClick()
+    waitFor("Unpair this phone")
+    compose.onNode(hasText("Unpair this phone") and hasClickAction()).performClick()
+    waitFor("Unpair pixel-phone from home hub?")
+    assertEquals("nothing happens before the person confirms", 0, app.hub.unpairCalls)
+    compose.onNode(hasText("Unpair") and hasClickAction() and !hasText("Unpair this phone")).performClick()
+    waitFor("Connect this phone to your hub")
+    assertEquals(1, app.hub.unpairCalls)
+    assertTrue(app.container.registry.state.value.hubs.isEmpty())
+  }
+
+  @Test fun `Keep leaves the hub paired and the hub unasked`() {
+    val app = SettingsApp()
+    show(app)
+    waitFor("Pair another hub")
+    compose.onNode(hasText("home hub") and hasClickAction()).performClick()
+    compose.onNode(hasText("Unpair this phone") and hasClickAction()).performClick()
+    waitFor("Unpair pixel-phone from home hub?")
+    compose.onNode(hasText("Keep") and hasClickAction()).performClick()
+    compose.waitUntil(5_000) { gone("Unpair pixel-phone from home hub?") }
+    assertEquals(0, app.hub.unpairCalls)
+    assertEquals(1, app.container.registry.state.value.hubs.size)
+  }
+
+  @Test fun `with the hub out of reach Unpair says so and offers to forget on this phone only`() {
+    val app = SettingsApp()
+    show(app)
+    waitFor("Pair another hub")
+    compose.onNode(hasText("home hub") and hasClickAction()).performClick()
+    compose.onNode(hasText("Unpair this phone") and hasClickAction()).performClick()
+    waitFor("Unpair pixel-phone from home hub?")
+    app.hub.reachable = false
+    compose.onNode(hasText("Unpair") and hasClickAction() and !hasText("Unpair this phone")).performClick()
+    waitFor("Cannot reach home hub")
+    waitFor("keeps this phone's row until you remove it")
+    assertEquals("the hub is still paired here", 1, app.container.registry.state.value.hubs.size)
+    compose.onNode(hasText("Forget on this phone only") and hasClickAction()).performClick()
+    waitFor("Connect this phone to your hub")
+    assertTrue(app.container.registry.state.value.hubs.isEmpty())
+    assertEquals(0, app.hub.unpairCalls)
+  }
+
+  @Test fun `a hub that cannot unpair a phone offers the same way out`() {
+    val app = SettingsApp()
+    app.hub.refuseUnpair = true
+    show(app)
+    waitFor("Pair another hub")
+    compose.onNode(hasText("home hub") and hasClickAction()).performClick()
+    compose.onNode(hasText("Unpair this phone") and hasClickAction()).performClick()
+    compose.onNode(hasText("Unpair") and hasClickAction() and !hasText("Unpair this phone")).performClick()
+    waitFor("does not unpair phones from here")
+    compose.onNode(hasText("Forget on this phone only") and hasClickAction()).performClick()
+    waitFor("Connect this phone to your hub")
+    assertTrue(app.container.registry.state.value.hubs.isEmpty())
+  }
+
+  @Test fun `forgetting one of two hubs returns to Settings with the other one`() {
+    val app = SettingsApp(twoHubs = true)
+    show(app)
+    waitFor("Pair another hub")
+    compose.onNode(hasText("work-lab") and hasClickAction()).performClick()
+    compose.onNode(hasText("Unpair this phone") and hasClickAction()).performClick()
+    compose.onNode(hasText("Unpair") and hasClickAction() and !hasText("Unpair this phone")).performClick()
+    compose.waitUntil(5_000) { app.container.registry.state.value.hubs.size == 1 }
+    waitFor("Pair another hub")
+    compose.onNodeWithText("work-lab").assertDoesNotExist()
+    assertEquals(Fixtures.hub.id, app.container.registry.state.value.currentId)
+  }
+
+  @Test fun `unpairing the current hub while another stays paired lands on Settings with the other one current`() {
+    val app = SettingsApp(twoHubs = true)
+    show(app)
+    waitFor("Pair another hub")
+    compose.onNode(hasText("home hub") and hasClickAction()).performClick()
+    compose.onNode(hasText("Unpair this phone") and hasClickAction()).performClick()
+    compose.onNode(hasText("Unpair") and hasClickAction() and !hasText("Unpair this phone")).performClick()
+    compose.waitUntil(5_000) { app.container.registry.state.value.hubs.size == 1 }
+    waitFor("Pair another hub")
+    assertEquals("work-lab", app.container.registry.state.value.currentId)
+    compose.onNode(hasText("work-lab") and hasClickAction()).assertExists()
+  }
 }
