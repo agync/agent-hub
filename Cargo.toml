@@ -109,6 +109,15 @@ windows-sys = { version = "0.61", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 
+# Wire v2 pairing derives a 19 MiB Argon2id key on both sides inside a 2 s rung
+# budget; unoptimized, that alone takes seconds and the pairing tests time out
+# under load.
+[profile.dev.package.argon2]
+opt-level = 3
+
+[profile.dev.package.blake2]
+opt-level = 3
+
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
 
