@@ -115,9 +115,9 @@ fun HubDialog(
   }
 }
 
-/** A snackbar: ink on inverse, 52 high, one action. A live region so it is spoken. */
+/** A snackbar: ink on inverse, 52 high, one action and, when it can be dismissed, a close glyph. A live region so it is spoken. */
 @Composable
-fun HubSnackbar(message: String, modifier: Modifier = Modifier, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+fun HubSnackbar(message: String, modifier: Modifier = Modifier, actionLabel: String? = null, onAction: (() -> Unit)? = null, onDismiss: (() -> Unit)? = null) {
   val c = Hub.colors
   Row(
     modifier.padding(horizontal = 12.dp).fillMaxWidth().widthIn(max = 640.dp).heightIn(min = 52.dp)
@@ -130,6 +130,7 @@ fun HubSnackbar(message: String, modifier: Modifier = Modifier, actionLabel: Str
     if (actionLabel != null && onAction != null) {
       dev.agync.agenthub.ui.theme.TextAction(actionLabel, onAction, color = c.inv)
     }
+    if (onDismiss != null) dev.agync.agenthub.ui.theme.HubIconButton(dev.agync.agenthub.ui.theme.G.Close, "Dismiss", onDismiss, tint = c.inv, glyphSize = 20.dp)
   }
 }
 
