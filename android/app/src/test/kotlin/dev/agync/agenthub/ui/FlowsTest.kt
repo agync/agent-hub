@@ -9,6 +9,7 @@ import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -32,6 +33,7 @@ import dev.agync.agenthub.model.AskStatus
 import dev.agync.agenthub.nav.Navigator
 import dev.agync.agenthub.nav.Route
 import dev.agync.agenthub.pairing.SeededPairing
+import java.time.Duration
 import java.util.Locale
 import java.util.TimeZone
 import kotlinx.coroutines.runBlocking
@@ -46,10 +48,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-private class App(val clock: Fixtures.MutableClock = Fixtures.clock(), val hub: SeededHub = SeededHub(clock)) {
+/** The app on a seeded hub. [hold] is how long an answer waits on the phone: short for most flows, a minute where a flow must act inside it. */
+private class App(val clock: Fixtures.MutableClock = Fixtures.clock(), val hub: SeededHub = SeededHub(clock), hold: Duration = Duration.ofMillis(200)) {
   val platform = FakePlatform()
   val navigator = Navigator()
-  val container = AppContainer(clock, MemoryStore(), SeededPairing(clock, 0, 0), HubClientFactory { hub }, Fixtures.fmt(), "pixel-phone")
+  val container = AppContainer(clock, MemoryStore(), SeededPairing(clock, 0, 0), HubClientFactory { hub }, Fixtures.fmt(), "pixel-phone", holdWindow = hold)
 
   fun paired() = apply { container.registry.add(Fixtures.hub) }
 
@@ -133,7 +136,7 @@ class FlowsTest {
     scrollTo(hasContentDescription("Answer nightly: Yes, tonight"))
     compose.onNodeWithContentDescription("Answer nightly: Yes, tonight").performClick()
     waitForDesc("Now, 3 need you")
-    assertEquals(AskStatus.Answered, runBlocking { app.hub.ask("9MX4TB") }.status)
+    compose.waitUntil(5_000) { runBlocking { app.hub.ask("9MX4TB") }.status == AskStatus.Answered }
   }
 
   private fun openRowAt(text: String) =
@@ -237,6 +240,7 @@ class FlowsTest {
     val app = App().paired()
     show(app)
     waitForDesc("Now, 4 need you")
+    scrollTo(hasText("studio-mac wants to join", substring = true))
     openRowAt("studio-mac wants to join")
     compose.waitUntil(5_000) { app.navigator.current == Route.Item("JN3STU") }
     compose.onNodeWithTag("Quick sheet").assertDoesNotExist()
@@ -248,6 +252,7 @@ class FlowsTest {
     waitForDesc("Now, 4 need you")
     compose.onNodeWithContentDescription("Answer docs-sweep: Reference").performClick()
     waitFor("Sent: Reference")
+    compose.waitUntil(5_000) { runBlocking { app.hub.ask("DS5REF") }.status == AskStatus.Answered }
     app.navigator.selectTab(Route.Projects)
     waitFor("home-lab")
     app.navigator.selectTab(Route.Now)
@@ -270,6 +275,7 @@ class FlowsTest {
     waitFor("WHAT APPROVING DOES")
     compose.onNodeWithText("Applies 0042_invoice_totals to billing_staging.", substring = true).assertExists()
     compose.onNodeWithContentDescription("Approve feat-invoices: Run the migration on staging").performClick()
+    waitFor("Sent to feat-invoices: Approved")
     compose.waitUntil(5_000) { runBlocking { app.hub.ask("7HQ2KD") }.status == AskStatus.Approved }
     compose.waitUntil(5_000) { app.navigator.current is Route.Item && (app.navigator.current as Route.Item).askId != "7HQ2KD" }
   }
@@ -559,5 +565,122 @@ class FlowsTest {
     compose.onNodeWithText("Forget this hub").performClick()
     waitFor("Connect this phone to your hub")
     assertTrue(app.container.registry.state.value.hubs.isEmpty())
+  }
+
+  private fun startRun(label: String) {
+    waitForDesc("Now, 4 need you")
+    compose.onNode(hasText(label, substring = true) and hasClickAction()).performClick()
+    compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("Run")).fetchSemanticsNodes().isNotEmpty() }
+  }
+
+  @Test fun `a run starts from Now, an answer holds with an undo, and Undo brings the ask back unsent`() {
+    val app = App(hold = Duration.ofMinutes(1)).paired()
+    show(app)
+    startRun("All 3")
+    waitFor("1 of 3")
+    compose.onNodeWithContentDescription("Approve feat-invoices: Run the migration on staging").performClick()
+    waitFor("2 of 3")
+    waitFor("Which section should the API reference live under?")
+    waitFor("Sent to feat-invoices: Approved")
+    compose.onNode(hasText("Undo") and hasClickAction()).performClick()
+    waitFor("1 of 3")
+    compose.onNodeWithText("Sent to feat-invoices: Approved").assertDoesNotExist()
+    assertTrue(app.repo.state.value.held.isEmpty())
+    assertEquals(AskStatus.Waiting, runBlocking { app.hub.ask("7HQ2KD") }.status)
+  }
+
+  @Test fun `the dock's Send sends the pick, and the run ends on a planned stop`() {
+    val app = App().paired()
+    show(app)
+    startRun("The quick one")
+    waitFor("1 of 1 quick one")
+    compose.onNodeWithContentDescription("Send Reference, recommended").performClick()
+    waitFor("1 done. You can stop here.")
+    compose.waitUntil(5_000) { runBlocking { app.hub.ask("DS5REF") }.status == AskStatus.Answered }
+    assertEquals("answered docs-sweep: Reference (recommended)", runBlocking { app.hub.ask("DS5REF") }.decidedWith)
+    compose.onNodeWithContentDescription("Done, back to Now").performClick()
+    compose.waitUntil(5_000) { app.navigator.current == Route.Now }
+  }
+
+  @Test fun `tapping an answer row in a run sends that answer`() {
+    val app = App().paired()
+    show(app)
+    startRun("The quick one")
+    compose.onNodeWithContentDescription("Answer docs-sweep: Guides").performClick()
+    waitFor("You can stop here.")
+    compose.waitUntil(5_000) { runBlocking { app.hub.ask("DS5REF") }.status == AskStatus.Answered }
+    assertEquals("answered docs-sweep: Guides", runBlocking { app.hub.ask("DS5REF") }.decidedWith)
+  }
+
+  @Test fun `swiping right in a run sends the pick`() {
+    val app = App().paired()
+    show(app)
+    startRun("The quick one")
+    waitFor("Swipe right to send the pick")
+    compose.onNodeWithText("Why you see this", substring = true).performTouchInput { swipeRight(startX = 20f, endX = width - 20f) }
+    waitFor("1 done. You can stop here.")
+    compose.waitUntil(5_000) { runBlocking { app.hub.ask("DS5REF") }.status == AskStatus.Answered }
+  }
+
+  @Test fun `the close glyph ends a run early on the done screen, not a warning`() {
+    val app = App().paired()
+    show(app)
+    startRun("All 3")
+    waitFor("1 of 3")
+    compose.onNodeWithContentDescription("End the run").performClick()
+    waitFor("Nothing answered. You can stop here.")
+    compose.onNode(hasText("Keep going", substring = true) and hasClickAction()).assertExists()
+  }
+
+  @Test fun `an approval in a run asks for the fingerprint first when that is on`() {
+    val app = App().paired()
+    app.platform.fingerprintOk = false
+    app.container.prefs.update { it.copy(fingerprintBeforeApproving = true) }
+    show(app)
+    startRun("All 3")
+    waitFor("1 of 3")
+    compose.onNodeWithContentDescription("Approve feat-invoices: Run the migration on staging").performClick()
+    compose.waitUntil(5_000) { app.platform.fingerprintAsked.isNotEmpty() }
+    compose.waitForIdle()
+    compose.onNodeWithText("1 of 3").assertExists()
+    assertTrue(app.repo.state.value.held.isEmpty())
+  }
+
+  @Test fun `leaving the app inside the window sends the held answer then, not later`() {
+    val app = App(hold = Duration.ofMinutes(1)).paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    compose.onNodeWithContentDescription("Answer docs-sweep: Reference").performClick()
+    waitFor("Sent: Reference")
+    assertEquals(AskStatus.Waiting, runBlocking { app.hub.ask("DS5REF") }.status)
+    compose.activityRule.scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+    compose.waitUntil(2_000) { runBlocking { app.hub.ask("DS5REF") }.status == AskStatus.Answered }
+  }
+
+  @Test fun `a held row on Now has an Undo that takes the answer back`() {
+    val app = App(hold = Duration.ofMinutes(1)).paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    compose.onNodeWithContentDescription("Answer docs-sweep: Reference").performClick()
+    waitForDesc("Undo the answer to docs-sweep")
+    waitForDesc("Now, 3 need you")
+    compose.onNodeWithContentDescription("Undo the answer to docs-sweep").performClick()
+    waitForDesc("Answer docs-sweep: Reference")
+    waitForDesc("Now, 4 need you")
+    assertEquals(AskStatus.Waiting, runBlocking { app.hub.ask("DS5REF") }.status)
+  }
+
+  @Test fun `in a run every control is named and at least 48 by 48`() {
+    val app = App(hold = Duration.ofMinutes(1)).paired()
+    show(app)
+    startRun("All 3")
+    waitFor("1 of 3")
+    compose.assertEveryControlIsNamedAndBigEnough()
+    compose.onNodeWithContentDescription("Approve feat-invoices: Run the migration on staging").performClick()
+    waitFor("Sent to feat-invoices: Approved")
+    compose.assertEveryControlIsNamedAndBigEnough()
+    compose.onNodeWithContentDescription("End the run").performClick()
+    waitFor("You can stop here.")
+    compose.assertEveryControlIsNamedAndBigEnough()
   }
 }

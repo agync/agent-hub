@@ -7,11 +7,13 @@ import dev.agync.agenthub.data.HubRepository
 import dev.agync.agenthub.data.QueuedDecision
 import dev.agync.agenthub.data.Refusal
 import dev.agync.agenthub.data.SendResult
+import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.AskStatus
 import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.model.NowBuilder
+import dev.agync.agenthub.model.SteadyList
 import java.time.Clock
 import java.time.Instant
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -67,6 +69,8 @@ class ItemViewModel(
   private val askId: String,
   private val fmt: Fmt,
   private val clock: Clock,
+  /** The ids in the order Now holds them, so the next ask is the one below it on the list. */
+  private val heldOrder: () -> List<String> = { emptyList() },
 ) : ViewModel() {
   private val fetched = MutableStateFlow<Ask?>(null)
   private val _events = MutableSharedFlow<ItemEvent>(extraBufferCapacity = 4)
@@ -78,7 +82,7 @@ class ItemViewModel(
       val inSnapshot = state.snapshot?.asks?.firstOrNull { it.id == askId }
       val ask = inSnapshot ?: fetchedAsk
       val queued = state.outbox.firstOrNull { it.askId == askId }
-      val needs = NowBuilder.build(state, now, fmt).needsYou
+      val needs = steadyOrder(NowBuilder.build(state, now, fmt).needsYou, now)
       when {
         queued != null && queued.refusal != null && ask != null -> ItemUi.Refused(ask, queued, queued.refusal.toRefusal())
         queued != null && ask != null -> ItemUi.Queued(ask, queued)
@@ -87,7 +91,8 @@ class ItemViewModel(
         else -> {
           val idx = needs.indexOfFirst { it.id == askId }
           val position = if (idx >= 0) idx + 1 else needs.size + 1
-          val next = needs.firstOrNull { it.id != askId }
+          // The ask below this one on the list, or the top of the list from the last one.
+          val next = if (idx >= 0) (needs.drop(idx + 1) + needs.take(idx)).firstOrNull() else needs.firstOrNull()
           ItemUi.Open(ask, position, needs.size.coerceAtLeast(position), next, state.snoozes[askId]?.takeIf { it.isAfter(now) }, state.connection is Connection.Offline)
         }
       }
@@ -98,6 +103,13 @@ class ItemViewModel(
     if (repo.state.value.snapshot?.asks?.none { it.id == askId } != false) {
       viewModelScope.launch { fetched.value = repo.askById(askId) }
     }
+  }
+
+  /** The steady list's order: the rows as Now holds them, then any it has not shown yet, in the order it would give them. */
+  private fun steadyOrder(needs: List<Ask>, now: Instant): List<Ask> {
+    val held = heldOrder().withIndex().associate { (i, id) -> id to i }
+    val (onList, rest) = needs.partition { it.id in held }
+    return onList.sortedBy { held.getValue(it.id) } + SteadyList.order(rest, now, fmt.zone).map { it.ask }
   }
 
   private fun nextAfter(): String? = (ui.value as? ItemUi.Open)?.next?.id
@@ -113,17 +125,19 @@ class ItemViewModel(
     }
   }
 
+  /** Holds the answer on this phone for the undo window and moves on. What the hub makes of it is told on Now. */
   fun answer(text: String) {
     val ask = (ui.value as? ItemUi.Open)?.ask ?: return
     if (text.isBlank()) return
     val next = nextAfter()
-    viewModelScope.launch { finish(repo.answer(ask, text.trim()), next) }
+    val t = text.trim()
+    if (repo.holdAnswer(ask, t, AnswerOptions.of(listOf(t)).first().label)) _events.tryEmit(ItemEvent.Done(next, queued = false))
   }
 
   fun decide(approve: Boolean, note: String?) {
     val ask = (ui.value as? ItemUi.Open)?.ask ?: return
     val next = nextAfter()
-    viewModelScope.launch { finish(repo.decide(ask, approve, note?.trim()?.takeIf { it.isNotEmpty() }), next) }
+    if (repo.holdDecision(ask, approve, note?.trim()?.takeIf { it.isNotEmpty() })) _events.tryEmit(ItemEvent.Done(next, queued = false))
   }
 
   fun admit(approve: Boolean, name: String, grants: Set<String>) {

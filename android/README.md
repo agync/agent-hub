@@ -34,6 +34,17 @@ a sheet over the list; tapping an answer sends it. Later puts an ask off on this
 hour, until this evening or until tomorrow morning, and the hub is not told. The ordering and hold
 logic is `model/SteadyList.kt` and is unit tested without a screen.
 
+"Start a run" above the list opens a focus run: at most five questions and approvals, one to a
+screen, with the agent's pick ready to send from the dock, and a done screen that says you can stop.
+The run is `model/FocusRun.kt`.
+
+Every answer and approval decision waits on the phone for `HubRepository.HOLD` (5 seconds) with an
+Undo, then sends. The hold lives in `HubRepository`, on a coroutine scope that outlives the screens
+and holds no wakelock. It is written to the phone's store as it starts, sent at once when the app
+leaves the screen, and sent on the next start if the app was closed inside the window. A held answer
+is claimed for sending once; a send cut short by the process dying is sent again on the next start,
+and the hub's idempotency key makes that second send a no-op.
+
 ## Signing
 
 The release key never lives in this repository. `keystore.properties` holds `storeFile`,

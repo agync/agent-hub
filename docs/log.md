@@ -46,6 +46,13 @@ software release notes and the repository changelog.
   [Harness plugins](/guides/agents/plugins.md): a batch holding a `follow_up`
   wakes an idle agent inside the five-minute wake limit, and `HUB_WAKE=never`
   still wakes nothing.
+### The Android app answers in a focus run, with a 5 second undo
+
+* **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says
+  the Android app offers a run of up to five asks, one to a screen, with the
+  recommended answer ready to send and a planned place to stop, and that an
+  answer waits 5 seconds on the phone with an Undo before it is sent.
+
 ### The Android app's Now is a steady list
 
 * **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says

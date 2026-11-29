@@ -105,6 +105,10 @@ data class NowActions(
   val onShowNew: () -> Unit = {},
   /** Pull to refresh. Fetches and puts the order together again, which a plain refresh does not. */
   val onPullRefresh: () -> Unit = onRefresh,
+  /** Takes back an answer still held on this phone. */
+  val onUndo: (String) -> Unit = {},
+  /** Starts a focus run: the quick ones when true. Null where no run is offered, as in a tablet's list. */
+  val onStartRun: ((Boolean) -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -189,6 +193,8 @@ fun NowList(ui: NowUi, fmt: Fmt, actions: NowActions, state: LazyListState, sele
       }
     }
     if (all && ui.offlineBanner == null) item(key = "lede") { LedeText(SteadyList.lede(steady)) }
+    val offer = ui.offer
+    if (showSteady && offer != null && actions.onStartRun != null) item(key = "run-offer") { RunOfferCard(offer, actions.onStartRun) }
     if (all && steady.open == 0 && steady.fresh.isEmpty() && steady.rows.isEmpty() && ui.offlineBanner == null) {
       item(key = "empty-help") {
         Text(
@@ -276,13 +282,14 @@ private fun HeldRow(row: SteadyRow, fmt: Fmt, ui: NowUi, actions: NowActions, se
         AskRow(ask, clock, { openAsk(actions, ask) }, { v -> actions.onVerb(ask, v) }, selected = ask.id == selectedAskId, glyphOverride = G.Clock, sub = "Later on this ${deviceWord()}, until ${fmt.time(st.until)}")
       RowState.Queued -> ui.unsent.firstOrNull { it.askId == ask.id }?.let { QueuedAskRow(it, ask, fmt, ui, actions) }
       is RowState.Answered -> AnsweredRow(ask, st.sent, clock, fmt)
+      is RowState.Holding -> AnsweredRow(ask, st.sent, clock, fmt) { HubButton("Undo", { actions.onUndo(ask.id) }, Modifier.padding(top = 8.dp), contentDescription = "Undo the answer to ${ask.agent}") }
     }
   }
 }
 
 /** What is left of an ask once it no longer waits: the same sentence, and what this phone sent. */
 @Composable
-private fun AnsweredRow(ask: Ask, sent: dev.agync.agenthub.model.Sent?, clock: String, fmt: Fmt) {
+private fun AnsweredRow(ask: Ask, sent: dev.agync.agenthub.model.Sent?, clock: String, fmt: Fmt, verb: (@Composable () -> Unit)? = null) {
   val c = Hub.colors
   HubRow(
     glyph = { Glyph(G.Check, tint = c.ink2) },
@@ -293,7 +300,42 @@ private fun AnsweredRow(ask: Ask, sent: dev.agync.agenthub.model.Sent?, clock: S
         QueuedLine(if (sent != null) "Sent: ${sent.label} · ${fmt.time(sent.at)}" else "No longer waits on you", Modifier.padding(top = 8.dp), glyph = G.Check)
       }
     },
+    content = verb,
   )
+}
+
+/**
+ * The offer of a focus run, above the list: how many asks and about how long, in minutes. The quick ones are the
+ * filled choice when some asks are not quick; otherwise the one choice takes them all.
+ */
+@Composable
+private fun RunOfferCard(offer: dev.agync.agenthub.model.RunOffer, onStart: (Boolean) -> Unit) {
+  val c = Hub.colors
+  val count = offer.all.size
+  val some = offer.quick.isNotEmpty() && offer.quick.size < offer.waiting
+  val first = if (offer.waiting > count) "the first $count" else if (count == 1) "1 ask" else "$count asks"
+  Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
+    Text("Start a run", style = Hub.type.body.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = c.ink))
+    Text(
+      "One ask at a time, ${first}, about ${offer.allMinutes} min. You can stop after any of them.",
+      style = Hub.type.meta.copy(fontSize = 15.sp, color = c.ink2), modifier = Modifier.padding(top = 2.dp),
+    )
+    Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      if (some) {
+        val q = offer.quick.size
+        HubButton(
+          if (q == 1) "The quick one, 1 min" else "$q quick ones, ${offer.quickMinutes} min", { onStart(true) }, Modifier.weight(1f), kind = ButtonKind.Primary,
+          contentDescription = "Start a run of the ${if (q == 1) "quick one" else "$q quick ones"}, about ${offer.quickMinutes} min",
+        )
+        HubButton("All $count, ${offer.allMinutes} min", { onStart(false) }, Modifier.weight(1f), contentDescription = "Start a run of $first, about ${offer.allMinutes} min")
+      } else {
+        HubButton(
+          if (count == 1) "Start, about ${offer.allMinutes} min" else "Start $count, about ${offer.allMinutes} min", { onStart(false) }, Modifier.fillMaxWidth(), kind = ButtonKind.Primary,
+          contentDescription = "Start a run of $first, about ${offer.allMinutes} min",
+        )
+      }
+    }
+  }
 }
 
 /** The line under the list that holds asks which arrived since it opened. */

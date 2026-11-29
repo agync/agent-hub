@@ -7,11 +7,13 @@ import dev.agync.agenthub.data.HubRepository
 import dev.agync.agenthub.data.SendResult
 import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.Ask
+import dev.agync.agenthub.model.FocusRun
 import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.model.NowBuilder
 import dev.agync.agenthub.model.NowFilter
 import dev.agync.agenthub.model.NowModel
-import dev.agync.agenthub.model.Sent
+import dev.agync.agenthub.model.RunOffer
+import dev.agync.agenthub.model.RunView
 import dev.agync.agenthub.model.SteadyHold
 import dev.agync.agenthub.model.SteadyList
 import dev.agync.agenthub.model.SteadyView
@@ -64,6 +66,10 @@ data class NowUi(
   val snoozes: Map<String, Instant> = emptyMap(),
   /** The asks that need the person, in the order they were put in when the list opened. */
   val steady: SteadyView = SteadyView(),
+  /** The run offered above the list, or null when there is nothing a run can take. */
+  val offer: RunOffer? = null,
+  /** The focus run under way, or null. */
+  val run: RunView? = null,
 )
 
 sealed interface NowEvent {
@@ -72,6 +78,9 @@ sealed interface NowEvent {
   data class Queued(val what: String) : NowEvent
 
   data class Refused(val what: String) : NowEvent
+
+  /** An answer started its hold: [message] says what goes, and Undo takes it back. */
+  data class Held(val askId: String, val message: String) : NowEvent
 }
 
 class NowViewModel(
@@ -85,8 +94,7 @@ class NowViewModel(
   private val _events = MutableSharedFlow<NowEvent>(extraBufferCapacity = 8)
   val events: SharedFlow<NowEvent> = _events.asSharedFlow()
 
-  /** What this phone sent for each ask, so a row that has been answered can say so. */
-  private val sent = MutableStateFlow<Map<String, Sent>>(emptyMap())
+  private val run = MutableStateFlow<FocusRun?>(null)
 
   /** Counts the times the person asked for the order to be put together again. */
   private val reorder = MutableStateFlow(0)
@@ -98,10 +106,10 @@ class NowViewModel(
   private var away = false
 
   val ui: StateFlow<NowUi> =
-    combine(repo.state, repo.syncedAt, filter, tick, combine(reorder, sent) { r, s -> r to s }) { state, syncedAt, f, now, (rev, sentNow) ->
+    combine(repo.state, repo.syncedAt, filter, tick, combine(reorder, run) { r, f -> r to f }) { state, syncedAt, f, now, (rev, focus) ->
       val model = NowBuilder.build(state, now, fmt)
       val box = held.get()
-      val arranged = SteadyList.arrange(box.hold.takeIf { box.rev == rev }, state, now, fmt.zone, sentNow)
+      val arranged = SteadyList.arrange(box.hold.takeIf { box.rev == rev }, state, now, fmt.zone, state.sent)
       held.compareAndSet(box, Held(rev, arranged.hold))
       val offline = state.connection as? Connection.Offline
       val snapshot = state.snapshot
@@ -137,6 +145,8 @@ class NowViewModel(
         lastVia = state.lastVia,
         snoozes = state.snoozes,
         steady = arranged.view,
+        offer = FocusRun.offer(arranged.view),
+        run = focus?.let { RunView.of(it, arranged.view, state.held, waitingIds(state)) },
       )
     }
       // The list is built off the main thread, and only while a screen is collecting it: with the app in the background
@@ -149,6 +159,35 @@ class NowViewModel(
       repo.hub.name, NowScreenKind.Loading, NowBuilder.build(repo.state.value, clock.instant(), fmt), NowFilter.All, "", null, "Since you looked", clock.instant(), emptyList(), emptyList(), null,
       steady = SteadyList.arrange(null, repo.state.value, clock.instant(), fmt.zone, emptyMap()).view,
     )
+
+  init {
+    viewModelScope.launch { repo.holds.collect { h -> _events.tryEmit(NowEvent.Held(h.decision.askId, "Sent to ${h.decision.agent}: ${h.label}")) } }
+    viewModelScope.launch {
+      repo.released.collect { r ->
+        val decision = r.decision.kind != dev.agync.agenthub.data.DecisionKind.Answer
+        val what = if (decision) "decision" else "answer"
+        val event =
+          when (r.result) {
+            SendResult.Sent -> null
+            SendResult.Queued -> NowEvent.Queued("Your $what waits on this phone")
+            is SendResult.Refused -> NowEvent.Refused("Your $what was not sent")
+            is SendResult.Rejected -> NowEvent.Refused("The hub did not accept your $what")
+            SendResult.Failed -> NowEvent.Refused("The hub could not take your $what. Try again.")
+            SendResult.NotAllowed -> NowEvent.Refused("Approve this one from the web app. The hub does not let a phone do it.")
+          }
+        if (event != null) {
+          if (r.result != SendResult.Queued) run.update { it?.forget(r.decision.askId) }
+          _events.tryEmit(event)
+        }
+      }
+    }
+  }
+
+  /** The asks still open for a run: waiting on the hub, and not already answered from this phone some other way. */
+  private fun waitingIds(state: dev.agync.agenthub.data.HubState): Set<String> {
+    val answered = state.outbox.filter { !it.refused }.mapTo(HashSet()) { it.askId } + state.held.keys + state.sent.keys
+    return state.snapshot?.asks.orEmpty().filter { it.waiting && it.id !in answered }.mapTo(HashSet()) { it.id }
+  }
 
   private fun via(via: String?, time: String) = if (via != null) "via $via at $time" else "at $time"
 
@@ -182,6 +221,9 @@ class NowViewModel(
     reorder.update { it + 1 }
   }
 
+  /** The ids in the order the list holds them, for the item screen's next ask. */
+  fun heldOrder(): List<String> = held.get().hold?.held?.map { it.ask.id }.orEmpty()
+
   fun leftNow() {
     away = true
   }
@@ -194,48 +236,62 @@ class NowViewModel(
     }
   }
 
-  /**
-   * Records what is about to be sent before it goes, so the row never shows a gap between the hub taking it
-   * and this phone knowing what it was, and drops the record when it did not go. A queued answer keeps it:
-   * it goes when the hub is back.
-   */
-  private suspend fun sending(ask: Ask, label: String, call: suspend () -> SendResult): SendResult {
-    sent.update { it + (ask.id to Sent(label, clock.instant())) }
-    return call().also { if (it != SendResult.Sent && it != SendResult.Queued) sent.update { s -> s - ask.id } }
-  }
-
-  fun answer(ask: Ask, text: String) {
-    viewModelScope.launch {
-      when (sending(ask, AnswerOptions.of(listOf(text)).first().label) { repo.answer(ask, text) }) {
-        SendResult.Queued -> _events.tryEmit(NowEvent.Queued("Your answer waits on this phone"))
-        is SendResult.Refused -> _events.tryEmit(NowEvent.Refused("Your answer was not sent"))
-        is SendResult.Rejected -> _events.tryEmit(NowEvent.Refused("The hub did not accept your answer"))
-        else -> Unit
-      }
-    }
-  }
+  /** Holds an answer on this phone for the undo window, then sends it. False when one is already held for the ask. */
+  fun answer(ask: Ask, text: String): Boolean = repo.holdAnswer(ask, text, AnswerOptions.of(listOf(text)).first().label)
 
   fun resolveIdea(ask: Ask) = closeIdea(ask, resolve = true)
 
   fun clearIdea(ask: Ask) = closeIdea(ask, resolve = false)
 
+  /** An idea is the person's own note, not an answer to an agent: it is not held, and goes at once. */
   private fun closeIdea(ask: Ask, resolve: Boolean) {
+    repo.markSent(ask.id, if (resolve) "Resolved" else "Cleared")
     viewModelScope.launch {
-      val r = sending(ask, if (resolve) "Resolved" else "Cleared") { if (resolve) repo.resolveIdea(ask) else repo.clearIdea(ask) }
+      val r = if (resolve) repo.resolveIdea(ask) else repo.clearIdea(ask)
+      if (r != SendResult.Sent && r != SendResult.Queued) repo.forgetSent(ask.id)
       if (r == SendResult.Queued) _events.tryEmit(NowEvent.Queued("Waits on this phone until the hub is back"))
     }
   }
 
-  fun decide(ask: Ask, approve: Boolean) {
-    viewModelScope.launch {
-      when (sending(ask, if (approve) "Approved" else "Declined") { repo.decide(ask, approve, null) }) {
-        SendResult.Queued -> _events.tryEmit(NowEvent.Queued("Your decision waits on this phone"))
-        is SendResult.Refused -> _events.tryEmit(NowEvent.Refused("Your decision was not sent"))
-        is SendResult.Rejected -> _events.tryEmit(NowEvent.Refused("The hub did not accept your decision"))
-        else -> Unit
-      }
-    }
+  /** Holds an approval's decision as [answer] holds an answer. */
+  fun decide(ask: Ask, approve: Boolean, note: String? = null): Boolean = repo.holdDecision(ask, approve, note?.trim()?.takeIf { it.isNotEmpty() })
+
+  /** Undo: takes back an answer still held on this phone. In a run, its ask comes back on screen. */
+  fun undo(askId: String): Boolean = repo.undoHold(askId).also { taken -> if (taken) run.update { it?.undo(askId) } }
+
+  /** Starts a run from the offer: the quick ones, or every ask it can take. */
+  fun startRun(quick: Boolean) {
+    val offer = ui.value.offer ?: return
+    run.value = FocusRun.start(offer, quick)
   }
+
+  /** Keep going from the done screen: a new run from what is open now. */
+  fun keepGoing() = startRun(quick = false)
+
+  private fun waiting() = waitingIds(repo.state.value)
+
+  fun runAnswer(ask: Ask, text: String) {
+    if (answer(ask, text)) run.update { it?.answered(ask.id, AnswerOptions.of(listOf(text)).first().label, waiting()) }
+  }
+
+  fun runDecide(ask: Ask, approve: Boolean, note: String?) {
+    if (decide(ask, approve, note)) run.update { it?.answered(ask.id, if (approve) "Approved" else "Declined", waiting()) }
+  }
+
+  fun runLater(ask: Ask, until: Instant) {
+    later(ask, until)
+    run.update { it?.later(ask.id, until, waiting()) }
+  }
+
+  /** The close glyph: the run ends where it is, on the done screen. */
+  fun endRun() = run.update { it?.end() }
+
+  fun closeRun() {
+    run.value = null
+  }
+
+  /** Whether a run is under way, before the screen state built off the main thread has caught up. */
+  fun inRun(): Boolean = run.value != null
 
   /** Later: puts the ask off until [until] on this phone only. The hub is not told and the agent keeps waiting. */
   fun later(ask: Ask, until: Instant) {
@@ -250,7 +306,7 @@ class NowViewModel(
   }
 
   fun cancelQueued(askId: String) {
-    sent.update { it - askId }
+    repo.forgetSent(askId)
     repo.dropQueued(askId)
   }
 

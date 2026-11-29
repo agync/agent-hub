@@ -27,7 +27,8 @@ data class NowModel(
 object NowBuilder {
   fun build(state: HubState, now: Instant, fmt: Fmt): NowModel {
     val snap = state.snapshot
-    val queuedIds = state.outbox.filter { !it.refused }.map { it.askId }.toSet()
+    // An answer held on this phone, or on its way, no longer needs the person.
+    val queuedIds = state.outbox.filter { !it.refused }.map { it.askId }.toSet() + state.held.keys + state.sent.keys
     val waiting = snap?.asks.orEmpty().filter { it.waiting }.sortedByDescending { it.askedAt }
     val snoozed = { a: Ask -> state.snoozes[a.id]?.isAfter(now) == true }
     val needs = waiting.filter { it.id !in queuedIds && !snoozed(it) }

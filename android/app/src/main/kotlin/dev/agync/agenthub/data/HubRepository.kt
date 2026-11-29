@@ -2,13 +2,24 @@ package dev.agync.agenthub.data
 
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskStatus
+import dev.agync.agenthub.model.Sent
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.time.temporal.ChronoUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.builtins.ListSerializer
@@ -37,7 +48,14 @@ data class HubState(
   val snoozes: Map<String, Instant> = emptyMap(),
   val lastVia: String? = null,
   val seenAt: Instant? = null,
+  /** Answers this phone holds before sending them, by ask, so they can be taken back. */
+  val held: Map<String, HeldDecision> = emptyMap(),
+  /** What this phone sent, or holds to send, for each ask, so a row that was answered can say so. */
+  val sent: Map<String, Sent> = emptyMap(),
 )
+
+/** A held answer that has left the phone, and what the hub made of it. */
+data class Released(val decision: QueuedDecision, val label: String, val result: SendResult)
 
 /**
  * One paired hub: its cache, what waits to be sent, this phone's snoozes, and the connection.
@@ -50,12 +68,29 @@ class HubRepository(
   private val clock: Clock = Clock.systemDefaultZone(),
   private val onUnpaired: (String) -> Unit = {},
   private val onActive: (String) -> Unit = {},
+  /** Where a held answer waits out its window and is sent. It outlives every screen; it holds no wakelock. */
+  private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+  private val holdWindow: Duration = HOLD,
 ) {
   private val mutex = Mutex()
   private var activeReported = false
   private val outboxKey = "outbox." + hub.id
   private val snoozeKey = "snoozes." + hub.id
   private val seenKey = "seen." + hub.id
+  private val heldKey = "held." + hub.id
+
+  // Guards the held map, its timers and what is on its way, so an answer is claimed for sending exactly once.
+  private val holdLock = Any()
+  private val timers = HashMap<String, Job>()
+  private val inflight = HashMap<String, HeldDecision>()
+  private val _holds = MutableSharedFlow<HeldDecision>(extraBufferCapacity = 16)
+  private val _released = MutableSharedFlow<Released>(extraBufferCapacity = 16)
+
+  /** Each answer as it starts its hold. */
+  val holds: SharedFlow<HeldDecision> = _holds.asSharedFlow()
+
+  /** Each held answer once it has been sent, with what the hub made of it. */
+  val released: SharedFlow<Released> = _released.asSharedFlow()
 
   private val _state =
     MutableStateFlow(
@@ -80,6 +115,16 @@ class HubRepository(
   val syncedAt: StateFlow<Instant?> = _syncedAt
 
   val now: Instant get() = clock.instant()
+
+  init {
+    // Answers held when the app was closed inside their window are sent now: closing the app never loses one.
+    val left = loadHeld()
+    if (left.isNotEmpty()) {
+      synchronized(holdLock) { left.forEach { inflight[it.decision.askId] = it } }
+      _state.update { s -> s.copy(sent = s.sent + left.associate { it.decision.askId to Sent(it.label, it.decision.queuedAt) }) }
+      left.forEach { h -> scope.launch { deliverHeld(h) } }
+    }
+  }
 
   /** Fetches Now, settles the connection, and sends what waited. Safe to call from any trigger. */
   suspend fun refresh() = mutex.withLock { refreshLocked() }
@@ -152,6 +197,89 @@ class HubRepository(
 
   suspend fun answer(ask: Ask, text: String): SendResult = send(ask, DecisionKind.Answer, text = text) { client.answer(ask.id, text) }
 
+  /**
+   * Holds an answer on this phone for the hold window, then sends it. False when one is already held or on its way
+   * for this ask: an ask is never answered twice from here.
+   */
+  fun holdAnswer(ask: Ask, text: String, label: String): Boolean = hold(decisionFor(ask, DecisionKind.Answer, text = text), label)
+
+  /** Holds an approval's decision as [holdAnswer] holds an answer. */
+  fun holdDecision(ask: Ask, approve: Boolean, note: String?): Boolean =
+    hold(decisionFor(ask, if (approve) DecisionKind.Approve else DecisionKind.Decline, note = note), if (approve) "Approved" else "Declined")
+
+  private fun decisionFor(ask: Ask, kind: DecisionKind, text: String? = null, note: String? = null) =
+    QueuedDecision(ask.id, ask.agent, ask.sentence, kind, text, note, null, emptySet(), clock.instant().toEpochMilli())
+
+  private fun hold(q: QueuedDecision, label: String): Boolean {
+    val h = HeldDecision(q, label, q.queuedAtEpochMilli + holdWindow.toMillis())
+    synchronized(holdLock) {
+      if (q.askId in _state.value.held || q.askId in inflight) return false
+      _state.update { s -> s.copy(held = s.held + (q.askId to h), sent = s.sent + (q.askId to Sent(label, q.queuedAt))) }
+      timers[q.askId] =
+        scope.launch {
+          delay(holdWindow.toMillis())
+          release(q.askId, h)
+        }
+    }
+    persistHeld()
+    _holds.tryEmit(h)
+    return true
+  }
+
+  /** Takes back a held answer before it leaves the phone. False when there is none, or it has already gone. */
+  fun undoHold(askId: String): Boolean {
+    synchronized(holdLock) {
+      if (askId !in _state.value.held) return false
+      _state.update { s -> s.copy(held = s.held - askId, sent = s.sent - askId) }
+      timers.remove(askId)?.cancel()
+    }
+    persistHeld()
+    return true
+  }
+
+  /** Sends every held answer now, as when the app leaves the screen: an answer is never left waiting on a stopped app. */
+  fun flushHeld() {
+    _state.value.held.keys.toList().forEach { release(it) }
+  }
+
+  /** Claims a held answer for sending. A timer passes its own [expected], so it never sends a later hold for the same ask. */
+  private fun release(askId: String, expected: HeldDecision? = null) {
+    val h =
+      synchronized(holdLock) {
+        val h = _state.value.held[askId] ?: return
+        if (expected != null && h !== expected) return
+        _state.update { s -> s.copy(held = s.held - askId) }
+        timers.remove(askId)?.cancel()
+        inflight[askId] = h
+        h
+      }
+    scope.launch { deliverHeld(h) }
+  }
+
+  /** Sends what was held. It stays in the store until the hub has answered, so a process that dies meanwhile sends it on its next start. */
+  private suspend fun deliverHeld(h: HeldDecision) {
+    val q = h.decision
+    val r = send(q.copy(queuedAtEpochMilli = clock.instant().toEpochMilli())) { deliver(q) }
+    synchronized(holdLock) { inflight.remove(q.askId) }
+    persistHeld()
+    if (r != SendResult.Sent && r != SendResult.Queued) _state.update { s -> s.copy(sent = s.sent - q.askId) }
+    _released.tryEmit(Released(q, h.label, r))
+  }
+
+  /**
+   * Stops this repository's timers, as when its hub is paired again or forgotten. What it held stays in the store, so
+   * the repository built next sends it; [discard] drops it instead.
+   */
+  fun close(discard: Boolean = false) {
+    scope.cancel()
+    if (discard) synchronized(holdLock) { store.put(heldKey, "[]") }
+  }
+
+  /** Records what this phone sent for an ask that is not held, such as an idea resolved from its row. */
+  fun markSent(askId: String, label: String) = _state.update { s -> s.copy(sent = s.sent + (askId to Sent(label, clock.instant()))) }
+
+  fun forgetSent(askId: String) = _state.update { s -> s.copy(sent = s.sent - askId) }
+
   suspend fun decide(ask: Ask, approve: Boolean, note: String?): SendResult =
     send(ask, if (approve) DecisionKind.Approve else DecisionKind.Decline, note = note) { client.decide(ask.id, approve, note) }
 
@@ -197,14 +325,15 @@ class HubRepository(
     name: String? = null,
     grants: Set<String> = emptySet(),
     call: suspend () -> Unit,
-  ): SendResult =
+  ): SendResult = send(QueuedDecision(ask.id, ask.agent, ask.sentence, kind, text, note, name, grants, clock.instant().toEpochMilli()), call)
+
+  private suspend fun send(q: QueuedDecision, call: suspend () -> Unit): SendResult =
     mutex.withLock {
       try {
         call()
         refreshLocked()
         SendResult.Sent
       } catch (e: HubException.Unreachable) {
-        val q = QueuedDecision(ask.id, ask.agent, ask.sentence, kind, text, note, name, grants, clock.instant().toEpochMilli())
         enqueue(q)
         settle(e)
         SendResult.Queued
@@ -216,8 +345,7 @@ class HubRepository(
       } catch (e: HubException.ServerError) {
         SendResult.Failed
       } catch (e: HubException.Refused) {
-        val q = QueuedDecision(ask.id, ask.agent, ask.sentence, kind, text, note, name, grants, clock.instant().toEpochMilli(), StoredRefusal.of(e.refusal))
-        enqueue(q)
+        enqueue(q.copy(refusal = StoredRefusal.of(e.refusal)))
         SendResult.Refused(e.refusal)
       } catch (e: HubException) {
         settle(e)
@@ -230,24 +358,19 @@ class HubRepository(
     var sent = false
     for (q in _state.value.outbox.filter { !it.refused }) {
       try {
-        when (q.kind) {
-          DecisionKind.Answer -> client.answer(q.askId, q.text.orEmpty())
-          DecisionKind.Approve -> client.decide(q.askId, true, q.note)
-          DecisionKind.Decline -> client.decide(q.askId, false, q.note)
-          DecisionKind.Admit -> client.admit(q.askId, true, q.name.orEmpty(), q.grants)
-          DecisionKind.TurnAway -> client.admit(q.askId, false, q.name.orEmpty(), q.grants)
-          DecisionKind.Resolve -> client.resolveIdea(q.askId)
-          DecisionKind.Clear -> client.clearIdea(q.askId)
-        }
+        deliver(q)
         remove(q.askId)
         sent = true
       } catch (e: HubException.Refused) {
         replace(q.copy(refusal = StoredRefusal.of(e.refusal)))
+        forgetSent(q.askId)
       } catch (e: HubException.Rejected) {
         // The hub will never take this one. It must not hold up what is behind it; the ask stays on Now to answer again.
         remove(q.askId)
+        forgetSent(q.askId)
       } catch (e: HubException.NotAllowed) {
         remove(q.askId)
+        forgetSent(q.askId)
       } catch (e: HubException.ServerError) {
         // Left for the next refresh, and the rest still go.
       } catch (e: HubException.Unreachable) {
@@ -260,10 +383,24 @@ class HubRepository(
     return sent
   }
 
+  private suspend fun deliver(q: QueuedDecision) =
+    when (q.kind) {
+      DecisionKind.Answer -> client.answer(q.askId, q.text.orEmpty())
+      DecisionKind.Approve -> client.decide(q.askId, true, q.note)
+      DecisionKind.Decline -> client.decide(q.askId, false, q.note)
+      DecisionKind.Admit -> client.admit(q.askId, true, q.name.orEmpty(), q.grants)
+      DecisionKind.TurnAway -> client.admit(q.askId, false, q.name.orEmpty(), q.grants)
+      DecisionKind.Resolve -> client.resolveIdea(q.askId)
+      DecisionKind.Clear -> client.clearIdea(q.askId)
+    }
+
   fun queuedFor(askId: String): QueuedDecision? = _state.value.outbox.firstOrNull { it.askId == askId }
 
   /** Cancels an answer that has not been sent, or discards one the hub refused. */
-  fun dropQueued(askId: String) = remove(askId)
+  fun dropQueued(askId: String) {
+    remove(askId)
+    forgetSent(askId)
+  }
 
   private fun enqueue(q: QueuedDecision) = replace(q)
 
@@ -309,6 +446,15 @@ class HubRepository(
 
   private fun persistOutbox() = store.put(outboxKey, StoreJson.encodeToString(ListSerializer(QueuedDecision.serializer()), _state.value.outbox))
 
+  private fun loadHeld(): List<HeldDecision> =
+    store.get(heldKey)?.let { runCatching { StoreJson.decodeFromString(ListSerializer(HeldDecision.serializer()), it) }.getOrNull() }.orEmpty()
+
+  // Written under the lock, so an older snapshot can never land after a newer one.
+  private fun persistHeld() =
+    synchronized(holdLock) {
+      store.put(heldKey, StoreJson.encodeToString(ListSerializer(HeldDecision.serializer()), _state.value.held.values + inflight.values))
+    }
+
   private fun loadSnoozes(): Map<String, Instant> =
     store.get(snoozeKey)?.let { runCatching { StoreJson.decodeFromString(Snoozes.serializer(), it) }.getOrNull() }
       ?.untilEpochMilli?.mapValues { Instant.ofEpochMilli(it.value) }.orEmpty()
@@ -319,6 +465,9 @@ class HubRepository(
   companion object {
     const val MIN_HUB_VERSION = "1.13.0"
     val SNOOZE: Duration = Duration.ofHours(1)
+
+    /** How long an answer waits on the phone, with an Undo, before it is sent. */
+    val HOLD: Duration = Duration.ofSeconds(5)
   }
 }
 

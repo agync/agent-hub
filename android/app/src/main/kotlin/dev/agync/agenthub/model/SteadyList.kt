@@ -16,6 +16,9 @@ sealed interface RowState {
 
   data class Later(val until: Instant) : RowState
 
+  /** The answer waits on this phone for its hold window, and can still be taken back. */
+  data class Holding(val sent: Sent) : RowState
+
   /** The answer waits in this phone's outbox until the hub is back. */
   data object Queued : RowState
 }
@@ -36,7 +39,7 @@ data class SteadyHold(val held: List<Held>)
  */
 data class SteadyView(val rows: List<SteadyRow> = emptyList(), val fresh: List<Ask> = emptyList()) {
   val open: Int get() = rows.count { it.state is RowState.Open }
-  val answered: Int get() = rows.count { it.state is RowState.Answered }
+  val answered: Int get() = rows.count { it.state is RowState.Answered || it.state is RowState.Holding }
 
   fun visible(expanded: Boolean): List<SteadyRow> = if (expanded) rows else rows.take(SteadyList.SHOWN)
 }
@@ -76,7 +79,9 @@ object SteadyList {
     val waiting = snap.asks.filter { it.waiting }
     val queued = state.outbox.filter { !it.refused }.mapTo(HashSet()) { it.askId }
     val snoozed = { a: Ask -> state.snoozes[a.id]?.isAfter(now) == true }
-    val needs = waiting.filter { it.id !in queued && !snoozed(it) }
+    val onItsWay = { a: Ask -> a.id in sent && a.id !in state.held && a.id !in queued }
+    // An answer this phone holds or keeps waiting to send has not reached the hub, so its row stays through a new order.
+    val needs = waiting.filter { !snoozed(it) && !onItsWay(it) }
     val kept = hold ?: SteadyHold(order(needs, now, zone))
     val live = waiting.associateBy { it.id }
     val rows =
@@ -84,7 +89,9 @@ object SteadyList {
         val ask = live[h.ask.id]
         val rowState =
           when {
+            h.ask.id in state.held -> state.held.getValue(h.ask.id).let { RowState.Holding(sent[h.ask.id] ?: Sent(it.label, it.decision.queuedAt)) }
             h.ask.id in queued -> RowState.Queued
+            ask != null && onItsWay(ask) -> RowState.Answered(sent[ask.id])
             ask != null && snoozed(ask) -> RowState.Later(state.snoozes.getValue(ask.id))
             ask != null -> RowState.Open
             else -> RowState.Answered(sent[h.ask.id])

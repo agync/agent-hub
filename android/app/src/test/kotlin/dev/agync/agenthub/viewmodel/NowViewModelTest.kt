@@ -2,6 +2,7 @@ package dev.agync.agenthub.viewmodel
 
 import dev.agync.agenthub.Fixtures
 import dev.agync.agenthub.MainDispatcherRule
+import dev.agync.agenthub.model.AskStatus
 import dev.agync.agenthub.model.NowFilter
 import dev.agync.agenthub.model.RowState
 import dev.agync.agenthub.model.Sent
@@ -144,18 +145,137 @@ class NowViewModelTest {
     assertTrue(shown.steady.rows.any { it.ask.kind == dev.agync.agenthub.model.AskKind.Idea })
   }
 
-  @Test fun `an answered ask keeps its row and place, and says what was sent`() = runTest {
+  @Test fun `an answered ask keeps its row and place, holds with an undo, then says what was sent`() = runTest {
     val rig = Fixtures.rig()
     val v = vm(rig)
     watch(v)
     rig.repo.refresh()
     val before = v.loaded()
     val ask = before.steady.rows.first { it.ask.id == "9MX4TB" }.ask
-    v.answer(ask, "Yes, tonight")
+    assertTrue(v.answer(ask, "Yes, tonight"))
+    val holding = v.until { u -> u.steady.rows.any { it.ask.id == "9MX4TB" && it.state is RowState.Holding } }
+    assertEquals(before.order(), holding.order())
+    assertEquals(RowState.Holding(Sent("Yes, tonight", Fixtures.now)), holding.steady.rows.first { it.ask.id == "9MX4TB" }.state)
+    assertTrue("an answer held on the phone no longer needs you", holding.model.needsYou.none { it.id == "9MX4TB" })
+    assertEquals(AskStatus.Waiting, rig.seeded.ask("9MX4TB").status)
+    rig.repo.flushHeld()
     val after = v.until { u -> u.steady.rows.any { it.ask.id == "9MX4TB" && it.state is RowState.Answered } }
     assertEquals(before.order(), after.order())
     assertEquals(Sent("Yes, tonight", Fixtures.now), (after.steady.rows.first { it.ask.id == "9MX4TB" }.state as RowState.Answered).sent)
-    assertTrue(after.model.needsYou.none { it.id == "9MX4TB" })
+    assertEquals(AskStatus.Answered, rig.seeded.ask("9MX4TB").status)
+  }
+
+  @Test fun `undo on a held answer leaves the ask open and the hub never hears of it`() = runTest {
+    val rig = Fixtures.rig()
+    val v = vm(rig)
+    watch(v)
+    rig.repo.refresh()
+    v.answer(v.loaded().steady.rows.first { it.ask.id == "9MX4TB" }.ask, "Yes, tonight")
+    v.until { u -> u.steady.rows.any { it.ask.id == "9MX4TB" && it.state is RowState.Holding } }
+    v.undo("9MX4TB")
+    val back = v.until { u -> u.steady.rows.first { it.ask.id == "9MX4TB" }.state == RowState.Open }
+    assertTrue(back.model.needsYou.any { it.id == "9MX4TB" })
+    rig.repo.flushHeld()
+    assertEquals(AskStatus.Waiting, rig.seeded.ask("9MX4TB").status)
+  }
+
+  @Test fun `an answer given on the item screen marks the held row with what was sent`() = runTest {
+    val rig = Fixtures.rig()
+    val v = vm(rig)
+    watch(v)
+    rig.repo.refresh()
+    v.loaded()
+    ItemViewModel(rig.repo, "9MX4TB", Fixtures.fmt(), rig.clock).answer("Yes, tonight")
+    val holding = v.until { u -> u.steady.rows.first { it.ask.id == "9MX4TB" }.state is RowState.Holding }
+    assertEquals(RowState.Holding(Sent("Yes, tonight", Fixtures.now)), holding.steady.rows.first { it.ask.id == "9MX4TB" }.state)
+    rig.repo.flushHeld()
+    val after = v.until { u -> u.steady.rows.first { it.ask.id == "9MX4TB" }.state is RowState.Answered }
+    assertEquals(RowState.Answered(Sent("Yes, tonight", Fixtures.now)), after.steady.rows.first { it.ask.id == "9MX4TB" }.state)
+  }
+
+  @Test fun `a run is offered from the list in its order, and moves on as asks are answered`() = runTest {
+    val rig = Fixtures.rig()
+    val v = vm(rig)
+    watch(v)
+    rig.repo.refresh()
+    val offer = v.until { it.offer != null }.offer!!
+    assertEquals("a joining request is not in a run", listOf("7HQ2KD", "DS5REF", "9MX4TB"), offer.all.map { it.id })
+    assertEquals(listOf("DS5REF"), offer.quick.map { it.id })
+    v.startRun(quick = false)
+    val first = v.until { it.run != null }.run!!
+    assertEquals("7HQ2KD", first.current?.id)
+    assertEquals("1 of 3", first.position)
+    v.runDecide(first.current!!, approve = true, note = null)
+    val second = v.until { it.run?.current?.id == "DS5REF" }.run!!
+    assertEquals("2 of 3", second.position)
+    assertEquals(dev.agync.agenthub.model.UndoBar("7HQ2KD", "Sent to feat-invoices: Approved"), second.undo)
+    v.undo("7HQ2KD")
+    val back = v.until { it.run?.current?.id == "7HQ2KD" }.run!!
+    assertNull(back.undo)
+    v.endRun()
+    val done = v.until { it.run?.done != null }.run!!.done!!
+    assertEquals("Nothing answered. You can stop here.", done.headline)
+    v.closeRun()
+    assertNull(v.until { it.run == null }.run)
+    rig.repo.flushHeld()
+    assertEquals(AskStatus.Waiting, rig.seeded.ask("7HQ2KD").status)
+  }
+
+  @Test fun `an answer queued offline that the hub then turns down leaves the ask open again`() = runTest {
+    val rig = Fixtures.rig()
+    val v = vm(rig)
+    watch(v)
+    rig.repo.refresh()
+    rig.seeded.reachable = false
+    v.answer(v.loaded().steady.rows.first { it.ask.id == "9MX4TB" }.ask, "Yes, tonight")
+    rig.repo.flushHeld()
+    v.until { it.unsent.isNotEmpty() }
+    rig.seeded.reachable = true
+    rig.seeded.rejectAsks += "9MX4TB"
+    rig.repo.refresh()
+    val after = v.until { u -> u.unsent.isEmpty() && u.steady.rows.first { it.ask.id == "9MX4TB" }.state == RowState.Open }
+    assertTrue(after.model.needsYou.any { it.id == "9MX4TB" })
+  }
+
+  @Test fun `discarding a queued answer from the item screen leaves the ask open`() = runTest {
+    val rig = Fixtures.rig()
+    val v = vm(rig)
+    watch(v)
+    rig.repo.refresh()
+    rig.seeded.reachable = false
+    v.answer(v.loaded().steady.rows.first { it.ask.id == "9MX4TB" }.ask, "Yes, tonight")
+    rig.repo.flushHeld()
+    v.until { it.unsent.isNotEmpty() }
+    ItemViewModel(rig.repo, "9MX4TB", Fixtures.fmt(), rig.clock).discardQueued()
+    val after = v.until { u -> u.unsent.isEmpty() && u.steady.rows.first { it.ask.id == "9MX4TB" }.state == RowState.Open }
+    assertTrue(after.model.needsYou.any { it.id == "9MX4TB" })
+  }
+
+  @Test fun `a run passes over an ask answered from the shade meanwhile`() = runTest {
+    val rig = Fixtures.rig()
+    val v = vm(rig)
+    watch(v)
+    rig.repo.refresh()
+    v.until { it.offer != null }
+    v.startRun(quick = false)
+    val first = v.until { it.run != null }.run!!.current!!
+    assertEquals("7HQ2KD", first.id)
+    rig.seeded.reachable = false
+    rig.repo.queueAnswer(first, dev.agync.agenthub.data.DecisionKind.Approve)
+    assertEquals("DS5REF", v.until { it.run?.current?.id == "DS5REF" }.run!!.current!!.id)
+  }
+
+  @Test fun `Later in a run puts the ask off on this phone and moves on`() = runTest {
+    val rig = Fixtures.rig()
+    val v = vm(rig)
+    watch(v)
+    rig.repo.refresh()
+    v.until { it.offer != null }
+    v.startRun(quick = false)
+    val first = v.until { it.run != null }.run!!.current!!
+    v.runLater(first, Fixtures.now.plusSeconds(3600))
+    assertEquals("DS5REF", v.until { it.run?.current?.id == "DS5REF" }.run!!.current!!.id)
+    assertTrue(rig.repo.state.value.snoozes.containsKey("7HQ2KD"))
   }
 
   /** Moves the clock a minute and waits for the screen to show it, so a rebuild that was going to happen has happened. */
@@ -165,8 +285,10 @@ class NowViewModelTest {
     return until { it.now == rig.clock.at }
   }
 
-  private suspend fun answered(v: NowViewModel): NowUi {
+  private suspend fun answered(v: NowViewModel, rig: Fixtures.Rig): NowUi {
     v.answer(v.loaded().steady.rows.first { it.ask.id == "9MX4TB" }.ask, "Yes, tonight")
+    v.until { u -> u.steady.rows.any { it.ask.id == "9MX4TB" && it.state is RowState.Holding } }
+    rig.repo.flushHeld()
     return v.until { u -> u.steady.rows.any { it.ask.id == "9MX4TB" && it.state is RowState.Answered } }
   }
 
@@ -175,7 +297,7 @@ class NowViewModelTest {
     val v = vm(rig)
     watch(v)
     rig.repo.refresh()
-    answered(v)
+    answered(v, rig)
     v.enteredNow()
     assertTrue(v.settle(rig).order().contains("9MX4TB"))
   }
@@ -185,7 +307,7 @@ class NowViewModelTest {
     val v = vm(rig)
     watch(v)
     rig.repo.refresh()
-    answered(v)
+    answered(v, rig)
     v.leftNow()
     v.enteredNow()
     assertTrue(v.until { u -> "9MX4TB" !in u.order() }.order().none { it == "9MX4TB" })
@@ -196,7 +318,7 @@ class NowViewModelTest {
     val v = vm(rig)
     watch(v)
     rig.repo.refresh()
-    answered(v)
+    answered(v, rig)
     v.refresh()
     assertTrue(v.settle(rig).order().contains("9MX4TB"))
     v.pullToRefresh()
@@ -211,8 +333,12 @@ class NowViewModelTest {
     val ask = v.loaded().steady.rows.first { it.ask.id == "9MX4TB" }.ask
     rig.seeded.reachable = false
     v.answer(ask, "Yes, tonight")
+    rig.repo.flushHeld()
     v.until { it.unsent.isNotEmpty() }
     v.show()
+    // The new order is built off the main thread: once a later tick is on screen, it has been applied.
+    val reordered = v.settle(rig)
+    assertEquals("an answer waiting to send keeps its row through a new order", RowState.Queued, reordered.steady.rows.first { it.ask.id == "9MX4TB" }.state)
     rig.seeded.reachable = true
     rig.repo.refresh()
     val after = v.until { u -> u.steady.rows.any { it.ask.id == "9MX4TB" && it.state is RowState.Answered } }
@@ -224,7 +350,7 @@ class NowViewModelTest {
     val v = vm(rig)
     val first = backgroundScope.launch(kotlinx.coroutines.Dispatchers.Unconfined) { v.ui.collect {} }
     rig.repo.refresh()
-    val before = answered(v)
+    val before = answered(v, rig)
     first.cancel()
     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { kotlinx.coroutines.delay(5_600) }
     watch(v)
@@ -241,7 +367,8 @@ class NowViewModelTest {
     val ask = v.loaded().steady.rows.first { it.ask.id == "9MX4TB" }.ask
     rig.seeded.rejectAsks += "9MX4TB"
     v.answer(ask, "Yes, tonight")
-    assertEquals(RowState.Open, v.until { true }.steady.rows.first { it.ask.id == "9MX4TB" }.state)
+    rig.repo.flushHeld()
+    assertEquals(RowState.Open, v.until { u -> u.steady.rows.first { it.ask.id == "9MX4TB" }.state == RowState.Open && "9MX4TB" !in rig.repo.state.value.sent }.steady.rows.first { it.ask.id == "9MX4TB" }.state)
     rig.seeded.rejectAsks -= "9MX4TB"
     rig.seeded.answer("9MX4TB", "Wait for the weekend")
     rig.repo.refresh()
@@ -271,6 +398,9 @@ class NowViewModelTest {
     rig.repo.refresh()
     v.answer(v.until { u -> u.model.needsYou.any { it.id == "9MX4TB" } }.model.needsYou.first { it.id == "9MX4TB" }, "Yes, tonight")
     assertTrue(v.until { u -> u.model.needsYou.none { it.id == "9MX4TB" } }.model.needsYou.none { it.id == "9MX4TB" })
+    rig.repo.flushHeld()
+    v.until { u -> u.model.needsYou.none { it.id == "9MX4TB" } && "9MX4TB" !in rig.repo.state.value.held }
+    kotlinx.coroutines.withTimeout(5_000) { while (rig.seeded.ask("9MX4TB").status != AskStatus.Answered) kotlinx.coroutines.yield() }
   }
 
   @Test fun `answering offline queues and tells the person`() = runTest {
@@ -279,12 +409,13 @@ class NowViewModelTest {
     watch(v)
     rig.repo.refresh()
     rig.seeded.reachable = false
-    val events = mutableListOf<NowEvent>()
-    val job = backgroundScope.launch(kotlinx.coroutines.Dispatchers.Unconfined) { v.events.collect { events += it } }
+    val events = java.util.concurrent.CopyOnWriteArrayList<NowEvent>()
+    backgroundScope.launch(kotlinx.coroutines.Dispatchers.Unconfined) { v.events.collect { events += it } }
     v.answer(v.until { u -> u.model.needsYou.any { it.id == "9MX4TB" } }.model.needsYou.first { it.id == "9MX4TB" }, "Yes, tonight")
-    job.cancel()
-    assertTrue(events.single() is NowEvent.Queued)
+    rig.repo.flushHeld()
     assertEquals(1, v.until { it.unsent.isNotEmpty() }.unsent.size)
+    kotlinx.coroutines.withTimeout(5_000) { while (events.none { it is NowEvent.Queued }) kotlinx.coroutines.yield() }
+    assertEquals(NowEvent.Held("9MX4TB", "Sent to nightly: Yes, tonight"), events.first())
   }
 
   @Test fun `the filter narrows the list`() = runTest {
