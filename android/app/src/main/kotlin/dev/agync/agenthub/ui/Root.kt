@@ -460,7 +460,9 @@ private fun RouteContent(
       SettingsScreen(
         reg.hubs, reg.currentId, state.lastVia, emptyMap(), prefs, container.vault.projects(repo.hub.id),
         SettingsActions(
-          onBack = { nav.pop() }, onPairAnother = onPair, onSelectHub = { container.registry.select(it.id) }, onAlertHow = { platform.setStayConnected(!prefs.stayConnected); container.prefs.update { it.copy(stayConnected = !it.stayConnected) } },
+          onBack = { nav.pop() }, onPairAnother = onPair, onSelectHub = { container.registry.select(it.id) },
+          // The service reads the setting, so it is written first.
+          onStayConnected = { v -> container.prefs.update { it.copy(stayConnected = v) }; platform.setStayConnected(v) },
           onAlertKinds = platform::openNotificationSettings, onFingerprint = { v -> container.prefs.update { it.copy(fingerprintBeforeApproving = v) } },
           onHideLock = { v -> container.prefs.update { it.copy(hideOnLockScreen = v) } }, onForget = { container.vault.forget(repo.hub.id, it) },
           onTheme = { container.prefs.update { it.copy(theme = when (it.theme) { "system" -> "light"; "light" -> "dark"; else -> "system" }) } },

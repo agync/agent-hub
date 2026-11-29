@@ -40,7 +40,10 @@ class FakePlatform(var fingerprintOk: Boolean = true) : Platform {
 
   override suspend fun confirmWithFingerprint(reason: String): Boolean { fingerprintAsked += reason; return fingerprintOk }
 
-  override fun setStayConnected(stay: Boolean) { this.stay = stay }
+  /** Runs as the app asks the platform to follow the setting: where the real one reads what is stored. */
+  var onStayConnected: () -> Unit = {}
+
+  override fun setStayConnected(stay: Boolean) { this.stay = stay; onStayConnected() }
 
   /** What the microphone prompt answers, and how many times it was shown. */
   var micAnswer = true
