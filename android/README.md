@@ -45,6 +45,20 @@ leaves the screen, and sent on the next start if the app was closed inside the w
 is claimed for sending once; a send cut short by the process dying is sent again on the next start,
 and the hub's idempotency key makes that second send a no-op.
 
+## Updates
+
+"Since you looked" is a digest, not a stream. Now shows one line, "11 updates in 3 projects", and
+Open digest opens a screen with one line per project: a count and a summary of the newest finished
+and published items by name. A line opens to its updates, and the check marks the project seen.
+Nothing there is an ask. The grouping, the summary and the held order are `model/Digest.kt`, unit
+tested without a screen. It is built from the snapshot Now already refetches: there is no new
+route and no polling.
+
+Seen is a cursor per project, kept on the phone and moved at once. `HubRepository.markSeen` holds
+the hub's `feed/seen` call for the same 5 seconds as an answer, so Undo puts the cursor back and the
+hub never hears of it; a call the hub cannot take yet is kept in the store and sent on a later
+refresh. Opening a project's feed moves its cursor too.
+
 ## Signing
 
 The release key never lives in this repository. `keystore.properties` holds `storeFile`,

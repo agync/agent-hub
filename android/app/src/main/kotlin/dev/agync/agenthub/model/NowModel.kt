@@ -4,7 +4,7 @@ import dev.agync.agenthub.data.HubState
 import dev.agync.agenthub.data.QueuedDecision
 import java.time.Instant
 
-enum class NowFilter { All, NeedsYou, Since, WaitingToSend }
+enum class NowFilter { All, NeedsYou, WaitingToSend }
 
 /** A run of text in the lede: the first part is plain, the rest line is muted. */
 data class Span(val text: String, val bold: Boolean = false, val muted: Boolean = false)
@@ -16,12 +16,11 @@ data class NowModel(
   val needsYou: List<Ask>,
   val canWait: List<Ask>,
   val waitingToSend: List<QueuedRow>,
-  val since: List<FeedEvent>,
   val live: List<SessionSummary>,
   val answeredToday: List<FeedEvent>,
 ) {
   val badge: Int get() = needsYou.size
-  val allCount: Int get() = needsYou.size + canWait.size + since.size
+  val allCount: Int get() = needsYou.size + canWait.size
 }
 
 object NowBuilder {
@@ -36,18 +35,15 @@ object NowBuilder {
     val toSend =
       state.outbox.filter { !it.refused }.sortedByDescending { it.queuedAtEpochMilli }
         .map { q -> QueuedRow(snap?.asks?.firstOrNull { it.id == q.askId }, q) }
-    val seen = state.seenAt
-    val since = snap?.recent.orEmpty().filter { seen == null || it.at.isAfter(seen) }.sortedByDescending { it.at }
     val live = snap?.live.orEmpty().filter { it.state == SessionState.Live }
     val answered = snap?.answeredToday.orEmpty().sortedByDescending { it.at }
-    return NowModel(needs, wait, toSend, since, live, answered)
+    return NowModel(needs, wait, toSend, live, answered)
   }
 
   fun filterLabel(f: NowFilter) =
     when (f) {
       NowFilter.All -> "All"
       NowFilter.NeedsYou -> "Needs you"
-      NowFilter.Since -> "Since you looked"
       NowFilter.WaitingToSend -> "Waiting to send"
     }
 

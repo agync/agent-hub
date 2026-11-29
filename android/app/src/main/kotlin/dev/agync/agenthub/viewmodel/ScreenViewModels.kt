@@ -34,7 +34,11 @@ class ProjectViewModel(val repo: HubRepository, val project: String) : ViewModel
   val feed =
     Loader(viewModelScope, repo) {
       feed(project).also { events ->
-        events.maxByOrNull { it.at }?.let { newest -> try { markFeedSeen(project, newest.id) } catch (_: HubException.NotAllowed) { } catch (_: HubException.Unreachable) { } }
+        events.maxByOrNull { it.at }?.let { newest ->
+          val told = try { markFeedSeen(project, newest.id); true } catch (_: HubException.NotAllowed) { true } catch (_: HubException.Unreachable) { false }
+          // Reading the feed is seeing what is new in it: the digest's line for the project follows.
+          repo.feedOpened(project, newest.at, newest.id, told)
+        }
       }
     }
   val sessions = Loader(viewModelScope, repo) { sessions(project) }

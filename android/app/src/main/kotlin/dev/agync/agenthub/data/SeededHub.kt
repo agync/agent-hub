@@ -117,6 +117,13 @@ class SeededHub(
     FeedEvent("E5", EventKind.Finished, "upgrade-dns", "finished: Pi-hole moved to the new node", "claude", "laptop", ago(197), "home-lab"),
     FeedEvent("E6", EventKind.Captured, "You", "captured: Try Longhorn for the media volume", at = ago(330), project = "home-lab"),
     FeedEvent("E7", EventKind.Published, "docs-sweep", "published Docs sweep report", "opencode", "desktop", ago(80), "docs-site"),
+    FeedEvent("E8", EventKind.Published, "feat-invoices", "published release notes v2", "claude", "laptop", ago(4), "billing-svc"),
+    FeedEvent("E9", EventKind.Finished, "feat-invoices", "finished: tests green on staging", "claude", "laptop", ago(11), "billing-svc"),
+    FeedEvent("E10", EventKind.Noted, "feat-invoices", "noted: migration 0042 is additive", "claude", "laptop", ago(32), "billing-svc"),
+    FeedEvent("E11", EventKind.Started, "feat-invoices/tests", "started session feat-invoices/tests", "claude", "laptop", ago(40), "billing-svc"),
+    FeedEvent("E12", EventKind.Noted, "fix-rounding", "noted: rounding fixed for tax lines", "claude", "laptop", ago(120), "billing-svc"),
+    FeedEvent("E14", EventKind.Finished, "fix-rounding", "finished: lint clean", "claude", "laptop", ago(150), "billing-svc"),
+    FeedEvent("E13", EventKind.Published, "docs-sweep", "published API reference draft", "opencode", "desktop", ago(95), "docs-site"),
   )
 
   private fun session(
@@ -185,7 +192,7 @@ class SeededHub(
       info = infoNow(),
       asOf = clock.instant(),
       asks = asks.toList(),
-      recent = feed.filter { it.kind != EventKind.Asked && it.kind != EventKind.Started }.take(5),
+      recent = feed.filter { it.kind != EventKind.Asked && it.kind != EventKind.Started }.take(12),
       live = live,
       answeredToday = answered.toList(),
     )
@@ -369,8 +376,6 @@ class SeededHub(
     gate()
     return brain[session to path]?.let { BrainEntry(path, "key", it.length.toLong(), it) }
   }
-
-  override suspend fun markSeen() = gate()
 
   /** The newest event each project's feed was marked seen up to. */
   val feedSeen = mutableMapOf<String, String>()

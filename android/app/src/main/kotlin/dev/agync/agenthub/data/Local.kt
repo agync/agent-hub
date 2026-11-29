@@ -75,6 +75,13 @@ data class HeldDecision(val decision: QueuedDecision, val label: String, val unt
 @Serializable
 data class Snoozes(val untilEpochMilli: Map<String, Long> = emptyMap())
 
+/**
+ * What this phone has marked seen: a cursor per project, when it last marked something, and the cursors the hub
+ * has yet to be told ([owed], project to the newest event marked).
+ */
+@Serializable
+data class SeenStore(val cursorEpochMilli: Map<String, Long> = emptyMap(), val markedAtEpochMilli: Long = 0, val owed: Map<String, String> = emptyMap())
+
 @Serializable
 data class DevicePrefs(
   val stayConnected: Boolean = true,

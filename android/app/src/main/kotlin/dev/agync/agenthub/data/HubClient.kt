@@ -124,9 +124,6 @@ interface HubClient {
 
   suspend fun captureIdea(project: String, text: String, link: String?)
 
-  /** Marks the project's feed as seen up to now. */
-  suspend fun markSeen()
-
   /** Moves the hub's cursor for a project's feed up to [eventId]. It never moves back. */
   suspend fun markFeedSeen(project: String, eventId: String)
 }
