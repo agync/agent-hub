@@ -4,6 +4,17 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.25.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.24.0...agent-hub-v1.25.0) (2026-11-29)
+
+
+### Features
+
+* **android:** pair and dial hubs over Wire v2 ([10ded20](https://github.com/agync/agent-hub/commit/10ded2023f922a3bef3026e63e46bc9b025dc01e))
+* **android:** read Tendril's refusal while waiting for confirm ([6427ea6](https://github.com/agync/agent-hub/commit/6427ea69903b6aad504d18103fb7199d2d288289))
+* **phones:** serve Wire v2 and iroh://v2 next to Wire v1 ([6abfe56](https://github.com/agync/agent-hub/commit/6abfe56cea9767c761e40548181692e5556d8a68))
+* **phones:** stop publishing the hub's address to Pkarr ([3bee5b5](https://github.com/agync/agent-hub/commit/3bee5b55adc6d94ff0d7a84d77e26352ee7ef653))
+* **phones:** tell a refused phone, and stay up to say it ([95aea93](https://github.com/agync/agent-hub/commit/95aea93f4fe5481475f7dad2b0b93dcc0828b2a3))
+
 ## [1.24.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.23.0...agent-hub-v1.24.0) (2026-11-29)
 
 
