@@ -26,10 +26,15 @@ class HttpProblem(val status: Int, val code: String?, val reason: String?, val d
  * REST over a Tendril session: HTTP/2 with prior knowledge on a byte pipe, no credentials (the
  * Tendril peer is the credential). Opens sessions on demand, tells an unpairing from an
  * unreachable hub, and keeps no route logic: Tendril picks the route when the session opens.
+ *
+ * A transport made with [awaitingConfirm] belongs to a phone the operator has not confirmed yet. A close
+ * with the revoked code but no refusal says nothing about it, so only the host's authenticated
+ * refusal reads as an unpairing there.
  */
 class HubTransport(
   private val firstReadMillis: Long = 12_000,
   private val idleMillis: Long = 8_000,
+  private val awaitingConfirm: Boolean = false,
   connectPipe: () -> TendrilPipe,
 ) {
   /** When the hub last answered, on the monotonic clock. A session idle for longer than [idleMillis] is replaced, not trusted. */
@@ -47,10 +52,11 @@ class HubTransport(
     object : SessionWatch {
       override fun ended(reason: EndReason, sawData: Boolean) {
         when {
-          reason == EndReason.Revoked -> unpaired = true
+          reason == EndReason.RefusedRevoked -> unpaired = true
+          reason == EndReason.Revoked && !awaitingConfirm -> unpaired = true
           sawData -> emptySessions.set(0)
-          // Tendril 0.1 sends no close frame to a revoked peer: its session just ends. Three in a
-          // row on a hub we hold as active read as an unpairing.
+          // A host that revokes silently, or whose refusal notice has lapsed or was rate limited,
+          // just ends the session. Three in a row on a hub we hold as active read as an unpairing.
           heldActive && emptySessions.incrementAndGet() >= EMPTY_LIMIT -> unpaired = true
         }
       }

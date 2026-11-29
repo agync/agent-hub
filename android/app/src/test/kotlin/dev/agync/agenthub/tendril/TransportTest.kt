@@ -209,6 +209,28 @@ class TransportTest {
 
   private var revoked = false
 
+  @Test fun `a paired phone is unpaired by the hub's own revoked close and by a revoked refusal, not by a pending one`() {
+    fun unpairedBy(event: String, awaitingConfirm: Boolean = false): Boolean {
+      val closing = object : TendrilPipe {
+        override fun send(bytes: ByteArray) = Unit
+        override fun poll(timeoutMillis: Long) = event
+        override fun close() = Unit
+      }
+      val t = HubTransport(awaitingConfirm = awaitingConfirm) { closing }
+      try {
+        runCatching { runBlocking { t.call("GET", "/api/v1/devices/me") } }
+        return t.unpaired
+      } finally {
+        t.close()
+      }
+    }
+    assertTrue(unpairedBy("""{"event":"closed","code":4001,"reason":"unpaired"}"""))
+    assertTrue(unpairedBy("""{"event":"closed","code":4001,"refusal":"revoked"}"""))
+    assertFalse(unpairedBy("""{"event":"closed","code":4004,"refusal":"pending"}"""))
+    assertFalse(unpairedBy("""{"event":"closed","code":4001,"reason":"unpaired"}""", awaitingConfirm = true))
+    assertTrue(unpairedBy("""{"event":"closed","code":4001,"refusal":"revoked"}""", awaitingConfirm = true))
+  }
+
   @Test fun `artifacts are listed by project because the all-artifacts route needs a session`() = runBlocking {
     respond = { req ->
       when (req.url.encodedPath) {

@@ -104,12 +104,40 @@ class AttemptDirs(private val create: () -> String, private val delete: (String)
   }
 }
 
+/**
+ * Asks the hub where this phone stands, over one client kept for the whole wait. The host's refusal
+ * says what the operator decided: a revoked one is a decline. A pending one, a plain close and a
+ * session that does not open all leave the phone waiting.
+ */
+class WaitProbe(connectPipe: () -> TendrilPipe) {
+  private val transport = HubTransport(awaitingConfirm = true, connectPipe = connectPipe)
+
+  fun standing(): Standing =
+    try {
+      when (kotlinx.coroutines.runBlocking { transport.json("GET", "/api/v1/devices/me") }.obj()?.str("state")) {
+        "active" -> Standing.Active
+        // The hub dropped the pending row: the operator refused this phone.
+        "revoked", "refused" -> Standing.Refused
+        else -> Standing.Pending
+      }
+    } catch (_: dev.agync.agenthub.data.HubException.Unpaired) {
+      Standing.Refused
+    } catch (e: Exception) {
+      // Not reachable yet: the caller backs off and asks again, over a fresh session.
+      android.util.Log.w("AgentHub", "waiting for the hub to confirm: ${e.message}")
+      transport.http.connectionPool.evictAll()
+      Standing.Pending
+    }
+
+  fun close() = transport.close()
+}
+
 class EndpointOps(private val store: EndpointStore, owned: (String) -> Boolean = { false }) : TendrilOps {
   private val dirs = AttemptDirs({ store.fresh().first }, store::delete, owned)
 
   override val stateDir: String? get() = dirs.current
 
-  private fun begin(): TendrilEndpoint = store.open(dirs.begin())
+  private fun begin(): TendrilEndpoint { closeProbe(); return store.open(dirs.begin()) }
 
   private fun endpoint(): TendrilEndpoint = store.open(dirs.current ?: error("no pairing in progress"))
 
@@ -125,13 +153,13 @@ class EndpointOps(private val store: EndpointStore, owned: (String) -> Boolean =
   override fun setPeerRoutes(peerId: String, routes: List<String>) = endpoint().setPeerRoutes(peerId, routes)
 
   /** One client for the whole wait, so each poll does not open a session of its own. */
-  private var probe: HubTransport? = null
+  private var probe: WaitProbe? = null
 
   @Synchronized
-  private fun probeFor(hostId: String): HubTransport =
+  private fun probeFor(hostId: String): WaitProbe =
     probe ?: run {
       val ep = store.open(dirs.current ?: error("no pairing in progress"))
-      HubTransport { SessionPipe(ep.connect(targetHostId = hostId)) }.also { probe = it }
+      WaitProbe { SessionPipe(ep.connect(targetHostId = hostId)) }.also { probe = it }
     }
 
   @Synchronized
@@ -142,22 +170,7 @@ class EndpointOps(private val store: EndpointStore, owned: (String) -> Boolean =
 
   override fun standing(hostId: String): Standing {
     if (dirs.current == null) return Standing.Pending
-    val transport = probeFor(hostId)
-    return try {
-      when (kotlinx.coroutines.runBlocking { transport.json("GET", "/api/v1/devices/me") }.obj()?.str("state")) {
-        "active" -> Standing.Active
-        // The hub dropped the pending row: the operator refused this phone.
-        "revoked", "refused" -> Standing.Refused
-        else -> Standing.Pending
-      }
-    } catch (_: dev.agync.agenthub.data.HubException.Unpaired) {
-      Standing.Refused
-    } catch (e: Exception) {
-      // Not reachable yet: the caller backs off and asks again, over a fresh session.
-      android.util.Log.w("AgentHub", "waiting for the hub to confirm: ${e.message}")
-      transport.http.connectionPool.evictAll()
-      Standing.Pending
-    }
+    return probeFor(hostId).standing()
   }
 
   override fun adopt() { closeProbe(); dirs.adopt() }

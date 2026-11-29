@@ -1,6 +1,8 @@
 package dev.agync.agenthub.tendril
 
+import dev.tendril.TendrilRefusedException
 import dev.tendril.TendrilSession
+import dev.tendril.closedEventRefusal
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
@@ -10,6 +12,7 @@ import java.net.SocketAddress
 import java.util.Base64
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.SocketFactory
 import org.json.JSONObject
 
@@ -32,8 +35,12 @@ class SessionPipe(private val session: TendrilSession) : TendrilPipe {
   override fun close() = session.close()
 }
 
-/** Why a session ended, as far as Tendril says. */
-enum class EndReason { Closed, Revoked, Eof }
+/**
+ * Why a session ended, as far as Tendril says. [RefusedPending] and [RefusedRevoked] are the host's
+ * authenticated refusals of a phone it knows: not confirmed yet, and unpaired. [Revoked] is a close
+ * with the revoked code and no refusal, which is the hub's own.
+ */
+enum class EndReason { Closed, Revoked, RefusedPending, RefusedRevoked, Eof }
 
 /** What the app learns about the sessions it opens: how they end, and whether anything ever came back. */
 interface SessionWatch {
@@ -55,13 +62,14 @@ class PipeSocket(private val connectPipe: () -> TendrilPipe, private val watch: 
   @Volatile private var sawData = false
   @Volatile private var timeoutMillis = 0
   @Volatile private var reader: Thread? = null
+  private val reported = AtomicBoolean()
 
   override fun connect(endpoint: SocketAddress?) = connect(endpoint, 0)
 
   override fun connect(endpoint: SocketAddress?, timeout: Int) {
     // Tendril reports a session that cannot open or has died as an IllegalStateException; OkHttp copes
     // with IOException only, and an unchecked one ends its thread and the app with it.
-    val opened = try { connectPipe() } catch (e: RuntimeException) { throw IOException(e.message, e) }
+    val opened = try { connectPipe() } catch (e: RuntimeException) { throw IOException(e.message, e).also { refused(e) } }
     pipe = opened
     // OkHttp may cancel the call while the session is still opening. The session that arrives after that is nobody's: close it.
     if (closed) {
@@ -84,7 +92,7 @@ class PipeSocket(private val connectPipe: () -> TendrilPipe, private val watch: 
             inbox.put(Base64.getUrlDecoder().decode(json.getString("data_b64")))
           }
           json.optString("event") == "closed" -> {
-            reason = if (json.optInt("code") == REVOKED) EndReason.Revoked else EndReason.Closed
+            reason = closeReason(text, json.optInt("code"))
             break
           }
           json.optString("status") == "eof" -> break
@@ -93,9 +101,27 @@ class PipeSocket(private val connectPipe: () -> TendrilPipe, private val watch: 
     } catch (_: Exception) {
       // A failed poll ends the session like an EOF does.
     } finally {
-      if (!closed) watch.ended(reason, sawData)
+      if (!closed) report(reason)
       inputDone = true
       inbox.put(eof)
+    }
+  }
+
+  /** Tells the watch once how this session ended. */
+  private fun report(reason: EndReason) {
+    if (reported.compareAndSet(false, true)) watch.ended(reason, sawData)
+  }
+
+  /**
+   * A refused session opens and then fails the next call with the refusal, and OkHttp may close
+   * the socket on that failure before the close event is polled. The refusal is reported from here.
+   */
+  private fun refused(e: RuntimeException) {
+    val reason = (e as? TendrilRefusedException)?.reason ?: return
+    when (reason) {
+      TendrilRefusedException.Reason.REVOKED -> report(EndReason.RefusedRevoked)
+      TendrilRefusedException.Reason.PENDING -> report(EndReason.RefusedPending)
+      else -> Unit
     }
   }
 
@@ -139,7 +165,7 @@ class PipeSocket(private val connectPipe: () -> TendrilPipe, private val watch: 
         var at = off
         while (at < off + len) {
           val n = minOf(MAX_CHUNK, off + len - at)
-          try { p.send(buffer.copyOfRange(at, at + n)) } catch (e: RuntimeException) { throw IOException(e.message, e) }
+          try { p.send(buffer.copyOfRange(at, at + n)) } catch (e: RuntimeException) { throw IOException(e.message, e).also { refused(e) } }
           at += n
         }
       }
@@ -183,6 +209,14 @@ class PipeSocket(private val connectPipe: () -> TendrilPipe, private val watch: 
     const val MAX_CHUNK = 16384
     const val REVOKED = 4001
     private const val POLL_MILLIS = 1000L
+
+    /** What a `closed` event says about why the session ended. */
+    fun closeReason(eventJson: String, code: Int): EndReason =
+      when (closedEventRefusal(eventJson)?.reason) {
+        TendrilRefusedException.Reason.REVOKED -> EndReason.RefusedRevoked
+        TendrilRefusedException.Reason.PENDING -> EndReason.RefusedPending
+        else -> if (code == REVOKED) EndReason.Revoked else EndReason.Closed
+      }
   }
 }
 
