@@ -569,9 +569,9 @@ REST alike.
 
 ## Kind families
 
-Event kinds are a closed set of twelve design families (`signal`, `finished`,
+Event kinds are a closed set of thirteen design families (`signal`, `finished`,
 `question`, `answer`, `approval`, `artifact`, `session`, `idea`, `anchor`,
-`score`, `comment`, `page`) plus `system`. Sub-actions ride in the payload, so an artifact has an
+`score`, `comment`, `page`, `follow_up`) plus `system`. Sub-actions ride in the payload, so an artifact has an
 action of `published` or `updated` and a session has `started`, `ended`,
 `forked`, or `ended`. An `anchor` and a `score` are ordinary
 session events: they page, search, subscribe and prune with the session. An

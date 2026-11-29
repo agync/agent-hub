@@ -4,6 +4,20 @@ This log tracks the evolution of the knowledge base: page additions,
 deprecations, and structural refactors. It is deliberately decoupled from
 software release notes and the repository changelog.
 
+## 2026-11-29
+
+### Follow up on an answered ask
+
+* **Add**: [ADR 0042](/adr/0042-follow-ups-steer-an-answered-ask.md) records
+  the follow-up model: a `follow_up` event on the ask's thread, allowed on any
+  answered or decided ask until its session is pruned, many per ask with the
+  newest winning, and Delivered as best effort.
+* **Update**: [REST API](/reference/rest-api.md) adds
+  `POST /api/v1/inbox/:id/follow-up` and `GET /api/v1/inbox/:id`, both open to
+  a phone, and a Follow-ups section with the rules and the problems.
+* **Update**: [Data model](/architecture/data-model.md) and
+  [MCP tools](/reference/mcp-tools.md) list `follow_up` among the event kinds.
+
 ## 2026-11-28
 
 ### An HTML artifact takes the stage width

@@ -1,4 +1,5 @@
-//! The home summary, the inbox listing, and answering a question.
+//! The home summary, the inbox listing, answering a question, and following
+//! up on an answer.
 
 use axum::Json;
 use axum::extract::State;
@@ -242,6 +243,63 @@ pub async fn answer(
         state.config.events_per_project.per_project,
         &principal.writer(None),
         &question_id,
+        &payload.body,
+        payload.idempotency_key.as_deref(),
+    )
+    .await
+    .map_err(|err| Problem::from_error(&err))?;
+
+    state.notify();
+    Ok(Json(AnswerResult { event_id }))
+}
+
+/// `GET /api/v1/inbox/{event_id}`
+///
+/// A valid bearer token is required. One entry with its answer or decision,
+/// however long ago it was resolved, so an old answered ask can still be
+/// opened. An event with no inbox entry is a 404.
+pub async fn item(
+    State(state): State<AppState>,
+    ProblemPath(event_id): ProblemPath<String>,
+    headers: HeaderMap,
+) -> std::result::Result<Json<InboxItem>, Problem> {
+    crate::http::auth::admin(&state, bearer_token(&headers).as_deref())?;
+
+    state.settle_before_read().await;
+    inbox_store::get(&state.db, &event_id)
+        .await
+        .map_err(|err| Problem::from_error(&err))?
+        .map(Json)
+        .ok_or_else(|| {
+            Problem::from_error(&Error::NotFound(format!(
+                "event {event_id} has no inbox entry"
+            )))
+        })
+}
+
+/// `POST /api/v1/inbox/{event_id}/follow-up`
+///
+/// A valid bearer token is required. Appends a follow-up to an answered
+/// question or a decided approval, recorded under the token's principal. An
+/// open ask, or one asked in a session that has been pruned, is a conflict; an
+/// event that is not a question or an approval is a 400. The body reuses the
+/// answer's shape: `body` and an optional `idempotency_key`.
+pub async fn follow_up(
+    State(state): State<AppState>,
+    ProblemPath(event_id): ProblemPath<String>,
+    headers: HeaderMap,
+    body: std::result::Result<Json<AnswerBody>, JsonRejection>,
+) -> std::result::Result<Json<AnswerResult>, Problem> {
+    let principal = crate::http::auth::admin(&state, bearer_token(&headers).as_deref())?;
+
+    let payload = json_body(body, "follow-up body must be JSON with a body field")?;
+
+    state.settle_before_read().await;
+    let event_id = question_store::follow_up(
+        &state.db,
+        state.config.events_per_project.per_project,
+        &principal.writer(None),
+        &event_id,
         &payload.body,
         payload.idempotency_key.as_deref(),
     )

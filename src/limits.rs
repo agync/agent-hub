@@ -390,6 +390,18 @@ pub fn check_decision_note(note: &str) -> Result<()> {
     Ok(())
 }
 
+/// Reject a follow-up over [`DECISION_NOTE_CHARS_MAX`] characters. A
+/// follow-up steers an answer or a decision, so it is held to the length of
+/// the note a decision carries.
+pub fn check_follow_up(body: &str) -> Result<()> {
+    if body.chars().count() > DECISION_NOTE_CHARS_MAX {
+        return Err(Error::PayloadTooLarge(format!(
+            "follow-up exceeds {DECISION_NOTE_CHARS_MAX} characters limit={DECISION_NOTE_CHARS_MAX}"
+        )));
+    }
+    Ok(())
+}
+
 /// The suggested answers of a question, trimmed, or the reason they are
 /// refused.
 ///

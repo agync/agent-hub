@@ -1,12 +1,12 @@
 //! What a request over a phone's session may reach, and as whom.
 //!
 //! A confirmed phone is the operator, as the PWA is, for what the app needs:
-//! it reads, answers, approves, prunes and approves joining machines. The
-//! routes it may call are an allow-list ([`ALLOWED`]); every other route is
-//! refused by the route the request matched, before a handler runs, and a
-//! route added later is refused until someone adds it here. A handler the
-//! phone reaches resolves the caller as the operator on that phone
-//! ([`crate::principal::as_phone`]).
+//! it reads, answers, approves, follows up, prunes and approves joining
+//! machines. The routes it may call are an allow-list ([`ALLOWED`]); every
+//! other route is refused by the route the request matched, before a handler
+//! runs, and a route added later is refused until someone adds it here. A
+//! handler the phone reaches resolves the caller as the operator on that
+//! phone ([`crate::principal::as_phone`]).
 //!
 //! [`REFUSED`] names the routes refused on purpose, so the test that walks
 //! every route can tell a decision from an oversight. Among them are the
@@ -51,7 +51,9 @@ pub const ALLOWED: &[(&str, &str)] = &[
     ("GET", "/api/v1/resolve/{id}"),
     ("GET", "/id/{id}"),
     ("GET", "/api/v1/inbox"),
+    ("GET", "/api/v1/inbox/{event_id}"),
     ("POST", "/api/v1/inbox/read-all"),
+    ("POST", "/api/v1/inbox/{event_id}/follow-up"),
     ("POST", "/api/v1/inbox/{event_id}/read"),
     ("POST", "/api/v1/inbox/{event_id}/unread"),
     ("POST", "/api/v1/questions/{id}/answer"),

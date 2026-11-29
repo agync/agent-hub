@@ -35,7 +35,7 @@ inbox, which is global.
 | Table | Holds |
 |---|---|
 | `projects` | Slug id, display name, an optional owning member (a personal space is a project a member owns), creation time, confidential status, lifecycle status (`active` or `deleting`), the artifact password policy, reserved retention hints, and a JSON settings column for what comes later. |
-| `events` | The feed: time-ordered, append-only, addressable. Kind, the author record (below), a one-line summary, a JSON payload, an action flag, a thread link for question and answer, and the session the write happened during when one was open. |
+| `events` | The feed: time-ordered, append-only, addressable. Kind, the author record (below), a one-line summary, a JSON payload, an action flag, a thread link for question, answer and follow-up, and the session the write happened during when one was open. |
 | `artifacts` | Artifact metadata. Title, description, version label, kind (HTML or markdown), current version, timestamps, the encryption envelope when the artifact is protected, the blob path, the author record, and the optional session id recording author lineage. |
 | `artifact_versions` | One immutable row per artifact version: the same display metadata plus the per-version envelope, size, blob path, and timestamp, so any version stays addressable. |
 | `comments` | Discussion on artifacts: the author record, body, an optional point or quote anchor with its version, resolution state, and a delete-token hash. |
@@ -57,9 +57,9 @@ The event id is a time-ordered ULID, which makes feed paging and addressable
 lookups cheap. Indexes support paging a project feed newest first and
 ordering the inbox by action and time. The `events` table carries a JSON
 payload, so structured detail rides along without a second schema. The event
-kind is a closed set of the twelve design families (`signal`, `finished`,
+kind is a closed set of the thirteen design families (`signal`, `finished`,
 `question`, `answer`, `approval`, `artifact`, `session`, `idea`, `anchor`,
-`score`, `comment`, `page`) plus `system`;
+`score`, `comment`, `page`, `follow_up`) plus `system`;
 sub-actions such as an artifact publish or update ride in the payload.
 An `anchor` payload carries `phase`, `summary`, `next_steps` and the optional
 `source_ids` it rests on, with the server-set actor as its owner. A `score`
@@ -68,6 +68,9 @@ to 5, and a `rationale`. Both are session-scoped ordinary events: they page,
 search, subscribe and prune with the session.
 A question's payload carries its optional `body`, `context` and suggested
 answer `options`, so a question needs no table of its own.
+A `follow_up` sits on the thread of the question or approval it steers, after
+its answer. Its payload carries the human's `body`, the `answer_event_id` it
+steers and a `quote` of the ask and the answer. It has no inbox row.
 
 An event also names the session it was written during, indexed, so a session
 detail screen counts what the session produced without reading a payload. The

@@ -50,6 +50,8 @@ GET    /api/v1/projects/:id/artifacts
 GET    /api/v1/projects/:id/kb/...      the routes in Knowledge base pages
 
 GET    /api/v1/inbox?status=&project=&limit=&unread_only=
+GET    /api/v1/inbox/:id
+POST   /api/v1/inbox/:id/follow-up
 POST   /api/v1/inbox/:id/read
 POST   /api/v1/inbox/:id/unread
 POST   /api/v1/inbox/read-all
@@ -371,8 +373,8 @@ other is `403`. `check_string` is present on one device at most, the newest pend
 one, and only for such a request.
 
 Over a phone's session the REST API answers as it does for the admin token,
-with no token sent, for an allow-list of routes: Now, the inbox and its
-answers and decisions, enrolment approve and refuse, projects and their feeds
+with no token sent, for an allow-list of routes: Now, the inbox, its items,
+answers, decisions and follow-ups, enrolment approve and refuse, projects and their feeds
 and artifacts, ideas, sessions with their brains and end, artifacts (reads,
 `raw`, `live`, versions, comments, the frame page), members and grants (reads),
 storage and prune with its undo, search, resolve, the event stream and
@@ -436,6 +438,8 @@ from a proxy, and a number that cannot be measured is absent rather than zero.
 | `GET /api/v1/sessions/:id/brain/entry?path=` | one entry's `path`, `type` (`key` or `file`), `size_bytes`, `content` as text, and `written_at` (null when unrecorded). Refuses directory paths with 409 and non-UTF-8 bytes with 422 |
 | `GET /api/v1/search` | `count`, the hits on this page before grouping, `truncated` when the limit cut the result, `took_ms` around the store call, `backend` (the recall backend that served the page), and `groups[]` each with its own `count`; every hit carries its `project_display_name` beside `project_id`, and by family: `event_kind` and `actor` on a feed hit, `version` and `size_bytes` (the current version's) on an artifact hit, `session_name` and `session_status` on a session brain hit. They are read after the ranked fetch, one query per family on the page, and never change the order. The human's search leaves out `comment` and `page` feed events before it ranks and counts. `mode=semantic` asks for semantic recall; when no embedding model is configured the hub falls back to the lexical index and reports `fts-fallback` |
 | `GET /api/v1/inbox` | `items[]`, each with `event_id`, `project_id` and its `project_display_name` (null for an id no project row carries), `kind`, `actor`, `summary`, `payload`, `status`, `created_at` and `updated_at`; `session_id`, the session the item was posted in, when one was in scope; a decided approval also carries `decision` (`decision`, `approved` or `declined`; `note`, null when none was left; `actor`; `event_id`, the answer that records it; `decided_at`); a resolved question carries `answer` (`body`, what was written in reply; `actor`; `event_id`, the answer that records it; `answered_at`) |
+| `GET /api/v1/inbox/:id` | one entry shaped as in the listing, however long ago it was resolved, so an old answered ask can still be opened; an event with no inbox entry, a follow-up among them, is a `404` |
+| `POST /api/v1/inbox/:id/follow-up` | takes `body` and an optional `idempotency_key`; answers with `event_id`, the `follow_up` event appended to the ask's thread. See [Follow-ups](#follow-ups) |
 | `POST /api/v1/approvals/:id/decision` | takes `decision` (`approve` or `decline`), an optional `note` and an optional `idempotency_key`; answers with `event_id`, the answer appended to the approval's thread, whose payload holds `body`, `decision` and, when one was left, `note` |
 | `POST /api/v1/inbox/:id/read` and `.../unread` | `event_id`, the `status` the entry carries now, and `changed`, false when the entry was already there or carries no read state |
 | `POST /api/v1/inbox/read-all` | `marked`, how many entries moved |
@@ -483,6 +487,25 @@ nothing. The note is stored on the decision's feed event as `payload.note`,
 beside the one-line `payload.body` that reads "Declined: ..." wherever an answer
 is shown, and it comes back on the approval's inbox entry as `decision.note`, for
 the human and for the agent that asked.
+
+### Follow-ups
+
+After answering a question or deciding an approval, the human can follow up:
+a later message on the same ask that corrects or narrows the answer. It is a
+`follow_up` event on the ask's thread whose payload holds `body`,
+`answer_event_id` (the answer or decision it steers) and `quote` (`ask` and
+`answer`, a snapshot of both). It never enters the inbox, cannot be answered,
+and leaves the recorded answer or decision as it was. An ask takes any number
+of follow-ups, and the newest wins where they disagree.
+
+The ask must be a resolved question or approval: an open one is a `409`
+`conflict`, since it is answered rather than followed up, and any other event
+is a `400`. An enrolment approval is a `400`. An ask asked in a session that
+has since been pruned is a `409`, because nothing would read it; an ended
+session is fine and receives it when it resumes. The body is trimmed, a blank
+one is a `400`, and one over 2000 characters is a `413`. The project's event
+ceiling applies. A retry with the same `idempotency_key` returns the first
+follow-up, and the key bound to another ask is a `400`.
 
 Read is explicit. The human marks one inbox entry read or unread, or marks every
 unread entry read, optionally within one project; nothing is read by scrolling
