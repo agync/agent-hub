@@ -16,13 +16,26 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 
 class NowViewModelTest {
   @get:Rule val main = MainDispatcherRule()
 
-  private fun vm(rig: Fixtures.Rig) = NowViewModel(rig.repo, Fixtures.fmt(), rig.clock)
+  private val store = ViewModelStore()
+  private var made = 0
+
+  // Held in a store, as an activity holds them, so each test can end them as the activity would.
+  private fun vm(rig: Fixtures.Rig): NowViewModel =
+    ViewModelProvider.create(store, viewModelFactory { initializer { NowViewModel(rig.repo, Fixtures.fmt(), rig.clock) } })["now-${made++}", NowViewModel::class]
+
+  /** Ends every view model while the test's main dispatcher is still set: a list built after it would resume on the real one. */
+  @After fun clear() = store.clear()
 
   /** The screen is built off the main thread and only for a collector, so a test waits for the state it expects. */
   private suspend fun NowViewModel.until(p: (NowUi) -> Boolean): NowUi = ui.first(p)
