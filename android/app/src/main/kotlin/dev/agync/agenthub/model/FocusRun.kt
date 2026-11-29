@@ -119,6 +119,12 @@ data class UndoBar(val askId: String, val message: String, val count: Int = 1) {
   val actionLabel: String get() = if (count > 1) "Undo all" else "Undo"
 }
 
+/** An answer of the run that has left the phone: what a follow-up quotes. [label] is what was sent, [at] when. */
+data class FollowTarget(val ask: Ask, val label: String, val at: Instant)
+
+/** The bar that takes the undo bar's place once nothing is held: the last answer sent, with Follow up. */
+data class FollowBar(val target: FollowTarget, val message: String)
+
 /** The planned stop: what was answered, what can wait, and whether to keep going. */
 data class RunDone(
   val answered: List<Pair<Ask, String>>,
@@ -141,19 +147,35 @@ data class RunDone(
 
 /**
  * What the run screen shows: the ask on screen, or the done screen, and the undo bar when an answer is held. [pile] is
- * the offer to answer the ask on screen together with others in the run, or null.
+ * the offer to answer the ask on screen together with others in the run, or null. [follow] is the bar that offers a
+ * follow-up on the last answer sent, and [targets] every answer that can be followed up.
  */
-data class RunView(val run: FocusRun, val current: Ask?, val position: String, val undo: UndoBar?, val done: RunDone?, val pile: Pile? = null) {
+data class RunView(
+  val run: FocusRun, val current: Ask?, val position: String, val undo: UndoBar?, val done: RunDone?, val pile: Pile? = null,
+  val follow: FollowBar? = null, val targets: Map<String, FollowTarget> = emptyMap(),
+) {
   companion object {
-    fun of(raw: FocusRun, steady: SteadyView, held: Map<String, HeldDecision>, waiting: Set<String>, now: Instant = Instant.now()): RunView {
+    /** [sent] is what this phone sent per ask, and [unsent] the asks whose answer still waits in the outbox: neither can be followed up yet. */
+    fun of(
+      raw: FocusRun, steady: SteadyView, held: Map<String, HeldDecision>, waiting: Set<String>, now: Instant = Instant.now(),
+      sent: Map<String, Sent> = emptyMap(), unsent: Set<String> = emptySet(),
+    ): RunView {
       val run = raw.settle(waiting)
       val inRun = run.asks.mapTo(HashSet()) { it.id }
       val newest = newestHeld(held, inRun)
       val undo = newest?.let { undoBar(it, held, inRun) }
+      val targets =
+        run.asks.mapNotNull { a ->
+          val o = run.outcomes[a.id] as? RunOutcome.Answered ?: return@mapNotNull null
+          val at = sent[a.id]?.at ?: return@mapNotNull null
+          if (a.id in held || a.id in unsent) null else a.id to FollowTarget(a, o.label, at)
+        }.toMap()
+      // The last answer sent, with Follow up, takes the undo bar's place once nothing is held. The done screen lists every one.
+      val follow = if (undo != null) null else run.outcomes.keys.lastOrNull { it in targets }?.let { id -> targets.getValue(id).let { t -> FollowBar(t, "Sent to ${t.ask.agent}: ${t.label}") } }
       if (!run.done) {
         val current = run.asks[run.index]
         val candidates = run.asks.filterIndexed { i, a -> i >= run.index && a.id !in run.outcomes && a.id in waiting }
-        return RunView(run, current, run.position(), undo, null, Piles.offer(current, candidates, now))
+        return RunView(run, current, run.position(), undo, null, Piles.offer(current, candidates, now), follow, targets)
       }
       val answered = run.asks.mapNotNull { a -> (run.outcomes[a.id] as? RunOutcome.Answered)?.let { a to it.label } }
       val left = steady.rows.filter { it.state is RowState.Open || it.state is RowState.Later }.map { it.ask }
@@ -168,7 +190,7 @@ data class RunView(val run: FocusRun, val current: Ask?, val position: String, v
       val answeredIds = answered.mapTo(HashSet()) { it.first.id }
       val piles = run.piled.map { g -> g.count { it in answeredIds } }.filter { it > 0 }
       val decisions = answered.size - piles.sum() + piles.size
-      return RunView(run, null, "Run done", undo, RunDone(answered, left, FocusRun.offer(steady), steady.fresh.size, dueLine, decisions))
+      return RunView(run, null, "Run done", undo, RunDone(answered, left, FocusRun.offer(steady), steady.fresh.size, dueLine, decisions), follow = follow, targets = targets)
     }
 
     /** The answer the run held last: the latest to go, and of two that go together, the one held after. */

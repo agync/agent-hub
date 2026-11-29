@@ -106,4 +106,24 @@ class HubJsonTest {
     assertEquals("nightly", a.receipts.sessionName)
     assertEquals(null, HubJson.ask(obj("""{"event_id":"E2","kind":"question","status":"action","summary":"x"}"""), Fixtures.now, agent = "someone")!!.receipts.sessionName)
   }
+
+  @Test fun `an answered item carries who answered, its follow-ups with when they were given to the agent, and the ask it follows`() {
+    val a = HubJson.ask(
+      obj("""{"event_id":"E1","kind":"question","status":"resolved","summary":"x","answer":{"body":"Cut it","actor":"human","answered_at":"2026-11-24T14:02:00Z"},"follow_ups":[{"event_id":"F1","body":"wait","actor":"human","at":"2026-11-24T14:09:00Z","delivered_at":"2026-11-24T14:10:00Z"},{"event_id":"F2","body":"later","actor":"human","at":"2026-11-24T14:20:00Z"},{"body":"no id","at":"2026-11-24T14:21:00Z"}],"parent":{"event_id":"E0","summary":null}}"""),
+      Fixtures.now,
+    )!!
+    assertEquals("human", a.decidedBy)
+    assertEquals(listOf("wait", "later"), a.followUps.map { it.body })
+    assertEquals(java.time.Instant.parse("2026-11-24T14:10:00Z"), a.followUps[0].deliveredAt)
+    assertNull(a.followUps[1].deliveredAt)
+    assertEquals("E0", a.parent?.id)
+    assertNull(a.parent?.summary)
+  }
+
+  @Test fun `a deadline decision is the hub's, and an item with no follow-ups or parent has neither`() {
+    val a = HubJson.ask(obj("""{"event_id":"E1","kind":"approval","status":"resolved","summary":"x","decision":{"decision":"declined","expired":true,"actor":"hub"}}"""), Fixtures.now)!!
+    assertEquals("hub", a.decidedBy)
+    assertEquals(emptyList<Any>(), a.followUps)
+    assertNull(a.parent)
+  }
 }

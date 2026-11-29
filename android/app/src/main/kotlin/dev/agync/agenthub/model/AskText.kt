@@ -84,6 +84,23 @@ object AskText {
     return body.substringAfter(". ", "").trim().takeIf { it.isNotEmpty() }
   }
 
+  /** The outcome word of a decided ask. */
+  fun outcome(s: AskStatus): String =
+    when (s) {
+      AskStatus.Waiting -> "Waiting on you"
+      AskStatus.Approved -> "Approved"
+      AskStatus.Declined -> "Declined"
+      AskStatus.Answered -> "Answered"
+      AskStatus.Admitted -> "Admitted"
+      AskStatus.TurnedAway -> "Turned away"
+      AskStatus.ClosedAtDeadline -> "Closed"
+      AskStatus.Resolved -> "Resolved"
+      AskStatus.Cleared -> "Cleared"
+    }
+
+  /** "re: Cut 1.4 today?" on a linked ask, or null for any other. When the hub no longer holds the first ask it says so. */
+  fun reLine(ask: Ask): String? = ask.parent?.let { "re: ${it.summary ?: "an earlier ask"}" }
+
   fun kindLabel(kind: AskKind): String =
     when (kind) {
       AskKind.Approval -> "Approval"

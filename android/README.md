@@ -78,6 +78,24 @@ machine against the engines, and `voice/AndroidVoice.kt` is the Android side. Te
 `src/test/.../voice/FakeVoice.kt`. Voice settings (speed, what the speaker reads, listen after
 reading) are under Settings, Voice, and are kept per phone.
 
+## Follow-ups and threads
+
+An answered ask opens on who answered and from where: "from this phone" only when `HubState.sent` records
+that this phone sent it, since the hub says only "human". `model/FollowUps.kt` holds the words (the delivery
+line, what the agent was told last without "(recommended)", the quote, the outcome line) and
+`model/Thread.kt` turns the hub's thread, in event order, into rows, with a linked ask and its answer set in.
+Both are unit tested without a screen. The thread comes from `GET /inbox/{id}/thread`; when that cannot be
+read, the rows are worked out from the ask alone.
+
+A follow-up is `HubRepository.followUp`: it posts to `POST /inbox/{id}/follow-up` with the text and an
+idempotency key made once per composer sheet, and offline it waits in `HubState.followUps` (its own list,
+kept under `followups.<hub>`, because an ask takes many and the answers' outbox holds one per ask). It goes
+on the next refresh after the outbox, a refusal is kept with its reason and not retried, and the same key
+sent twice is one follow-up on the hub. A follow-up is not held for the 5 second undo. The run's Follow up
+bar and the done screen's rows come from `RunView.targets`; walk mode does not offer a follow-up by voice.
+The seeded hub carries a release ask with a follow-up, a reply and a linked ask (`SeededHub.addLinkedAsk`
+puts a waiting linked ask on Now) so the screens and tests have something to read.
+
 ## Updates
 
 "Since you looked" is a digest, not a stream. Now shows one line, "11 updates in 3 projects", and

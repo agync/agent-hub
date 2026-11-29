@@ -7,11 +7,14 @@ import dev.agync.agenthub.model.ArtifactVersionInfo
 import dev.agync.agenthub.model.ArtifactSummary
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
+import dev.agync.agenthub.model.AskParent
+import dev.agync.agenthub.model.AskThread
 import dev.agync.agenthub.model.AskStatus
 import dev.agync.agenthub.model.Enrolment
 import dev.agync.agenthub.model.EndedSession
 import dev.agync.agenthub.model.EventKind
 import dev.agync.agenthub.model.FeedEvent
+import dev.agync.agenthub.model.FollowUp
 import dev.agync.agenthub.model.Member
 import dev.agync.agenthub.model.Participant
 import dev.agync.agenthub.model.ProjectSummary
@@ -23,6 +26,8 @@ import dev.agync.agenthub.model.SessionState
 import dev.agync.agenthub.model.SessionSummary
 import dev.agync.agenthub.model.Storage
 import dev.agync.agenthub.model.StorageSegment
+import dev.agync.agenthub.model.ThreadEntry
+import dev.agync.agenthub.model.ThreadRole
 import java.time.Instant
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -105,7 +110,49 @@ internal object HubJson {
       status = outcome,
       decidedAt = (decision?.time("decided_at") ?: answer?.time("answered_at")),
       decidedWith = decision?.str("note") ?: answer?.str("body"),
+      decidedBy = decision?.str("actor") ?: answer?.str("actor"),
+      followUps = item["follow_ups"]?.rows().orEmpty().mapNotNull(::followUp),
+      parent = item.sub("parent")?.let { p -> p.str("event_id")?.let { AskParent(it, p.str("summary")) } },
     )
+  }
+
+  private fun followUp(f: JsonObject): FollowUp? {
+    val id = f.str("event_id") ?: return null
+    return FollowUp(id, f.str("body") ?: return null, f.time("at") ?: return null, f.time("delivered_at"))
+  }
+
+  /** An ask's family as the thread route sends it, entries in event id order. A role the app does not know is left out. */
+  fun thread(t: JsonObject, now: Instant): AskThread {
+    val root = t.str("event_id").orEmpty()
+    val entries =
+      t["entries"]?.rows().orEmpty().mapNotNull { e ->
+        val id = e.str("event_id") ?: return@mapNotNull null
+        val role =
+          when (e.str("role")) {
+            "ask" -> ThreadRole.Ask
+            "linked_ask" -> ThreadRole.LinkedAsk
+            "answer" -> ThreadRole.Answer
+            "decision" -> ThreadRole.Decision
+            "follow_up" -> ThreadRole.FollowUp
+            "reply" -> ThreadRole.Reply
+            else -> return@mapNotNull null
+          }
+        val author = e.sub("author")
+        val byHub = e.str("origin") == "hub"
+        val byYou = !byHub && (e.str("actor") == "human" || author?.str("kind") == "human")
+        val who = if (byHub) "The hub" else if (byYou) "You" else author?.sub("session")?.str("name") ?: author?.str("agent") ?: e.str("actor") ?: "an agent"
+        val text =
+          when (role) {
+            ThreadRole.Ask, ThreadRole.LinkedAsk, ThreadRole.Reply -> e.str("summary").orEmpty()
+            ThreadRole.Answer, ThreadRole.FollowUp -> e.str("body") ?: e.str("summary").orEmpty()
+            ThreadRole.Decision -> e.str("body") ?: e.str("decision")?.replaceFirstChar(Char::uppercase) ?: e.str("summary").orEmpty()
+          }
+        ThreadEntry(
+          id, role, e.str("ask_id") ?: root, who, byYou, text, e.time("created_at") ?: now, e.time("delivered_at"),
+          open = (role == ThreadRole.Ask || role == ThreadRole.LinkedAsk) && e.str("status") == "action",
+        )
+      }
+    return AskThread(root, entries)
   }
 
   /** The hub's search page: hits grouped by corpus, flattened here in the hub's order. */

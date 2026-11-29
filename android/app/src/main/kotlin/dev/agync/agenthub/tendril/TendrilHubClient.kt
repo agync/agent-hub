@@ -13,6 +13,7 @@ import dev.agync.agenthub.model.ArtifactView
 import dev.agync.agenthub.model.RawArtifact
 import dev.agync.agenthub.model.BrainEntry
 import dev.agync.agenthub.model.Ask
+import dev.agync.agenthub.model.AskThread
 import dev.agync.agenthub.model.AskStatus
 import dev.agync.agenthub.model.EndedSession
 import dev.agync.agenthub.model.EventKind
@@ -165,8 +166,16 @@ class TendrilHubClient(
   }
 
   override suspend fun ask(id: String): Ask = mapped {
-    findItem(id, "action") ?: findItem(id, "resolved") ?: throw HubException.Rejected(404, "no ask $id")
+    openItem(id) ?: findItem(id, "action") ?: findItem(id, "resolved") ?: throw HubException.Rejected(404, "no ask $id")
   }
+
+  /** One ask however long ago it was resolved. A hub without the route, or an id with no ask, falls back to the lists. */
+  private suspend fun openItem(id: String): Ask? =
+    try {
+      transport.json("GET", "/api/v1/inbox/${enc(id)}").obj()?.let { asks(listOf(it)).firstOrNull() }
+    } catch (e: HttpProblem) {
+      if (e.status == 404 || e.status == 405) null else throw e
+    }
 
   private suspend fun findItem(id: String, status: String): Ask? =
     asks(transport.json("GET", "/api/v1/inbox?status=$status&limit=200").rows("items").filter { it.str("event_id") == id }).firstOrNull()
@@ -195,6 +204,14 @@ class TendrilHubClient(
 
   override suspend fun answer(askId: String, text: String) {
     deciding(askId) { transport.json("POST", "/api/v1/questions/${enc(askId)}/answer", buildJsonObject { put("body", text); put("idempotency_key", key("answer", askId, text)) }) }
+  }
+
+  override suspend fun followUp(askId: String, body: String, idempotencyKey: String) {
+    mapped { transport.json("POST", "/api/v1/inbox/${enc(askId)}/follow-up", buildJsonObject { put("body", body); put("idempotency_key", idempotencyKey) }) }
+  }
+
+  override suspend fun thread(askId: String): AskThread = mapped {
+    HubJson.thread(transport.json("GET", "/api/v1/inbox/${enc(askId)}/thread").obj() ?: throw HubException.Unreachable("unreadable"), at())
   }
 
   override suspend fun decide(askId: String, approve: Boolean, note: String?) {

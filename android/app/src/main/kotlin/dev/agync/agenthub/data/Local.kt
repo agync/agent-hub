@@ -68,6 +68,23 @@ data class QueuedDecision(
 }
 
 /**
+ * A follow-up written while the hub could not be reached. It waits on this phone with the key it will be sent under,
+ * so a send that did land and is repeated returns the first. [refusal] is the hub's reason when it turned it down.
+ */
+@Serializable
+data class QueuedFollowUp(
+  val askId: String,
+  val key: String,
+  val body: String,
+  val agent: String,
+  val sentence: String,
+  val queuedAtEpochMilli: Long,
+  val refusal: String? = null,
+) {
+  val queuedAt: Instant get() = Instant.ofEpochMilli(queuedAtEpochMilli)
+}
+
+/**
  * An answer or decision held on this phone until [untilEpochMilli], then sent. [label] is what the person chose, as
  * shown. [group] is shared by the answers of one pile, which are held, sent and taken back together.
  */

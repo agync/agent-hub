@@ -649,4 +649,67 @@ class TransportTest {
     assertEquals("a second session was opened to send the write again", 1, opened)
     assertEquals(0, seen.count { it.method == "POST" })
   }
+
+  @Test fun `a follow-up is posted to its ask with the text and the key it was given, and nothing else`() = runBlocking {
+    respond = { json(body = """{"event_id":"f1"}""") }
+    client().followUp("ev1", "Use 9090 instead", "k-9")
+    val r = seen.single()
+    assertEquals("POST", r.method)
+    assertEquals("/api/v1/inbox/ev1/follow-up", r.url.encodedPath)
+    assertNull(r.headers["Authorization"])
+    val body = kotlinx.serialization.json.Json.parseToJsonElement(r.body!!.utf8()) as kotlinx.serialization.json.JsonObject
+    assertEquals(setOf("body", "idempotency_key"), body.keys)
+    assertEquals("Use 9090 instead", (body["body"] as kotlinx.serialization.json.JsonPrimitive).content)
+    assertEquals("k-9", (body["idempotency_key"] as kotlinx.serialization.json.JsonPrimitive).content)
+  }
+
+  @Test fun `a follow-up the hub turns down says why, and one a phone may not send is not an error state`() {
+    respond = { json(409, """{"status":409,"code":"conflict","detail":"the session was pruned"}""") }
+    val e = assertThrows(HubException.Rejected::class.java) { runBlocking { client().followUp("ev1", "x", "k") } }
+    assertEquals(409, e.status)
+    assertEquals("the session was pruned", e.detail)
+    respond = { json(413, """{"status":413,"code":"payload_too_large","detail":"too long"}""") }
+    assertEquals(413, assertThrows(HubException.Rejected::class.java) { runBlocking { client().followUp("ev1", "x", "k") } }.status)
+    respond = { json(403, """{"status":403,"code":"forbidden","details":{"reason":"operator_only"}}""") }
+    assertThrows(HubException.NotAllowed::class.java) { runBlocking { client().followUp("ev1", "x", "k") } }
+  }
+
+  @Test fun `an ask's thread is read from its own route, with who wrote each entry and where it stands`() = runBlocking {
+    respond = { json(body = """{"event_id":"E01","project_id":"p","entries":[
+      {"event_id":"E01","kind":"question","role":"ask","ask_id":"E01","summary":"Cut 1.4 today?","actor":"agent","author":{"kind":"participant","agent":"claude","session":{"id":"s1","name":"release-1-4"}},"status":"resolved","created_at":"2026-11-24T13:58:00Z"},
+      {"event_id":"E02","kind":"answer","role":"answer","ask_id":"E01","summary":"answered","body":"Cut it","actor":"human","author":{"kind":"human"},"created_at":"2026-11-24T14:02:00Z"},
+      {"event_id":"E03","kind":"follow_up","role":"follow_up","ask_id":"E01","summary":"follow-up","body":"wait for #88","actor":"human","author":{"kind":"human"},"delivered_at":"2026-11-24T14:10:00Z","created_at":"2026-11-24T14:09:00Z"},
+      {"event_id":"E04","kind":"signal","role":"reply","ask_id":"E01","summary":"holding, #88 lands about 2h","actor":"agent","author":{"kind":"participant","agent":"claude","session":{"id":"s1","name":"release-1-4"}},"created_at":"2026-11-24T14:11:00Z"},
+      {"event_id":"E05","kind":"question","role":"linked_ask","ask_id":"E05","parent_id":"E01","summary":"Cut without #89?","actor":"agent","author":{"kind":"participant","agent":"claude","session":{"id":"s1","name":"release-1-4"}},"status":"action","created_at":"2026-11-24T16:05:00Z"},
+      {"event_id":"E06","kind":"answer","role":"decision","ask_id":"E05","summary":"d","body":"Approved","decision":"approved","actor":"hub","origin":"hub","author":{"kind":"human"},"created_at":"2026-11-24T16:07:00Z"},
+      {"event_id":"E07","kind":"mystery","role":"something_new","ask_id":"E01","summary":"x","actor":"agent","created_at":"2026-11-24T16:08:00Z"}]}""") }
+    val t = client().thread("E05")
+    assertEquals("/api/v1/inbox/E05/thread", seen.single().url.encodedPath)
+    assertEquals("E01", t.root)
+    assertEquals(listOf("E01", "E02", "E03", "E04", "E05", "E06"), t.entries.map { it.id })
+    assertEquals(listOf("release-1-4", "You", "You", "release-1-4", "release-1-4", "The hub"), t.entries.map { it.who })
+    assertEquals(java.time.Instant.parse("2026-11-24T14:10:00Z"), t.entries[2].deliveredAt)
+    assertTrue(t.entries[4].open)
+    assertFalse(t.entries[0].open)
+    assertEquals(dev.agync.agenthub.model.ThreadRole.Decision, t.entries[5].role)
+  }
+
+  @Test fun `one ask is read by its id, however old, and the lists are the fallback for a hub without that route`() = runBlocking {
+    respond = { req ->
+      if (req.url.encodedPath == "/api/v1/inbox/ev1") json(body = """{"event_id":"ev1","kind":"question","status":"resolved","summary":"Roll?","answer":{"body":"yes","actor":"human","answered_at":"2026-11-24T14:36:00Z"},"follow_ups":[{"event_id":"f1","body":"wait","actor":"human","at":"2026-11-24T14:40:00Z","delivered_at":"2026-11-24T14:41:00Z"}],"parent":{"event_id":"ev0","summary":"Earlier?"}}""")
+      else json(404, """{"code":"not_found"}""")
+    }
+    val a = client().ask("ev1")
+    assertEquals("/api/v1/inbox/ev1", seen.single().url.encodedPath)
+    assertEquals("human", a.decidedBy)
+    assertEquals("wait", a.followUps.single().body)
+    assertEquals(java.time.Instant.parse("2026-11-24T14:41:00Z"), a.followUps.single().deliveredAt)
+    assertEquals("Earlier?", a.parent?.summary)
+    seen.clear()
+    respond = { req ->
+      if (req.url.encodedPath == "/api/v1/inbox/ev2") json(404, """{"code":"not_found"}""")
+      else json(body = """{"items":[{"event_id":"ev2","kind":"question","status":"resolved","summary":"Old?"}]}""")
+    }
+    assertEquals("Old?", client().ask("ev2").sentence)
+  }
 }

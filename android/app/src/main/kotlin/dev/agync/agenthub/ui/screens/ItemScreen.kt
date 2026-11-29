@@ -93,6 +93,12 @@ data class ItemActions(
   val onClear: () -> Unit = {},
   val onNote: (String) -> Unit = {},
   val onOpenBrain: (String, String) -> Unit = { _, _ -> },
+  /** A follow-up on a decided ask: the text and the key it is sent under. */
+  val onFollowUp: (String, String) -> Unit = { _, _ -> },
+  /** Drops a follow-up that has not been sent, or that the hub refused. */
+  val onDropFollowUp: (String) -> Unit = {},
+  /** The composer was opened: an error left by an earlier send is no longer news. */
+  val onFollowUpOpened: () -> Unit = {},
 )
 
 /** The page title of an ask: its sentence, or its outcome once it is decided. */
@@ -111,21 +117,13 @@ fun itemTitle(ask: Ask, fmt: Fmt): String {
   }
 }
 
-private fun outcomeWord(s: AskStatus): String =
-  when (s) {
-    AskStatus.Waiting -> "Waiting on you"
-    AskStatus.Approved -> "Approved"
-    AskStatus.Declined -> "Declined"
-    AskStatus.Answered -> "Answered"
-    AskStatus.Admitted -> "Admitted"
-    AskStatus.TurnedAway -> "Turned away"
-    AskStatus.ClosedAtDeadline -> "Closed"
-    AskStatus.Resolved -> "Resolved"
-    AskStatus.Cleared -> "Cleared"
-  }
+private fun outcomeWord(s: AskStatus): String = AskText.outcome(s)
 
 @Composable
-fun ItemScreen(ui: ItemUi, fmt: Fmt, now: Instant, actions: ItemActions, wide: Boolean = false, modifier: Modifier = Modifier, noteVersion: Int = 0, notice: String? = null) {
+fun ItemScreen(
+  ui: ItemUi, fmt: Fmt, now: Instant, actions: ItemActions, wide: Boolean = false, modifier: Modifier = Modifier, noteVersion: Int = 0, notice: String? = null,
+  followedUp: Int = 0, failures: Int = 0,
+) {
   val c = Hub.colors
   Column(modifier.fillMaxSize().background(c.bg)) {
     when (ui) {
@@ -137,7 +135,7 @@ fun ItemScreen(ui: ItemUi, fmt: Fmt, now: Instant, actions: ItemActions, wide: B
       is ItemUi.Open -> OpenItem(ui, fmt, now, actions, wide, noteVersion, notice)
       is ItemUi.Queued -> QueuedItem(ui, fmt, actions)
       is ItemUi.Refused -> RefusedItem(ui, fmt, actions)
-      is ItemUi.Resolved -> ResolvedItem(ui, fmt, actions)
+      is ItemUi.Resolved -> ResolvedItem(ui, fmt, actions, notice, followedUp, failures)
     }
   }
 }
@@ -220,6 +218,12 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
         else StatusPill("Waiting on you")
       }
       TitleAndMeta(ask, fmt)
+      AskText.reLine(ask)?.let { re ->
+        Text(
+          re,
+          style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp),
+        )
+      }
       if (ask.kind == AskKind.Joining) {
         Text("Asked at ${fmt.time(ask.askedAt)} \u00B7 pending", style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.padding(start = 16.dp, end = 16.dp))
       }
@@ -265,6 +269,7 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
           }
         }
       } else {
+        ThreadSection(ui.rows, a.onCopy, a.onDropFollowUp)
         if (!wide) FactList(facts, Modifier.padding(top = 20.dp), centered = setOf("Event"))
         if (ask.kind == AskKind.Question && ask.related.isNotEmpty()) {
           SectionLabel("Related", rule = false, topPadding = 20.dp)
@@ -468,19 +473,23 @@ private fun ColumnScope.RefusedItem(ui: ItemUi.Refused, fmt: Fmt, a: ItemActions
 }
 
 @Composable
-private fun ColumnScope.ResolvedItem(ui: ItemUi.Resolved, fmt: Fmt, a: ItemActions) {
+private fun ColumnScope.ResolvedItem(ui: ItemUi.Resolved, fmt: Fmt, a: ItemActions, notice: String?, followedUp: Int, failures: Int) {
   val c = Hub.colors
   val ask = ui.ask
+  var composing by rememberSaveable(ask.id) { mutableStateOf(false) }
+  androidx.compose.runtime.LaunchedEffect(followedUp) { if (followedUp > 0) composing = false }
   TopBar(AskText.kindLabel(ask.kind), a)
   Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-    KindLine(ask.kind) { StateWord(outcomeWord(ask.status), Dot.Filled) }
+    KindLine(ask.kind) { StateWord(ui.status, Dot.Filled) }
     TitleAndMeta(ask, fmt)
-    Text("This was decided on another device before you opened it. Nothing is left to do here. The notification is gone from the shade.", style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 23.sp, color = c.ink2), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
+    AskText.reLine(ask)?.let { re -> Text(re, style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 2.dp)) }
+    Text(ui.answeredLine, style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 23.sp, color = c.ink2), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp))
+    ThreadSection(ui.rows, a.onCopy, a.onDropFollowUp)
     FactList(
       buildList {
         ask.decidedAt?.let { add("Decided" to { FactValue("${fmt.time(it)} · ${outcomeWord(ask.status).lowercase()}") }) }
-        ask.receipts.session?.let { s -> add("Session" to { FactValue(s, link = true, suffix = ask.receipts.sessionEvents?.let { "· $it events" }, onClick = { a.onOpenSession(s) }) }) }
-        ask.receipts.eventId?.let { add("Event" to { FactValue(it, link = true) }) }
+        ask.receipts.session?.let { s -> add("Session" to { FactValue(ask.receipts.sessionName ?: s, link = true, suffix = ask.receipts.sessionEvents?.let { "· $it events" }, onClick = { a.onOpenSession(s) }) }) }
+        ask.receipts.eventId?.let { add("Event" to { FactValue(it) }) }
       },
       Modifier.padding(top = 20.dp),
     )
@@ -489,6 +498,10 @@ private fun ColumnScope.ResolvedItem(ui: ItemUi.Resolved, fmt: Fmt, a: ItemActio
     Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp)) {
       if (ui.stillNeedYou > 0) Text("${ui.stillNeedYou} still need you", style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.heightIn(min = 36.dp))
     }
+    if (ui.followable) HubButton("Follow up", { a.onFollowUpOpened(); composing = true }, Modifier.fillMaxWidth().padding(bottom = 8.dp), size = ButtonSize.Large, contentDescription = "Follow up to ${ask.agent}: ${ask.sentence}")
     HubButton(if (ui.stillNeedYou > 0) "Next ask" else "Back to Now", a.onNext, Modifier.fillMaxWidth(), kind = ButtonKind.Primary, size = ButtonSize.Large)
+  }
+  if (composing) {
+    FollowUpSheet(ask.agent, ui.quote, ask.kind == AskKind.Approval, ui.session, failures, { composing = false }, a.onFollowUp, error = notice)
   }
 }
