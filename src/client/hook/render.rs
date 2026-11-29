@@ -8,8 +8,12 @@ use serde_json::{Value, json};
 
 use super::input::{Event, Harness};
 
-/// Seconds that must pass between two wakes of one session.
+/// Seconds that must pass between two wakes of one session. A batch that
+/// carries a follow-up is not held by it.
 pub const WAKE_COOLDOWN_SECONDS: u64 = 300;
+/// The kind of a follow-up from the human: a correction that may stop a step
+/// the agent is about to take, so it does not wait out the cooldown.
+pub const FOLLOW_UP_KIND: &str = "follow_up";
 /// The most characters the `<agent-hub>` block may hold.
 pub const BLOCK_CAP: usize = 2500;
 
@@ -177,7 +181,8 @@ pub struct Notices {
     pub watch_lines: Vec<String>,
 }
 
-/// Decide whether `items` wake an idle agent, and what a wake prints.
+/// Decide whether `items` wake an idle agent, and what a wake prints. A
+/// follow-up wakes inside the cooldown; `never` still wakes nothing.
 pub fn notices(
     mode: WakeMode,
     now: u64,
@@ -190,7 +195,8 @@ pub fn notices(
         WakeMode::Direct => items.iter().any(|item| item.direct),
         WakeMode::Never => false,
     };
-    let cooled = last_wake_at.is_none_or(|last| now.saturating_sub(last) >= WAKE_COOLDOWN_SECONDS);
+    let cooled = last_wake_at.is_none_or(|last| now.saturating_sub(last) >= WAKE_COOLDOWN_SECONDS)
+        || items.iter().any(|item| item.kind == FOLLOW_UP_KIND);
     let wake = eligible && cooled;
     Notices {
         lines: items

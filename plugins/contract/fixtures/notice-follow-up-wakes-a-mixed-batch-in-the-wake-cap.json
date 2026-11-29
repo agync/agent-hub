@@ -1,0 +1,35 @@
+{
+  "name": "notice-follow-up-wakes-a-mixed-batch-in-the-wake-cap",
+  "input": {
+    "hub_wake": "all",
+    "now": 1000000,
+    "last_wake_at": 999990,
+    "items": [
+      {
+        "id": "evt_01S",
+        "kind": "signal",
+        "title": "Nightly build green",
+        "project": "agent-hub",
+        "direct": false
+      },
+      {
+        "id": "evt_01Q",
+        "kind": "follow_up",
+        "title": "follow-up on \"Which port?\": Use 9090 instead.",
+        "project": "agent-hub",
+        "direct": true
+      }
+    ]
+  },
+  "expected": {
+    "lines": [
+      "- [signal] Nightly build green (agent-hub, evt_01S)",
+      "- [follow_up] follow-up on \"Which port?\": Use 9090 instead. (agent-hub, evt_01Q)"
+    ],
+    "wake": true,
+    "watch_lines": [
+      "- [follow_up] follow-up on \"Which port?\": Use 9090 instead. (agent-hub, evt_01Q)",
+      "- [signal] Nightly build green (agent-hub, evt_01S)"
+    ]
+  }
+}

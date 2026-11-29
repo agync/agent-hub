@@ -1,0 +1,24 @@
+{
+  "name": "notice-follow-up-never",
+  "input": {
+    "hub_wake": "never",
+    "now": 1000000,
+    "last_wake_at": null,
+    "items": [
+      {
+        "id": "evt_01Q",
+        "kind": "follow_up",
+        "title": "follow-up on \"Which port?\": Use 9090 instead.",
+        "project": "agent-hub",
+        "direct": true
+      }
+    ]
+  },
+  "expected": {
+    "lines": [
+      "- [follow_up] follow-up on \"Which port?\": Use 9090 instead. (agent-hub, evt_01Q)"
+    ],
+    "wake": false,
+    "watch_lines": []
+  }
+}

@@ -121,6 +121,26 @@ describe("the long-poll loop", () => {
     await until(() => delivered.length === 2);
   });
 
+  it("wakes for a follow-up inside the cooldown", async () => {
+    let now = 1_000_000;
+    const { loop, delivered } = await setup({ clock: () => now });
+    loop.follow("ses_1", "s_01");
+    fake.pending.push(item("evt_1", true));
+    await until(() => delivered.length === 1);
+    now += 10;
+    fake.pending.push(item("evt_1", true, "follow_up"));
+    await until(() => delivered.length === 2);
+  });
+
+  it("never wakes for a follow-up when HUB_WAKE is never", async () => {
+    const { loop, delivered } = await setup({ wake: "never" });
+    loop.follow("ses_1", "s_01");
+    fake.pending.push(item("evt_1", true, "follow_up"));
+    await until(() => loop.hasPending("ses_1"));
+    expect(fake.count("notify_wait")).toBe(0);
+    expect(delivered).toEqual([]);
+  });
+
   it("moves its peek to a newly followed session", async () => {
     const { loop } = await setup();
     loop.follow("ses_1", "s_01");

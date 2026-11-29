@@ -1,0 +1,26 @@
+{
+  "name": "notice-follow-up-skips-wake-cap",
+  "input": {
+    "hub_wake": "direct",
+    "now": 1000000,
+    "last_wake_at": 999990,
+    "items": [
+      {
+        "id": "evt_01Q",
+        "kind": "follow_up",
+        "title": "follow-up on \"Which port?\": Use 9090 instead.",
+        "project": "agent-hub",
+        "direct": true
+      }
+    ]
+  },
+  "expected": {
+    "lines": [
+      "- [follow_up] follow-up on \"Which port?\": Use 9090 instead. (agent-hub, evt_01Q)"
+    ],
+    "wake": true,
+    "watch_lines": [
+      "- [follow_up] follow-up on \"Which port?\": Use 9090 instead. (agent-hub, evt_01Q)"
+    ]
+  }
+}
