@@ -4,9 +4,12 @@ import dev.agync.agenthub.Fixtures
 import dev.agync.agenthub.data.HubException
 import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.pairing.Confirmation
+import dev.agync.agenthub.pairing.Handshake
 import dev.tendril.TendrilEndpoint
 import java.io.File
 import java.net.ServerSocket
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -19,6 +22,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -76,6 +80,28 @@ class RealHubTest {
 
   private fun obj(s: String): JsonObject = json.parseToJsonElement(s).jsonObject
 
+  /** The phone's wait for the operator, running on its own thread the way the app's does. */
+  private class Waiting(private val checked: Semaphore, val result: CompletableFuture<Confirmation>) {
+    /** Blocks until the wait has asked the hub [n] more times, so what the hub said to those asks has been read. */
+    fun untilChecked(n: Int) = assertTrue("the wait never asked the hub", checked.tryAcquire(n, 60, TimeUnit.SECONDS))
+  }
+
+  private fun startWaiting(pairing: TendrilPairing, handshake: Handshake): Waiting {
+    val checked = Semaphore(0)
+    val result = CompletableFuture<Confirmation>()
+    Thread {
+      try {
+        result.complete(runBlocking { pairing.awaitConfirmation(handshake, null) { checked.release() } })
+      } catch (e: Throwable) {
+        result.completeExceptionally(e)
+      }
+    }.also { it.isDaemon = true }.start()
+    return Waiting(checked, result)
+  }
+
+  private fun pendingDevice(hub: Hub): JsonObject =
+    obj(hub.admin(http, "GET", "/api/v1/devices", sameOrigin = true).second)["devices"]!!.jsonArray.map { it.jsonObject }.single { it["state"]!!.jsonPrimitive.content == "pending" }
+
   @Test fun aPhonePairsThroughTendrilAndTheAppsClientReadsAndDecidesAndIsUnpaired() {
     assumeTrue("AGENT_HUB_BIN names no hub binary", binary != null)
     val hub = startHub()
@@ -101,10 +127,15 @@ class RealHubTest {
       val pending = devices.single { it["state"]!!.jsonPrimitive.content == "pending" }
       assertEquals(handshake.checkString, pending["check_string"]!!.jsonPrimitive.content)
       runBlocking { pairing.confirm(handshake) }
+      // The phone is already waiting when the operator decides, as it is in the app: the hub tells it, pending, that it is not confirmed yet.
+      val waiting = startWaiting(pairing, handshake)
+      // A second check proves the first answer left the phone waiting.
+      waiting.untilChecked(2)
+      assertFalse("a pending phone is not confirmed", waiting.result.isDone)
       val id = pending["id"]!!.jsonPrimitive.content
       val confirmed = hub.admin(http, "POST", "/api/v1/devices/$id/confirm", """{"check_string":"${handshake.checkString}"}""", sameOrigin = true)
       assertEquals(confirmed.second, 200, confirmed.first)
-      assertEquals(Confirmation.Confirmed, runBlocking { pairing.awaitConfirmation(handshake) })
+      assertEquals(Confirmation.Confirmed, waiting.result.get(60, TimeUnit.SECONDS))
       runBlocking { pairing.adopt(handshake) }
 
       // The app's client over the real session.
@@ -172,6 +203,33 @@ class RealHubTest {
     return TendrilHubClient(HubTransport { SessionPipe(endpoint.connect(targetHostId = handshake.hubId)) }, Fixtures.clock()) to id
   }
 
+  @Test fun aRefusedPhoneStopsAsRefusedWithinSeconds() {
+    assumeTrue("AGENT_HUB_BIN names no hub binary", binary != null)
+    val hub = startHub()
+    val endpoint = TendrilEndpoint.create()
+    try {
+      val issued = hub.admin(http, "POST", "/api/v1/devices/pairing", sameOrigin = true)
+      assertEquals(issued.second, 200, issued.first)
+      val pairing = TendrilPairing(LiveOps(endpoint), pollEvery = java.time.Duration.ofMillis(300))
+      val handshake = runBlocking { pairing.pair(pairing.read(obj(issued.second)["uri"]!!.jsonPrimitive.content)!!, "Refused phone") }
+      val waiting = startWaiting(pairing, handshake)
+      // The hub's first answer to the waiting phone is the pending refusal: still waiting, not an unpairing.
+      waiting.untilChecked(2)
+      assertFalse("a pending phone is not refused", waiting.result.isDone)
+
+      val id = pendingDevice(hub)["id"]!!.jsonPrimitive.content
+      assertEquals(204, hub.admin(http, "POST", "/api/v1/devices/$id/refuse", sameOrigin = true).first)
+      val refusedAt = System.nanoTime()
+      assertEquals(Confirmation.Refused, waiting.result.get(30, TimeUnit.SECONDS))
+      val seconds = TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - refusedAt)
+      assertTrue("the refusal took ${seconds}s to reach the phone", seconds <= 25)
+    } finally {
+      endpoint.close()
+      hub.process.destroy()
+      hub.process.waitFor(10, TimeUnit.SECONDS)
+    }
+  }
+
   @Test fun aTypedThreeGroupCodeAndAddressPairAgainstTheRealHub() {
     assumeTrue("AGENT_HUB_BIN names no hub binary", binary != null)
     val hub = startHub()
@@ -187,9 +245,11 @@ class RealHubTest {
       val pending = obj(hub.admin(http, "GET", "/api/v1/devices", sameOrigin = true).second)["devices"]!!.jsonArray.map { it.jsonObject }.single { it["state"]!!.jsonPrimitive.content == "pending" }
       assertEquals(handshake.checkString, pending["check_string"]!!.jsonPrimitive.content)
       runBlocking { pairing.confirm(handshake) }
+      val waiting = startWaiting(pairing, handshake)
+      waiting.untilChecked(2)
       val id = pending["id"]!!.jsonPrimitive.content
       assertEquals(200, hub.admin(http, "POST", "/api/v1/devices/$id/confirm", """{"check_string":"${handshake.checkString}"}""", sameOrigin = true).first)
-      assertEquals(Confirmation.Confirmed, runBlocking { pairing.awaitConfirmation(handshake) })
+      assertEquals(Confirmation.Confirmed, waiting.result.get(60, TimeUnit.SECONDS))
     } finally {
       endpoint.close()
       hub.process.destroy()
@@ -252,15 +312,11 @@ class LiveOps(private val endpoint: TendrilEndpoint) : TendrilOps {
   override fun setPeerRoutes(peerId: String, routes: List<String>) = endpoint.setPeerRoutes(peerId, routes)
 
   override fun standing(hostId: String): Standing {
-    val t = HubTransport { SessionPipe(endpoint.connect(targetHostId = hostId)) }
+    val probe = WaitProbe { SessionPipe(endpoint.connect(targetHostId = hostId)) }
     return try {
-      if (runBlocking { t.json("GET", "/api/v1/devices/me") }.let { (it as JsonObject)["state"]?.jsonPrimitive?.content == "active" }) Standing.Active else Standing.Pending
-    } catch (_: dev.agync.agenthub.data.HubException.Unpaired) {
-      Standing.Refused
-    } catch (_: Exception) {
-      Standing.Pending
+      probe.standing()
     } finally {
-      t.close()
+      probe.close()
     }
   }
 
