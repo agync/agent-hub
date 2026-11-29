@@ -163,7 +163,8 @@ impl Slot {
         }
     }
 
-    /// Refuse a pending phone: Tendril forgets it and so does the hub.
+    /// Refuse a pending phone: the hub forgets it and Tendril revokes it with a
+    /// notice.
     #[cfg_attr(not(all(feature = "phones", unix)), allow(unused_variables))]
     pub async fn refuse(&self, state: &AppState, device_id: &str) -> Result<()> {
         let settings = self.settings()?;

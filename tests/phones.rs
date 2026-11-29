@@ -40,6 +40,10 @@ const BEARER: &str = "Bearer token";
 /// What the phone's reader records when the stream ends with no close frame.
 const ENDED: u16 = 0;
 
+/// How often the host looks at whether it has anything left to serve; the
+/// host's own interval, which the linger test must outlast.
+const IDLE_CHECK: Duration = Duration::from_secs(5);
+
 /// A hub whose phone host listens on loopback with no relay, so the test
 /// reaches no network beyond this machine.
 async fn hub(tag: &str) -> (TestState, agent_hub::app::AppState, TempDir) {
@@ -460,9 +464,9 @@ async fn a_phone_pairs_is_confirmed_reaches_the_api_and_is_unpaired() {
     assert_eq!(client.closed_with().await, SessionCloseCode::REVOKED);
     assert_eq!(device(&state, &id).await.expect("kept")["state"], "revoked");
 
-    // And Tendril refuses its handshake from then on, silently: the hub
-    // records no notice when it unpairs a phone.
-    phone.refused_with(None).await;
+    // The refusal after an unpairing is `an_unpaired_phone_hears_it_on_its_next_connect`.
+    // Tendril answers one refusal per phone every 10 s and this phone was
+    // refused as pending moments ago, so a second one here would be dropped.
     state.phones.shutdown().await;
 }
 
@@ -476,6 +480,162 @@ async fn a_pending_phone_is_told_it_is_pending() {
     assert_eq!(paired(&state, &id).await["state"], "pending");
 
     phone.refused_with(Some(RefusalReason::Pending)).await;
+    state.phones.shutdown().await;
+}
+
+async fn operator_posts(state: &agent_hub::app::AppState, method: &str, id: &str, tail: &str) {
+    let response = call(
+        state,
+        request(
+            method,
+            &format!("/api/v1/devices/{id}{tail}"),
+            Some(BEARER),
+            None,
+        ),
+    )
+    .await;
+    assert!(response.status().is_success(), "{method} {id}{tail}");
+}
+
+/// A phone the operator refuses hears it on its next connect, not after the
+/// pairing window runs out.
+#[tokio::test]
+async fn a_refused_phone_hears_it_was_refused() {
+    let (_test, state, _tendril) = hub("phones-refuse-told").await;
+    let pairing = issue(&state).await;
+    let mut phone = Phone::new(0x48);
+    phone.pair(&pairing).await;
+    let id = phone.identity.device_id();
+    paired(&state, &id).await;
+
+    operator_posts(&state, "POST", &id, "/refuse").await;
+    assert!(device(&state, &id).await.is_none(), "the row is forgotten");
+
+    phone.refused_with(Some(RefusalReason::Revoked)).await;
+    state.phones.shutdown().await;
+}
+
+/// The host that refused its only phone stays up past its idle check, so the
+/// phone can still be told.
+#[tokio::test]
+async fn the_host_stays_up_after_refusing_its_only_phone() {
+    let (_test, state, _tendril) = hub("phones-refuse-linger").await;
+    let pairing = issue(&state).await;
+    let mut phone = Phone::new(0x49);
+    phone.pair(&pairing).await;
+    let id = phone.identity.device_id();
+    paired(&state, &id).await;
+    operator_posts(&state, "POST", &id, "/refuse").await;
+
+    tokio::time::sleep(IDLE_CHECK * 2).await;
+    assert!(
+        state.phones.is_running(),
+        "the host retired after a refusal"
+    );
+    phone.refused_with(Some(RefusalReason::Revoked)).await;
+    state.phones.shutdown().await;
+}
+
+/// The operator confirmed in Tendril's roster and the hub's row has not
+/// caught up: the phone is not unpaired, it connected between the two.
+#[tokio::test]
+async fn a_session_racing_the_confirm_is_not_closed_as_unpaired() {
+    let (_test, state, _tendril) = hub("phones-confirm-race").await;
+    let pairing = issue(&state).await;
+    let mut phone = Phone::new(0x4a);
+    let sas = phone.pair(&pairing).await;
+    let id = phone.identity.device_id();
+    let row = paired(&state, &id).await;
+    let confirmed = call(
+        &state,
+        request(
+            "POST",
+            &format!("/api/v1/devices/{id}/confirm"),
+            Some(BEARER),
+            Some(json!({ "check_string": sas })),
+        ),
+    )
+    .await;
+    assert_eq!(confirmed.status(), StatusCode::OK);
+    agent_hub::store::devices::record_pending(
+        &state.db,
+        &id,
+        row["name"].as_str().expect("name"),
+        row["kind"].as_str().expect("kind"),
+        &sas,
+    )
+    .await
+    .expect("put the row back to pending");
+
+    let session = phone.connect().await.expect("Tendril admits the phone");
+    let mut client = Client::over(session, Arc::clone(phone.roster.roster())).await;
+    assert_eq!(client.closed_with().await, SessionCloseCode::NORMAL);
+    state.phones.shutdown().await;
+}
+
+/// Unpairing records a notice, so a phone that was offline hears it on its
+/// next connect instead of inferring it from silence.
+#[tokio::test]
+async fn an_unpaired_phone_hears_it_on_its_next_connect() {
+    let (_test, state, _tendril, phone, id, mut client) =
+        connected("phones-unpair-told", 0x4b).await;
+    operator_posts(&state, "DELETE", &id, "").await;
+    assert_eq!(client.closed_with().await, SessionCloseCode::REVOKED);
+
+    phone.refused_with(Some(RefusalReason::Revoked)).await;
+    state.phones.shutdown().await;
+}
+
+/// The host that unpaired its only phone stays up past its idle check, so
+/// the phone can still be told.
+#[tokio::test]
+async fn the_host_stays_up_after_unpairing_its_only_phone() {
+    let (_test, state, _tendril, phone, id, mut client) =
+        connected("phones-unpair-linger", 0x4c).await;
+    operator_posts(&state, "DELETE", &id, "").await;
+    assert_eq!(client.closed_with().await, SessionCloseCode::REVOKED);
+
+    tokio::time::sleep(IDLE_CHECK * 2).await;
+    assert!(
+        state.phones.is_running(),
+        "the host retired after an unpair"
+    );
+    phone.refused_with(Some(RefusalReason::Revoked)).await;
+    state.phones.shutdown().await;
+}
+
+/// A hub that cannot read the phone's row says nothing about the phone, so
+/// the session ends without a word the phone would take as an unpairing.
+#[tokio::test]
+async fn a_session_whose_row_cannot_be_read_is_not_closed_as_unpaired() {
+    let (_test, state, _tendril) = hub("phones-row-unreadable").await;
+    let pairing = issue(&state).await;
+    let mut phone = Phone::new(0x4d);
+    let sas = phone.pair(&pairing).await;
+    let id = phone.identity.device_id();
+    paired(&state, &id).await;
+    let confirmed = call(
+        &state,
+        request(
+            "POST",
+            &format!("/api/v1/devices/{id}/confirm"),
+            Some(BEARER),
+            Some(json!({ "check_string": sas })),
+        ),
+    )
+    .await;
+    assert_eq!(confirmed.status(), StatusCode::OK);
+    state
+        .db
+        .connect()
+        .expect("connect")
+        .execute("ALTER TABLE devices RENAME TO devices_gone", ())
+        .await
+        .expect("take the table away");
+
+    let session = phone.connect().await.expect("Tendril admits the phone");
+    let mut client = Client::over(session, Arc::clone(phone.roster.roster())).await;
+    assert_eq!(client.closed_with().await, SessionCloseCode::NORMAL);
     state.phones.shutdown().await;
 }
 
@@ -902,7 +1062,23 @@ async fn a_phone_unpaired_while_the_host_was_down_is_revoked_on_start() {
     );
     issue(&state).await;
     assert_eq!(roster_state(), Some(PeerState::Revoked));
-    phone.refused_with(None).await;
+    // The restarted host listens on a new port the phone has no route to, so
+    // the notice is read where the host would answer from: Tendril's roster.
+    let roster = tendril_runtime::StateStore::open_or_create(tendril.path().join("tendril"))
+        .expect("store")
+        .load_roster()
+        .expect("roster");
+    let key = roster.get(&id).expect("the phone's entry").static_pub;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_secs();
+    assert_eq!(
+        roster.refusal_for_static(&key, now),
+        Some(RefusalReason::Revoked),
+        "the host answers this phone with a revoked refusal"
+    );
+    drop(phone);
     state.phones.shutdown().await;
 }
 
@@ -1255,6 +1431,46 @@ async fn only_the_code_on_screen_can_be_claimed() {
         "a closed code"
     );
     state.phones.shutdown().await;
+}
+
+/// A wake file's target is checked as the host starts, so a destination
+/// Tendril would never dial stops the host there, not the day a wake is sent.
+#[tokio::test]
+async fn a_wake_file_is_checked_for_where_it_points_when_the_host_starts() {
+    use std::os::unix::fs::PermissionsExt;
+    let secret = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    for (url, starts) in [
+        ("https://wake.example.com/hook", true),
+        ("http://127.0.0.1:9/hook", true),
+        ("https://169.254.169.254/hook", false),
+        ("http://wake.example.com/hook", false),
+    ] {
+        let (_test, mut state, tendril) = hub("phones-wake").await;
+        let file = tendril.path().join("wake.json");
+        std::fs::write(
+            &file,
+            json!({ "wake_url": url, "wake_secret_b64": secret }).to_string(),
+        )
+        .expect("write the wake file");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+        state.phones = Arc::new(Slot::new(Ok(Phones {
+            enabled: true,
+            listen: "127.0.0.1:0".parse().expect("address"),
+            relay: PhoneRelay::Off,
+            wake_file: Some(file),
+            state_dir: tendril.path().join("tendril"),
+        })));
+
+        let response = call(&state, post("/api/v1/devices/pairing", Some(BEARER), None)).await;
+        if starts {
+            assert_eq!(response.status(), StatusCode::OK, "{url}");
+            assert!(state.phones.is_running(), "{url}");
+        } else {
+            assert_ne!(response.status(), StatusCode::OK, "{url}");
+            assert!(!state.phones.is_running(), "{url}");
+        }
+        state.phones.shutdown().await;
+    }
 }
 
 /// With no phone paired and no code live, the host stops on its own and the
