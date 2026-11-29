@@ -6,6 +6,12 @@ software release notes and the repository changelog.
 
 ## 2026-11-29
 
+### The hub stops publishing to Pkarr
+
+* **Update**: [ADR 0041](/adr/0041-phones-pair-and-connect-through-tendril.md)
+  says the hub's relay listener neither publishes its address to Pkarr nor
+  resolves through it. [Phones](/operate/phones.md) says what the relay sees.
+
 ### A refused phone hears it
 
 * **Update**: [Phones](/operate/phones.md) says a phone the operator refuses or
