@@ -72,6 +72,8 @@ import dev.agync.agenthub.model.WalkState
 import dev.agync.agenthub.ui.components.HubSheet
 import dev.agync.agenthub.ui.components.HubSnackbar
 import dev.agync.agenthub.ui.components.OpenAnswers
+import dev.agync.agenthub.ui.components.PileOffer
+import dev.agync.agenthub.ui.components.PileSheet
 import dev.agync.agenthub.ui.components.RecommendedMark
 import dev.agync.agenthub.ui.theme.ActionBar
 import dev.agync.agenthub.ui.theme.ButtonKind
@@ -120,6 +122,8 @@ data class WalkActions(
   val onFixWord: (Int, String) -> Unit = { _, _ -> },
   val onUndo: (String) -> Unit = {},
   val onOpenAsk: (Ask) -> Unit = {},
+  /** A tap on a pile's Send: the asks left ticked and the option's label. Voice never reaches this. */
+  val onPile: (List<Ask>, String) -> Unit = { _, _ -> },
 )
 
 /**
@@ -128,7 +132,7 @@ data class WalkActions(
  * for a frame.
  */
 @Composable
-fun WalkScreen(walk: WalkState, run: RunView?, count: Int, level: Float, actions: WalkActions, modifier: Modifier = Modifier, fixing: Int? = null) {
+fun WalkScreen(walk: WalkState, run: RunView?, count: Int, level: Float, actions: WalkActions, modifier: Modifier = Modifier, fixing: Int? = null, initialPile: Boolean = false) {
   // The press that opens the mic starts on a button the listening screen then replaces, so the lift is watched here,
   // on the box that outlives both: the mic closes the moment the last finger leaves the glass.
   val holding = remember { booleanArrayOf(false) }
@@ -161,8 +165,8 @@ fun WalkScreen(walk: WalkState, run: RunView?, count: Int, level: Float, actions
         val ask = walk.ask
         if (ask == null) CheckingScreen(actions, starting = true)
         // A question with no answers to say is replied to by typing, so it takes the buttons layout and its reply field.
-        else if (walk.voiceFirst && (ask.kind == AskKind.Approval || ask.answers.isNotEmpty())) VoiceAsk(walk, ask, run, actions, hold)
-        else ButtonsAsk(walk, ask, run, actions, hold)
+        else if (walk.voiceFirst && (ask.kind == AskKind.Approval || ask.answers.isNotEmpty())) VoiceAsk(walk, ask, run, actions, hold, initialPile)
+        else ButtonsAsk(walk, ask, run, actions, hold, initialPile)
       }
     }
   }
@@ -407,16 +411,18 @@ private fun Captions(walk: WalkState, size: Int = 22) {
   val phrases = walk.phrases
   val marked = (walk.phase as? WalkPhase.Reading)?.phrase
   val optionsAt = if (!walk.confidential && walk.mode == ReadMode.Everything) phrases.indexOfLast { it.text == Readout.options(ask) } else -1
-  fun para(range: IntRange) = buildAnnotatedString {
-    for (i in range) {
-      if (i > range.first) append(" ")
+  fun para(indices: List<Int>) = buildAnnotatedString {
+    indices.forEachIndexed { n, i ->
+      if (n > 0) append(" ")
       if (i == marked) withStyle(SpanStyle(background = c.accentBg)) { append(phrases[i].text) } else append(phrases[i].text)
     }
   }
-  val main = if (optionsAt >= 0) (0 until optionsAt) else phrases.indices
+  // The offer of a pile is spoken, and drawn as its card below, so it is not repeated as a caption.
+  val main = phrases.indices.filter { !phrases[it].offer && (optionsAt < 0 || it < optionsAt) }
   Text(para(main), style = Hub.type.itemTitle.copy(fontSize = size.sp, lineHeight = (size * 1.4f).sp, fontWeight = FontWeight.Medium, color = c.ink), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp))
-  if (optionsAt >= 0) {
-    Text(para(optionsAt..phrases.lastIndex), style = Hub.type.body.copy(fontSize = (size - 2).sp, lineHeight = ((size - 2) * 1.4f).sp, color = c.ink2), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp))
+  val rest = if (optionsAt >= 0) phrases.indices.filter { !phrases[it].offer && it >= optionsAt } else emptyList()
+  if (rest.isNotEmpty()) {
+    Text(para(rest), style = Hub.type.body.copy(fontSize = (size - 2).sp, lineHeight = ((size - 2) * 1.4f).sp, color = c.ink2), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp))
   }
   if (walk.confidential) {
     Label("On screen only")
@@ -434,7 +440,7 @@ private fun Notice(walk: WalkState) {
 private fun UndoLine(run: RunView?, walk: WalkState, onUndo: (String) -> Unit) {
   val undo = run?.undo ?: return
   Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-    HubSnackbar(if (walk.canTalk) "${undo.message}. Say undo." else undo.message, actionLabel = "Undo", onAction = { onUndo(undo.askId) })
+    HubSnackbar(if (walk.canTalk) "${undo.message}. Say undo." else undo.message, actionLabel = undo.actionLabel, onAction = { onUndo(undo.askId) })
   }
 }
 
@@ -490,7 +496,9 @@ private fun SmallVerbs(walk: WalkState, a: WalkActions) {
 
 /** D2 and D4: voice first. The captions, the answers as big rows or Approve and Decline, then Answer by voice. */
 @Composable
-private fun VoiceAsk(walk: WalkState, ask: Ask, run: RunView?, a: WalkActions, hold: () -> Unit) {
+private fun VoiceAsk(walk: WalkState, ask: Ask, run: RunView?, a: WalkActions, hold: () -> Unit, initialPile: Boolean) {
+  var pileOpen by rememberSaveable(ask.id) { mutableStateOf(initialPile) }
+  val pile = run?.pile
   Column(Modifier.fillMaxSize()) {
     SmallTopBar(runTitle(run, "Reading"), titleMuted = true, onBack = a.onEnd, backDescription = "End walk mode", leadGlyph = G.Close) {
       Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { Glyph(G.Head, description = if (walk.report?.headphones == true) "Reading to the headset" else "Reading on the speaker", tint = Hub.colors.ink2) }
@@ -500,6 +508,7 @@ private fun VoiceAsk(walk: WalkState, ask: Ask, run: RunView?, a: WalkActions, h
       Where(ask)
       Captions(walk)
       Notice(walk)
+      if (pile != null) PileOffer(pile, { pileOpen = true }, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).widthIn(max = 640.dp), big = true)
     }
     UndoLine(run, walk, a.onUndo)
     Dock {
@@ -515,12 +524,15 @@ private fun VoiceAsk(walk: WalkState, ask: Ask, run: RunView?, a: WalkActions, h
       SmallVerbs(walk, a)
     }
   }
+  if (pileOpen && pile != null) PileSheet(pile, { asks, label -> pileOpen = false; a.onPile(asks, label) }, { pileOpen = false }, big = true)
 }
 
 /** V1: noisy, or voice off. The ask looks as it does in a run, buttons in front; the mic, when there is one, sits in the app bar. */
 @Composable
-private fun ButtonsAsk(walk: WalkState, ask: Ask, run: RunView?, a: WalkActions, hold: () -> Unit) {
+private fun ButtonsAsk(walk: WalkState, ask: Ask, run: RunView?, a: WalkActions, hold: () -> Unit, initialPile: Boolean) {
   val c = Hub.colors
+  var pileOpen by rememberSaveable(ask.id) { mutableStateOf(initialPile) }
+  val pile = run?.pile
   val q = walk.quality
   var replying by rememberSaveable(ask.id) { mutableStateOf((walk.typing || ask.answers.isEmpty()) && ask.kind == AskKind.Question) }
   var reply by rememberSaveable(ask.id) { mutableStateOf("") }
@@ -559,6 +571,7 @@ private fun ButtonsAsk(walk: WalkState, ask: Ask, run: RunView?, a: WalkActions,
       Where(ask)
       Captions(walk, size = 20)
       Notice(walk)
+      if (pile != null) PileOffer(pile, { pileOpen = true }, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).widthIn(max = 640.dp), big = true)
       if (ask.kind == AskKind.Question) {
         OpenAnswers(ask.agent, opts, { v -> opts.firstOrNull { it.value == v }?.let(a.onAnswer) }, { replying = true }, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).widthIn(max = 640.dp))
         if (replying) {
@@ -586,6 +599,7 @@ private fun ButtonsAsk(walk: WalkState, ask: Ask, run: RunView?, a: WalkActions,
       }
     }
   }
+  if (pileOpen && pile != null) PileSheet(pile, { asks, label -> pileOpen = false; a.onPile(asks, label) }, { pileOpen = false }, big = true)
 }
 
 /** D3 and V4: what was heard, word by word, and what it was taken as. Nothing goes until send or Send. */
@@ -719,11 +733,18 @@ private fun FixWord(w: HeardWord, onClose: () -> Unit, onReplace: (String) -> Un
 @Composable
 private fun EndedScreen(walk: WalkState, run: RunView?, a: WalkActions) {
   val answered = run?.done?.answered?.size ?: 0
+  val decisions = run?.done?.decisions ?: answered
   val back = walk.handedBack
   Column(Modifier.fillMaxSize()) {
     SmallTopBar("Walk mode ended", titleMuted = true, onBack = a.onLeave, backDescription = "Close walk mode", leadGlyph = G.Close)
     Body(Modifier.weight(1f)) {
-      Lede(if (answered == 0) "Nothing answered. You can stop here." else "$answered answered. You can stop here.")
+      Lede(
+        when {
+          answered == 0 -> "Nothing answered. You can stop here."
+          decisions < answered -> "$answered answered in $decisions ${if (decisions == 1) "decision" else "decisions"}. You can stop here."
+          else -> "$answered answered. You can stop here."
+        },
+      )
       when (back.size) {
         0 -> Unit
         1 -> Para("One ask needs a screen: ${back[0].second}. It is waiting on Now.", Hub.colors.ink)

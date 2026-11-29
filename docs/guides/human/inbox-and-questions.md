@@ -146,6 +146,18 @@ the question, why you see it and more context on request. Tap an answer to send 
 **Send** to send the agent's recommended answer. An approval offers **Approve** and **Decline**.
 The run ends on a screen that says you can stop here and lists what is left.
 
+When an agent asks several questions with the same answers, the run offers to answer them
+together. A card under the answers says **Can answer together**, and **Answer 3 together** opens
+a sheet that lists every question it covers, each with a tick. Untick any you want to answer on
+their own, choose the answer (the agent's recommended one is already chosen) and press **Send to
+3**. Nothing is sent until you do. The answers wait 5 seconds on the phone like any other, and
+**Undo all** takes back every one before any of them leaves. Questions pile only when they come
+from the same agent session in one project with the same options and the same recommended option.
+Approvals are never answered together, a pile is at most five questions, and a pile with a
+question due within the hour is not offered. The run's done screen then counts decisions as well
+as questions: "5 done in 3 decisions." In walk mode the ask is read as usual, then one line says
+a tap answers them together; nothing you say sends a pile, and "undo" takes it back whole.
+
 **Walk mode: read aloud**, under the run offer, is the same run read aloud, for walking with
 headphones in. The first time, it says why it wants the microphone before Android asks; without the
 microphone it still reads aloud and you answer with big buttons. It then takes a 2 second sample of

@@ -44,6 +44,7 @@ import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.AskText
 import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.model.LaterOption
+import dev.agync.agenthub.model.Pile
 import dev.agync.agenthub.model.RunDone
 import dev.agync.agenthub.model.RunView
 import dev.agync.agenthub.model.UndoBar
@@ -51,6 +52,8 @@ import dev.agync.agenthub.ui.components.HubSheet
 import dev.agync.agenthub.ui.components.HubSnackbar
 import dev.agync.agenthub.ui.components.KindMark
 import dev.agync.agenthub.ui.components.OpenAnswers
+import dev.agync.agenthub.ui.components.PileOffer
+import dev.agync.agenthub.ui.components.PileSheet
 import dev.agync.agenthub.ui.theme.ActionBar
 import dev.agync.agenthub.ui.theme.ButtonKind
 import dev.agync.agenthub.ui.theme.ButtonSize
@@ -74,6 +77,8 @@ data class RunActions(
   val onUndo: (String) -> Unit,
   val onDone: () -> Unit,
   val onKeepGoing: () -> Unit,
+  /** A pile answered with one choice: the asks left ticked, and the option's label. */
+  val onAnswerPile: (List<Ask>, String) -> Unit = { _, _ -> },
 )
 
 /**
@@ -81,13 +86,16 @@ data class RunActions(
  * stop at the end. Every send waits on the phone with an Undo before it goes.
  */
 @Composable
-fun RunScreen(view: RunView, fmt: Fmt, now: Instant, actions: RunActions, modifier: Modifier = Modifier, initialLater: Boolean = false, initialContext: Boolean = false) {
+fun RunScreen(
+  view: RunView, fmt: Fmt, now: Instant, actions: RunActions, modifier: Modifier = Modifier, initialLater: Boolean = false, initialContext: Boolean = false,
+  initialPile: Boolean = false, initialLeft: Set<String> = emptySet(),
+) {
   val c = Hub.colors
   Box(modifier.fillMaxSize().background(c.bg).testTag("Run")) {
     val done = view.done
     val ask = view.current
     if (done != null) DoneScreen(done, view.undo, fmt, now, actions)
-    else if (ask != null) AskScreen(ask, view.position, view.undo, fmt, now, actions, initialLater, initialContext, hint = view.run.outcomes.isEmpty())
+    else if (ask != null) AskScreen(ask, view.position, view.undo, fmt, now, actions, initialLater, initialContext, hint = view.run.outcomes.isEmpty(), pile = view.pile, initialPile = initialPile, initialLeft = initialLeft)
   }
 }
 
@@ -103,8 +111,11 @@ private fun sentences(text: String): String {
 }
 
 @Composable
-private fun AskScreen(ask: Ask, position: String, undo: UndoBar?, fmt: Fmt, now: Instant, a: RunActions, initialLater: Boolean, initialContext: Boolean, hint: Boolean) {
+private fun AskScreen(
+  ask: Ask, position: String, undo: UndoBar?, fmt: Fmt, now: Instant, a: RunActions, initialLater: Boolean, initialContext: Boolean, hint: Boolean, pile: Pile?, initialPile: Boolean, initialLeft: Set<String>,
+) {
   val c = Hub.colors
+  var pileOpen by rememberSaveable(ask.id) { mutableStateOf(initialPile) }
   var later by rememberSaveable(ask.id) { mutableStateOf(initialLater) }
   var contextOpen by rememberSaveable(ask.id) { mutableStateOf(initialContext) }
   var replying by rememberSaveable(ask.id) { mutableStateOf(false) }
@@ -176,6 +187,7 @@ private fun AskScreen(ask: Ask, position: String, undo: UndoBar?, fmt: Fmt, now:
           textStyle = Hub.type.meta.copy(fontSize = 15.sp), minHeight = 48.dp, description = "Note for ${ask.agent}",
         )
       }
+      if (pile != null) PileOffer(pile, { pileOpen = true }, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).widthIn(max = 640.dp))
       // The swipes are named once, on the run's first screen; the buttons do the same on every one.
       if (hint) {
         Text(
@@ -208,13 +220,14 @@ private fun AskScreen(ask: Ask, position: String, undo: UndoBar?, fmt: Fmt, now:
       LaterPicker(ask, fmt, now, { o -> later = false; a.onLater(ask, o) }) { later = false }
     }
   }
+  if (pileOpen && pile != null) PileSheet(pile, { asks, label -> pileOpen = false; a.onAnswerPile(asks, label) }, { pileOpen = false }, initialLeft = initialLeft)
 }
 
 /** The answer still held on the phone, with its Undo, above the dock. The words do not count down. */
 @Composable
 private fun UndoLine(undo: UndoBar, onUndo: (String) -> Unit) {
   Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-    HubSnackbar(undo.message, actionLabel = "Undo", onAction = { onUndo(undo.askId) })
+    HubSnackbar(undo.message, actionLabel = undo.actionLabel, onAction = { onUndo(undo.askId) })
   }
 }
 

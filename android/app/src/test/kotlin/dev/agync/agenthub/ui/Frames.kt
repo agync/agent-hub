@@ -76,7 +76,7 @@ object Frames {
   val names =
     listOf(
       "pair-welcome", "pair-scan", "pair-confirm", "pair-sas", "pair-sas-slow", "pair-confirmed", "pair-refused", "pair-ran-out", "pair-notify", "pair-manual", "pair-code-failed", "pair-camera-denied", "pair-notify-denied",
-      "pair-too-old", "home", "home-top", "home-steady", "home-since", "digest", "digest-open", "digest-seen", "digest-all-seen", "digest-calm", "digest-200", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-undo", "run-later", "run-done", "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4", "walk-v5", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
+      "pair-too-old", "home", "home-top", "home-steady", "home-since", "digest", "digest-open", "digest-seen", "digest-all-seen", "digest-calm", "digest-200", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-undo", "run-later", "run-done", "run-pile", "run-pile-sheet", "run-pile-left", "run-pile-undo", "walk-pile", "walk-pile-sheet", "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4", "walk-v5", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
       "item-question", "item-question-rec", "item-approval", "item-enrol", "item-queued", "item-refused", "item-resolved",
       "projects", "project-feed", "project-sessions", "session", "artifacts", "artifact-viewer", "artifact-locked",
       "hub", "member", "settings", "storage-prune", "tablet", "nav-200", "search",
@@ -179,6 +179,40 @@ object Frames {
     }
   }
 
+  /** Three questions from docs-writer with the same answers: the pile the board draws. */
+  private val pileAsks =
+    listOf("Getting started" to 30L, "Pairing a phone" to 20L, "Storage and prune" to 10L).mapIndexed { i, (page, minutes) ->
+      dev.agync.agenthub.model.Ask(
+        "PG${i + 1}", dev.agync.agenthub.model.AskKind.Question, "docs-writer", "Publish $page?", prose = "The page is built and checked. It goes live on the docs site.",
+        project = "docs-site", tool = "claude", askedAt = Fixtures.now.minusSeconds(minutes * 60), answers = listOf("Publish (recommended)", "Hold", "Later"),
+        receipts = dev.agync.agenthub.model.Receipts(session = "docs-writer-s"),
+      )
+    }
+
+  /** The run frames of a pile: three same-shaped asks, on screen, opened, with one left out, held with Undo all, and in walk mode. */
+  private fun pileFrame(name: String): Frame {
+    val ids = pileAsks.mapTo(HashSet()) { it.id }
+    var run = FocusRun(pileAsks, quick = false)
+    var held = emptyMap<String, HeldDecision>()
+    var waiting: Set<String> = ids
+    if (name == "run-pile-undo") {
+      held = pileAsks.associate { it.id to held(it, DecisionKind.Answer, "Publish (recommended)", "Publish").copy(group = "g1") }
+      waiting = emptySet()
+      run = run.answeredTogether(ids.toList(), "Publish", waiting)
+    }
+    val view = RunView.of(run, dev.agync.agenthub.model.SteadyView(), held, waiting, Fixtures.now)
+    if (name.startsWith("walk-pile")) {
+      val machine =
+        dev.agync.agenthub.model.WalkMachine(dev.agync.agenthub.model.SpeakerReads.Titles, zone = fmt.zone, now = { Fixtures.now }).apply {
+          open(true, true); checked(headset); start(); shown(pileAsks.first(), false, pile = view.pile); phraseStarted(0)
+        }
+      return Frame(name) { dev.agync.agenthub.ui.screens.WalkScreen(machine.state, view, 3, 0.6f, dev.agync.agenthub.ui.screens.WalkActions(), initialPile = name == "walk-pile-sheet") }
+    }
+    return Frame(name) {
+      RunScreen(view, fmt, Fixtures.now, noRun, initialPile = name == "run-pile-sheet" || name == "run-pile-left", initialLeft = if (name == "run-pile-left") setOf("PG2") else emptySet())
+    }
+  }
+
   private fun itemVm(rig: Fixtures.Rig, id: String) = ItemViewModel(rig.repo, id, Fixtures.fmt(), rig.clock)
 
   private val fmt: Fmt = Fixtures.fmt()
@@ -265,6 +299,7 @@ object Frames {
         val first = opened(rig)
         Frame(name, nav = 0, badge = 3) { NowScreen(steadyUi(rig, first.hold, state.sent, state), fmt, noNow.copy(onStartRun = {}), initialScrollIndex = 4) }
       }
+      "run-pile", "run-pile-sheet", "run-pile-left", "run-pile-undo", "walk-pile", "walk-pile-sheet" -> pileFrame(name)
       "run-offer" -> {
         rig.repo.unsnooze("DS5REF")
         Frame(name, nav = 0, badge = 4) { NowScreen(steadyUi(rig), fmt, noNow.copy(onStartRun = {}, onWalk = {})) }

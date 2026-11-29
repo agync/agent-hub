@@ -198,6 +198,11 @@ class SeededHub(
     )
   }
 
+  /** Puts an ask on the hub, as an agent posting one would. */
+  fun post(ask: Ask) {
+    asks += ask
+  }
+
   override suspend fun ask(id: String): Ask {
     gate()
     return asks.firstOrNull { it.id == id } ?: throw HubException.Unreachable("no ask $id")

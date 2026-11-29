@@ -544,6 +544,7 @@ private fun RunRoute(nowVm: NowViewModel, nowUi: dev.agync.agenthub.viewmodel.No
       onUndo = { nowVm.undo(it) },
       onDone = ::leave,
       onKeepGoing = nowVm::keepGoing,
+      onAnswerPile = { asks, label -> nowVm.runAnswerPile(asks, label) },
     ),
   )
 }
@@ -571,6 +572,8 @@ private fun WalkRoute(
       override fun startRun(): Boolean = nowVm.startWalk().also { started = it }
 
       override fun answer(ask: Ask, option: dev.agync.agenthub.model.AnswerOption) = nowVm.runAnswer(ask, option.value)
+
+      override fun answerPile(asks: List<Ask>, label: String) { nowVm.runAnswerPile(asks, label) }
 
       override fun decide(ask: Ask, approve: Boolean, note: String?) = gated("${if (approve) "Approve" else "Decline"} ${ask.agent}") { nowVm.runDecide(ask, approve, note) }
 
@@ -611,7 +614,7 @@ private fun WalkRoute(
   LaunchedEffect(current?.id, projectsKnown) {
     if (current != null && projectsKnown) {
       val asks = run.run.asks
-      controller.on { shown(current, confidential?.contains(current.project) ?: true, last = asks.lastOrNull()?.id == current.id) }
+      controller.on { shown(current, confidential?.contains(current.project) ?: true, last = asks.lastOrNull()?.id == current.id, pile = run.pile) }
     }
   }
   LaunchedEffect(started && run?.done != null) { if (started && run?.done != null) controller.on { runDone() } }
@@ -655,6 +658,11 @@ private fun WalkRoute(
       onFixWord = { i, w -> controller.on { fixWord(i, w) } },
       // Taken back from the end screen, the answer stays unsent and walk mode stays ended: the ask waits on Now.
       onUndo = { id -> if (nowVm.undo(id) && walk.phase == dev.agync.agenthub.model.WalkPhase.Ended) nowVm.endRun() },
+      onPile = { asks, label ->
+        val ids = asks.mapTo(HashSet()) { it.id }
+        val ends = run?.run?.let { r -> r.asks.all { it.id in r.outcomes || it.id in ids } } ?: false
+        controller.on { pileTapped(asks, label, ends) }
+      },
       onOpenAsk = { ask -> controller.close(); nowVm.closeRun(); nav.replace(Route.Item(ask.id)) },
     ),
   )

@@ -6,6 +6,15 @@ software release notes and the repository changelog.
 
 ## 2026-11-29
 
+### The Android app offers a pile of similar questions inside a run
+
+* **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says
+  a run on the Android app offers to answer questions together when one agent
+  asks several with the same options and the same recommended one, lists every
+  question with a tick so any can be left out, never piles an approval, holds
+  the answers for the 5 second undo as a group with **Undo all**, counts
+  decisions on the done screen, and in walk mode is never sent by voice alone.
+
 ### Agent replies and linked asks
 
 * **Update**: [ADR 0042](/adr/0042-follow-ups-steer-an-answered-ask.md) gains
