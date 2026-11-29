@@ -128,6 +128,49 @@ pub struct Parent {
     pub summary: Option<String>,
 }
 
+/// An ask's whole family as the owner reads it, in commit order.
+#[derive(Debug, Clone, Serialize)]
+pub struct Thread {
+    /// The first ask of the family.
+    pub event_id: String,
+    pub project_id: String,
+    pub entries: Vec<ThreadEntry>,
+}
+
+/// One message of an ask family.
+#[derive(Debug, Clone, Serialize)]
+pub struct ThreadEntry {
+    pub event_id: String,
+    pub kind: String,
+    /// `ask`, `linked_ask`, `answer`, `decision`, `follow_up` or `reply`.
+    pub role: &'static str,
+    /// The ask of the family this entry belongs to: an ask's own id, or the
+    /// ask whose thread the entry sits on.
+    pub ask_id: String,
+    /// The first ask, on a linked ask.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_id: Option<String>,
+    pub summary: String,
+    /// The words: an answer's or a follow-up's body, a decision's line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body: Option<String>,
+    /// `approved` or `declined`, on a decision.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub decision: Option<String>,
+    pub payload: Option<serde_json::Value>,
+    /// An ask's inbox status.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+    /// When a follow-up was handed to an agent. Best effort.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivered_at: Option<String>,
+    pub actor: String,
+    pub author: crate::author::AuthorView,
+    /// `hub` for the hub's own act, null for a call.
+    pub origin: Option<String>,
+    pub created_at: String,
+}
+
 /// Status counts for the home summary.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Counts {
@@ -636,6 +679,117 @@ async fn name_projects(conn: &Connection, items: &mut [InboxItem]) -> Result<()>
         item.project_display_name = names.get(&item.project_id).cloned();
     }
     Ok(())
+}
+
+/// The family of the ask `event_id`, which may be the first ask or one of its
+/// linked asks: the first ask, its linked asks and every event on their
+/// threads, oldest first. `None` when the event is not a question or an
+/// approval.
+pub async fn thread(db: &Database, event_id: &str) -> Result<Option<Thread>> {
+    let conn = super::connect(db)?;
+    let Some(link) = crate::store::events::ask_link(&conn, event_id).await? else {
+        return Ok(None);
+    };
+    if !link.is_ask() {
+        return Ok(None);
+    }
+    let root = link.parent_id.unwrap_or_else(|| event_id.to_string());
+
+    let mut rows = conn
+        .query(
+            &crate::store::events::family_select("e.id"),
+            vec![Value::Text(root.clone())],
+        )
+        .await
+        .map_err(engine)?;
+    let mut ids = Vec::new();
+    while let Some(row) = rows.next().await.map_err(engine)? {
+        ids.push(Value::Text(required_text(&row, 0)?));
+    }
+    drop(rows);
+
+    let mut params = vec![Value::Text(link.project_id.clone())];
+    let holes: Vec<String> = (2..=ids.len() + 1).map(|at| format!("?{at}")).collect();
+    params.extend(ids);
+    let mut rows = conn
+        .query(
+            &format!(
+                "SELECT e.id, e.kind, e.summary, e.payload, e.thread_id, e.parent_id,
+                        e.created_at, i.status, d.delivered_at, e.actor,
+                        e.author_kind, e.member_id, e.agent, e.session_id, e.origin,
+                        (SELECT s.session_name FROM sessions s WHERE s.id = e.session_id)
+                 FROM events e
+                 LEFT JOIN inbox i ON i.event_id = e.id
+                 LEFT JOIN follow_up_deliveries d ON d.event_id = e.id
+                 WHERE e.project_id = ?1 AND e.id IN ({})
+                 ORDER BY e.id ASC",
+                holes.join(", ")
+            ),
+            params,
+        )
+        .await
+        .map_err(engine)?;
+    let mut entries: Vec<ThreadEntry> = Vec::new();
+    while let Some(row) = rows.next().await.map_err(engine)? {
+        let payload: Option<serde_json::Value> = match text_at(&row, 3)? {
+            Some(json) => Some(
+                serde_json::from_str(&json)
+                    .map_err(|err| Error::Engine(format!("stored payload is not JSON: {err}")))?,
+            ),
+            None => None,
+        };
+        let id = required_text(&row, 0)?;
+        let kind = required_text(&row, 1)?;
+        let thread_id = text_at(&row, 4)?;
+        let parent_id = text_at(&row, 5)?;
+        let on_ask = thread_id.clone().unwrap_or_else(|| id.clone());
+        let decided = payload
+            .as_ref()
+            .and_then(|payload| payload.get("decision"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_string);
+        let role = if id == root {
+            "ask"
+        } else if kind == "question" || kind == "approval" {
+            "linked_ask"
+        } else if kind == "answer" && decided.is_some() {
+            "decision"
+        } else if kind == "answer" {
+            "answer"
+        } else if kind == "follow_up" {
+            "follow_up"
+        } else {
+            "reply"
+        };
+        let is_ask = role == "ask" || role == "linked_ask";
+        entries.push(ThreadEntry {
+            ask_id: if is_ask { id.clone() } else { on_ask },
+            body: payload
+                .as_ref()
+                .and_then(|payload| payload.get("body"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            decision: if role == "decision" { decided } else { None },
+            status: if is_ask { text_at(&row, 7)? } else { None },
+            delivered_at: text_at(&row, 8)?,
+            actor: required_text(&row, 9)?,
+            author: crate::store::events::author_at(&row, 10, 9)?
+                .view(text_at(&row, 15)?.as_deref()),
+            origin: text_at(&row, 14)?,
+            created_at: required_text(&row, 6)?,
+            summary: required_text(&row, 2)?,
+            event_id: id,
+            kind,
+            role,
+            parent_id,
+            payload,
+        });
+    }
+    Ok(Some(Thread {
+        event_id: root,
+        project_id: link.project_id,
+        entries,
+    }))
 }
 
 /// Give each decided approval on a page its outcome, in one read for the page.

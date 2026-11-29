@@ -54,6 +54,7 @@ pub const ALLOWED: &[(&str, &str)] = &[
     ("GET", "/api/v1/inbox/{event_id}"),
     ("POST", "/api/v1/inbox/read-all"),
     ("POST", "/api/v1/inbox/{event_id}/follow-up"),
+    ("GET", "/api/v1/inbox/{event_id}/thread"),
     ("POST", "/api/v1/inbox/{event_id}/read"),
     ("POST", "/api/v1/inbox/{event_id}/unread"),
     ("POST", "/api/v1/questions/{id}/answer"),
