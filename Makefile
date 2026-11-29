@@ -239,8 +239,9 @@ container/build: ## Build the container image
 # Gradle under the host-friendly resource cap, and never installs anything.
 #
 # The app takes pairing, keys and transport from Tendril's Kotlin binding. `android/tendril`
-# builds it from a Tendril checkout (TENDRIL_DIR) at a pinned ref (TENDRIL_REF).
-android/tendril: ## Build the Tendril Kotlin binding AAR (TENDRIL_DIR=path to a Tendril checkout)
+# downloads the release AAR and checks its pinned SHA-256; with TENDRIL_DIR set it builds from that
+# checkout at TENDRIL_REF instead.
+android/tendril: ## Fetch the Tendril Kotlin binding AAR (TENDRIL_DIR=path builds it from a checkout)
 	android/scripts/tendril-aar.sh
 
 android/build: ## Build the debug APK

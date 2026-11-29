@@ -20,7 +20,6 @@ turbine = "1.2.1"
 okhttp = "5.5.1"
 commonmark = "0.33.0"
 glance = "1.2.0"
-tendrilFallback = "0.1.0"
 
 [libraries]
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
