@@ -9,6 +9,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -34,11 +35,12 @@ object Fixtures {
 
   fun fmt() = Fmt(ZoneOffset.UTC, Locale.UK)
 
-  class Rig(val clock: MutableClock = clock(), val seeded: SeededHub = SeededHub(clock), val store: MemoryStore = MemoryStore()) {
-    val repo = HubRepository(hub, seeded, store, clock)
+  /** A seeded hub and its repository. With a [scope], held answers wait and send there, on the test's clock. */
+  class Rig(val clock: MutableClock = clock(), val seeded: SeededHub = SeededHub(clock), val store: MemoryStore = MemoryStore(), scope: CoroutineScope? = null) {
+    val repo = if (scope == null) HubRepository(hub, seeded, store, clock) else HubRepository(hub, seeded, store, clock, scope = scope)
   }
 
-  fun rig() = Rig()
+  fun rig(scope: CoroutineScope? = null) = Rig(scope = scope)
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

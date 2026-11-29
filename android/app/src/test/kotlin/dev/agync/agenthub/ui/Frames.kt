@@ -46,6 +46,13 @@ import dev.agync.agenthub.model.SteadyGroup
 import dev.agync.agenthub.model.SteadyHold
 import dev.agync.agenthub.model.SteadyList
 import dev.agync.agenthub.ui.screens.QuickSheet
+import dev.agync.agenthub.ui.screens.RunActions
+import dev.agync.agenthub.ui.screens.RunScreen
+import dev.agync.agenthub.data.DecisionKind
+import dev.agync.agenthub.data.HeldDecision
+import dev.agync.agenthub.data.QueuedDecision
+import dev.agync.agenthub.model.FocusRun
+import dev.agync.agenthub.model.RunView
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
@@ -62,7 +69,7 @@ object Frames {
   val names =
     listOf(
       "pair-welcome", "pair-scan", "pair-confirm", "pair-sas", "pair-sas-slow", "pair-confirmed", "pair-refused", "pair-ran-out", "pair-notify", "pair-manual", "pair-code-failed", "pair-camera-denied", "pair-notify-denied",
-      "pair-too-old", "home", "home-top", "home-steady", "home-steady-200", "home-held", "home-new", "home-done", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
+      "pair-too-old", "home", "home-top", "home-steady", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-undo", "run-later", "run-done", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
       "item-question", "item-question-rec", "item-approval", "item-enrol", "item-queued", "item-refused", "item-resolved",
       "projects", "project-feed", "project-sessions", "session", "artifacts", "artifact-viewer", "artifact-locked",
       "hub", "member", "settings", "storage-prune", "tablet", "nav-200", "search",
@@ -77,12 +84,30 @@ object Frames {
     vm.ui.value.copy(kind = NowScreenKind.Content, meta = "Tue 24 Nov · 2 live · synced 14:32", lastVia = "LAN")
 
   /** Now with the steady list in [hold]'s order, built the way the view model builds it. */
-  private fun steadyUi(rig: Fixtures.Rig, hold: SteadyHold? = null, sent: Map<String, Sent> = emptyMap()): dev.agync.agenthub.viewmodel.NowUi {
-    val state = rig.repo.state.value
+  private fun steadyUi(rig: Fixtures.Rig, hold: SteadyHold? = null, sent: Map<String, Sent> = emptyMap(), state: dev.agync.agenthub.data.HubState = rig.repo.state.value): dev.agync.agenthub.viewmodel.NowUi {
+    val view = SteadyList.arrange(hold, state, Fixtures.now, fmt.zone, sent).view
     return nowVm(rig).ui.value.copy(
       kind = NowScreenKind.Content, meta = "Tue 24 Nov · 2 live · synced 14:32", lastVia = "LAN",
-      model = NowBuilder.build(state, Fixtures.now, fmt), steady = SteadyList.arrange(hold, state, Fixtures.now, fmt.zone, sent).view,
+      model = NowBuilder.build(state, Fixtures.now, fmt), steady = view, offer = FocusRun.offer(view),
     )
+  }
+
+  /** A decision held on the phone, as the repository holds one, without a timer that could send it mid-frame. */
+  private fun held(ask: dev.agync.agenthub.model.Ask, kind: DecisionKind, text: String?, label: String) =
+    HeldDecision(QueuedDecision(ask.id, ask.agent, ask.sentence, kind, text, queuedAtEpochMilli = Fixtures.now.toEpochMilli()), label, Fixtures.now.plusSeconds(5).toEpochMilli())
+
+  private val noRun = RunActions({}, { _, _ -> }, { _, _, _ -> }, { _, _ -> }, {}, {}, {})
+
+  /** The run of every ask Now offers, moved on past [answered], with [held] still on the phone. */
+  private fun runView(rig: Fixtures.Rig, answered: List<Pair<String, String>>, held: Map<String, HeldDecision>, end: Boolean = false, opened: dev.agync.agenthub.model.Arranged = opened(rig)): RunView {
+    val sent = held.mapValues { Sent(it.value.label, Fixtures.now) } + answered.associate { (id, label) -> id to Sent(label, Fixtures.now) }
+    val state = rig.repo.state.value.let { s -> s.copy(held = held, sent = sent) }
+    val view = SteadyList.arrange(opened.hold, state, Fixtures.now, fmt.zone, state.sent).view
+    val waiting = state.snapshot!!.asks.filter { it.waiting }.mapTo(HashSet()) { it.id }
+    var run = FocusRun.start(FocusRun.offer(opened.view)!!, quick = false)
+    for ((id, label) in answered) run = run.answered(id, label, waiting)
+    if (end) run = run.end()
+    return RunView.of(run, view, held, waiting)
   }
 
   private fun opened(rig: Fixtures.Rig) = SteadyList.arrange(null, rig.repo.state.value, Fixtures.now, fmt.zone, emptyMap())
@@ -155,6 +180,38 @@ object Frames {
           }
         }
         Frame(name, nav = 0, badge = 2) { NowScreen(steadyUi(rig, first.hold, sent), fmt, noNow) }
+      }
+      "home-holding" -> {
+        rig.repo.unsnooze("DS5REF")
+        val ask = rig.repo.state.value.snapshot!!.asks.first { it.id == "DS5REF" }
+        val h = held(ask, DecisionKind.Answer, ask.answers.first(), "Reference")
+        val state = rig.repo.state.value.copy(held = mapOf("DS5REF" to h), sent = mapOf("DS5REF" to Sent("Reference", Fixtures.now)))
+        val first = opened(rig)
+        Frame(name, nav = 0, badge = 3) { NowScreen(steadyUi(rig, first.hold, state.sent, state), fmt, noNow.copy(onStartRun = {}), initialScrollIndex = 4) }
+      }
+      "run-offer" -> {
+        rig.repo.unsnooze("DS5REF")
+        Frame(name, nav = 0, badge = 4) { NowScreen(steadyUi(rig), fmt, noNow.copy(onStartRun = {})) }
+      }
+      "run-approval", "run-ask", "run-ask-context", "run-undo", "run-later", "run-done" -> {
+        rig.repo.unsnooze("DS5REF")
+        val asks = rig.repo.state.value.snapshot!!.asks.associateBy { it.id }
+        val approved = held(asks.getValue("7HQ2KD"), DecisionKind.Approve, null, "Approved")
+        val view =
+          when (name) {
+            "run-approval", "run-later" -> runView(rig, emptyList(), emptyMap())
+            "run-ask", "run-ask-context" -> runView(rig, listOf("7HQ2KD" to "Approved"), emptyMap())
+            "run-undo" -> runView(rig, listOf("7HQ2KD" to "Approved"), mapOf("7HQ2KD" to approved))
+            else -> {
+              val before = opened(rig)
+              runBlocking {
+                rig.repo.decide(asks.getValue("7HQ2KD"), true, null)
+                rig.repo.answer(asks.getValue("DS5REF"), "Reference (recommended)")
+              }
+              runView(rig, listOf("7HQ2KD" to "Approved", "DS5REF" to "Reference"), emptyMap(), end = true, opened = before)
+            }
+          }
+        Frame(name) { RunScreen(view, fmt, Fixtures.now, noRun, initialLater = name == "run-later", initialContext = name == "run-ask-context") }
       }
       "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later" -> {
         rig.repo.unsnooze("DS5REF")

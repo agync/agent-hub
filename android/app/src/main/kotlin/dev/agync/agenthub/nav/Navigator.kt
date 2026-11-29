@@ -17,6 +17,9 @@ sealed interface Route {
 
   data class Item(val askId: String) : Route
 
+  /** A focus run: one ask to a screen, then a planned stop. */
+  data object Run : Route
+
   data class Project(val name: String, val tab: Int = 0) : Route
 
   data class Session(val id: String) : Route

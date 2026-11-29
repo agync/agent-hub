@@ -67,6 +67,10 @@ data class QueuedDecision(
     }
 }
 
+/** An answer or decision held on this phone until [untilEpochMilli], then sent. [label] is what the person chose, as shown. */
+@Serializable
+data class HeldDecision(val decision: QueuedDecision, val label: String, val untilEpochMilli: Long)
+
 /** Device-local snoozes: per phone, never sent to the hub. */
 @Serializable
 data class Snoozes(val untilEpochMilli: Map<String, Long> = emptyMap())

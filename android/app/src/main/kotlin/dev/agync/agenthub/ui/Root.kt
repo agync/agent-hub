@@ -60,6 +60,8 @@ import dev.agync.agenthub.ui.screens.ProjectScreen
 import dev.agync.agenthub.ui.screens.ProjectsScreen
 import dev.agync.agenthub.ui.screens.ProtectedGate
 import dev.agync.agenthub.ui.screens.QuickSheet
+import dev.agync.agenthub.ui.screens.RunActions
+import dev.agync.agenthub.ui.screens.RunScreen
 import dev.agync.agenthub.ui.screens.deviceWord
 import dev.agync.agenthub.ui.screens.SessionScreen
 import dev.agync.agenthub.ui.screens.TabletListHeader
@@ -220,12 +222,23 @@ private fun MainShell(container: AppContainer, repo: HubRepository, platform: Pl
   }
   // The steady list keeps its order for as long as Now stays up, and is put together again on coming back to it.
   LaunchedEffect(route == Route.Now) { if (route == Route.Now) nowVm.enteredNow() else nowVm.leftNow() }
+  // A held answer is sent as the app leaves the screen, so nothing waits on a stopped app. A rotation is not leaving.
+  val activity = androidx.activity.compose.LocalActivity.current
+  OnAppForeground(onLeft = { if (activity?.isChangingConfigurations != true) container.flushHeld() }, onReturned = {})
+  val currentRoute by androidx.compose.runtime.rememberUpdatedState(route)
   LaunchedEffect(Unit) {
     nowVm.events.collect { e ->
       snack = when (e) {
-        is NowEvent.Snoozed -> Snack("Later on this $device, until ${e.until}", "Undo") { nowVm.undoSnooze(e.askId); snack = null }
+        // In a run the ask has already moved on, and the snack would sit over the dock; the done screen lists it.
+        is NowEvent.Snoozed ->
+          if (currentRoute == Route.Run) snack
+          else Snack("Later on this $device, until ${e.until}", "Undo") { nowVm.undoSnooze(e.askId); snack = null }
         is NowEvent.Queued -> Snack(e.what)
         is NowEvent.Refused -> Snack(e.what)
+        // On Now the row carries the Undo, and a run has its own bar above the dock.
+        is NowEvent.Held ->
+          if (currentRoute == Route.Now || currentRoute == Route.Run) snack
+          else Snack(e.message, "Undo", HubRepository.HOLD.toMillis()) { snack = if (nowVm.undo(e.askId)) null else Snack("Already sent. It cannot be taken back.") }
       }
     }
   }
@@ -265,7 +278,8 @@ private fun MainShell(container: AppContainer, repo: HubRepository, platform: Pl
   }
 
   val nowActions = NowActions(
-    onQuick = ::openQuick, onShowNew = nowVm::show,
+    onQuick = ::openQuick, onShowNew = nowVm::show, onUndo = { nowVm.undo(it) },
+    onStartRun = { quick -> nowVm.startRun(quick); nav.push(Route.Run) },
     onOpenAsk = { nav.push(Route.Item(it.id)) }, onVerb = ::onVerb, onFilter = nowVm::setFilter, onRefresh = nowVm::refresh, onPullRefresh = nowVm::pullToRefresh,
     onSwitchHub = { sheet = { HubSwitchSheet(container, repo.hub.id, { sheet = null }, onPair) } },
     onSearch = { nav.push(Route.Search) },
@@ -346,7 +360,8 @@ private fun RouteContent(
         state.snapshot?.info?.phones?.joinToString(" · ") { if (it.thisPhone) it.name + ", this one" else it.name }.orEmpty(), vm.members::reload,
       )
     }
-    is Route.Item -> ItemRoute(route.askId, container, repo, nav, platform, gated, sheet)
+    is Route.Item -> ItemRoute(route.askId, container, repo, nav, platform, gated, sheet, heldOrder = nowVm::heldOrder)
+    Route.Run -> RunRoute(nowVm, nowUi, fmt, nav, gated)
     is Route.Project -> {
       val vm: ProjectViewModel = viewModel(key = "project-" + route.name, factory = viewModelFactory { initializer { ProjectViewModel(repo, route.name) } })
       ProjectScreen(vm, state, fmt, now, { nav.pop() }, { nav.push(Route.Search) }, { openWeb("/projects/" + route.name + "/wiki") }, { nav.push(Route.Item(it)) }, { nav.push(Route.Session(it)) }, { nav.push(Route.Viewer(it)) }, initialTab = route.tab)
@@ -441,8 +456,11 @@ private fun rememberTicker(vm: NowViewModel): Int {
 }
 
 @Composable
-private fun ItemRoute(askId: String, container: AppContainer, repo: HubRepository, nav: Navigator, platform: Platform, gated: (String, () -> Unit) -> Unit, sheet: ((@Composable () -> Unit)?) -> Unit, wide: Boolean = false) {
-  val vm: ItemViewModel = viewModel(key = "item-$askId", factory = viewModelFactory { initializer { ItemViewModel(repo, askId, container.fmt, container.clock) } })
+private fun ItemRoute(
+  askId: String, container: AppContainer, repo: HubRepository, nav: Navigator, platform: Platform, gated: (String, () -> Unit) -> Unit, sheet: ((@Composable () -> Unit)?) -> Unit,
+  wide: Boolean = false, heldOrder: () -> List<String> = { emptyList() },
+) {
+  val vm: ItemViewModel = viewModel(key = "item-$askId", factory = viewModelFactory { initializer { ItemViewModel(repo, askId, container.fmt, container.clock, heldOrder) } })
   val ui by vm.ui.collectAsState()
   val clipboard = platform
   var noteVersion by remember { mutableIntStateOf(0) }
@@ -474,6 +492,34 @@ private fun ItemRoute(askId: String, container: AppContainer, repo: HubRepositor
 }
 
 @Composable
+private fun RunRoute(nowVm: NowViewModel, nowUi: dev.agync.agenthub.viewmodel.NowUi, fmt: dev.agync.agenthub.model.Fmt, nav: Navigator, gated: (String, () -> Unit) -> Unit) {
+  val view = nowUi.run
+  fun leave() {
+    nowVm.closeRun()
+    nav.pop()
+  }
+  // The back gesture ends a run where it is, as the close glyph does; on the done screen it goes back to Now.
+  BackHandler { if (view?.done == null) nowVm.endRun() else leave() }
+  if (view == null) {
+    // The run has only just started and the screen state has yet to catch up, or there is no run to show.
+    LaunchedEffect(Unit) { if (!nowVm.inRun() && nav.current == Route.Run) nav.pop() }
+    return
+  }
+  RunScreen(
+    view, fmt, nowUi.now,
+    RunActions(
+      onClose = nowVm::endRun,
+      onAnswer = nowVm::runAnswer,
+      onDecide = { ask, approve, note -> gated("${if (approve) "Approve" else "Decline"} ${ask.agent}") { nowVm.runDecide(ask, approve, note) } },
+      onLater = { ask, o -> nowVm.runLater(ask, o.until) },
+      onUndo = { nowVm.undo(it) },
+      onDone = ::leave,
+      onKeepGoing = nowVm::keepGoing,
+    ),
+  )
+}
+
+@Composable
 private fun TabletNow(container: AppContainer, repo: HubRepository, nowVm: NowViewModel, nowActions: NowActions, nav: Navigator, platform: Platform, gated: (String, () -> Unit) -> Unit) {
   val ui by nowVm.ui.collectAsStateWithLifecycle()
   var selected by remember { mutableStateOf<String?>(null) }
@@ -482,10 +528,10 @@ private fun TabletNow(container: AppContainer, repo: HubRepository, nowVm: NowVi
   Row(Modifier.fillMaxSize()) {
     Column(Modifier.width(420.dp).fillMaxHeight().hairlineRight(Hub.colors.line)) {
       TabletListHeader(ui.hubName, nowActions.onSwitchHub, nowActions.onSearch)
-      NowScreen(ui, container.fmt, nowActions.copy(onOpenAsk = { selected = it.id }, onQuick = null), selectedAskId = shown, bar = false, modifier = Modifier.weight(1f))
+      NowScreen(ui, container.fmt, nowActions.copy(onOpenAsk = { selected = it.id }, onQuick = null, onStartRun = null), selectedAskId = shown, bar = false, modifier = Modifier.weight(1f))
     }
     Box(Modifier.weight(1f).fillMaxHeight()) {
-      if (shown != null) ItemRoute(shown, container, repo, nav, platform, gated, {}, wide = true)
+      if (shown != null) ItemRoute(shown, container, repo, nav, platform, gated, {}, wide = true, heldOrder = nowVm::heldOrder)
       else Text("Nothing waits on you.", style = Hub.type.body.copy(color = Hub.colors.ink2), modifier = Modifier.padding(32.dp))
     }
   }

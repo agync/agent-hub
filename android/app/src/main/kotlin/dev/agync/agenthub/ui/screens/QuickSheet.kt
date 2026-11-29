@@ -111,7 +111,7 @@ private fun Layers(ask: Ask, fmt: Fmt, onVerb: (String) -> Unit, onOpen: () -> U
 }
 
 @Composable
-private fun LaterPicker(ask: Ask, fmt: Fmt, now: Instant, onLater: (LaterOption) -> Unit, onCancel: () -> Unit) {
+internal fun LaterPicker(ask: Ask, fmt: Fmt, now: Instant, onLater: (LaterOption) -> Unit, onCancel: () -> Unit) {
   val c = Hub.colors
   Text("Later, on this phone", style = Hub.type.section.copy(color = c.ink), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp, bottom = 4.dp))
   Text(

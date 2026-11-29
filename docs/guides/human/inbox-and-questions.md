@@ -140,6 +140,15 @@ order together again. A tap on a question or an approval opens it in a sheet ove
 tap on an answer sends it. **Later** puts an ask off on that phone only: in an hour, this evening or
 tomorrow morning. The hub is not told, other devices still show the ask, and the agent keeps waiting.
 
+**Start a run** above the list takes you through up to five questions and approvals one at a time,
+and says how long it should take. Each ask fills the screen with where it is from, its deadline,
+the question, why you see it and more context on request. Tap an answer to send it, or press
+**Send** to send the agent's recommended answer. An approval offers **Approve** and **Decline**.
+The run ends on a screen that says you can stop here and lists what is left.
+
+On the Android app an answer is not sent at once. It waits on the phone for 5 seconds with **Undo**,
+then goes to the hub. If you leave the app in those 5 seconds, it is sent as you leave.
+
 ## Enrolment requests
 
 A new agent's self-enrolment arrives as an approval, and its card reads
