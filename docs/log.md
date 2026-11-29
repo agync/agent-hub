@@ -6,6 +6,24 @@ software release notes and the repository changelog.
 
 ## 2026-11-29
 
+### Agent replies and linked asks
+
+* **Update**: [ADR 0042](/adr/0042-follow-ups-steer-an-answered-ask.md) gains
+  an amendment: an agent replies with a `signal` on the ask's thread, posts a
+  linked ask with `parent_id`, and may post at most two messages in a row per
+  ask family until the human writes.
+* **Update**: [MCP tools](/reference/mcp-tools.md) adds a Replies and linked
+  asks section, `parent_id` on `question_post` and on an approval, `parent` on
+  an inbox item, and the `rate_limited` refusal. The tool descriptions and the
+  agent skill say to reply only when it helps the owner, never to chat, and to
+  post a linked ask when a decision is needed.
+* **Update**: [REST API](/reference/rest-api.md) adds
+  `GET /api/v1/inbox/:id/thread` and a section on an ask's thread, `parent` on an
+  inbox entry, and that a phone may read a thread, post a comment on an
+  artifact and read `raw` at any version.
+* **Update**: [Data model](/architecture/data-model.md) adds the indexed
+  `parent_id` column on events.
+
 ### Follow up on an answered ask
 
 * **Add**: [ADR 0042](/adr/0042-follow-ups-steer-an-answered-ask.md) records

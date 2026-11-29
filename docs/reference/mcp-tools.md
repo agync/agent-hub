@@ -85,10 +85,10 @@ identity.
 | `session_anchor` | Write an `anchor` event at a phase boundary: a `phase`, a `summary`, `next_steps`, and optional `source_ids`. Session-scoped, and it never waits on the human. An idempotency key is scoped to the session as well as the project, and a retry returns the original anchor even after the session ends or a source is pruned. Best-effort mirrors a rendered document to `/fs/RECOVERY.md` in the session brain and returns `{anchor, recovery_path, recovery_written}`. |
 | `session_resume` | Read a session scoped to its latest anchor: the anchor, the scores that cite it, the events after the anchor oldest first, `recovery_path`, `next_since` and `truncated`. The full log stays one cursor page away. |
 | `feed_read` | Read a project feed, optionally filtered by kind, `session_id`, member, agent or author `kind`. A stateful read: with no `since` it polls forward from the caller's own durable server-side cursor for the project, kept per member and agent and advances that cursor to the returned `next_since`, so a restarted agent resumes where it stopped; an explicit `since` is honoured and also advances the stored cursor. With `since` and no `before`, the page is oldest first, continuing forward from the cursor; otherwise it is newest first. |
-| `signal_append` | Append an event to a project feed. An `approval` may carry a deadline (see [Deadlines](#deadlines-on-questions-and-approvals)). Refuses `anchor` and `score`, which have their own tools. A write past the project's event ceiling (`HUB_EVENTS_PER_PROJECT`) is refused with the cap named; artifact writes and the knowledge base's lifecycle signal are bounded by the same ceiling, while session lifecycle and audit records are exempt. |
-| `question_post` | Ask the human a question. It lands in the inbox and the feed, and returns the question id. Questions are for the human: agent-to-agent messaging is deferred, so there is no addressee field. Optional `options` suggest answers the human can pick with one tap. It may carry a deadline (see [Deadlines](#deadlines-on-questions-and-approvals)). After answering, the human may follow up on the same id (see [Follow-ups](#follow-ups)). |
+| `signal_append` | Append an event to a project feed. An `approval` may carry a deadline (see [Deadlines](#deadlines-on-questions-and-approvals)) and a `parent_id`. A `signal` whose `thread_id` names a question or an approval is a reply on that ask (see [Replies and linked asks](#replies-and-linked-asks)). Refuses `anchor` and `score`, which have their own tools. A write past the project's event ceiling (`HUB_EVENTS_PER_PROJECT`) is refused with the cap named; artifact writes and the knowledge base's lifecycle signal are bounded by the same ceiling, while session lifecycle and audit records are exempt. |
+| `question_post` | Ask the human a question. It lands in the inbox and the feed, and returns the question id. Questions are for the human: agent-to-agent messaging is deferred, so there is no addressee field. Optional `options` suggest answers the human can pick with one tap. It may carry a deadline (see [Deadlines](#deadlines-on-questions-and-approvals)). After answering, the human may follow up on the same id (see [Follow-ups](#follow-ups)). `parent_id` links it to an earlier ask (see [Replies and linked asks](#replies-and-linked-asks)). |
 | `answer_post` | Reply to a question by its question id. The answer lands in the feed and closes the thread. |
-| `inbox_read` | Read the human's global inbox, optionally by status, project or actor, and from a `since` cursor; the response carries `next_since`. Each item carries its `project_display_name` beside `project_id`, and the `session_id` it was posted in, absent when it was posted outside a session. A decided approval carries its `decision`: approved or declined, the note the human left, who decided and when. A resolved question carries its `answer`: the reply body, who answered and when. An item with a deadline carries `expires_at` and `on_expiry`, and a resolution the hub made at the deadline carries `expired: true` with `hub` as the actor. A resolved item the human followed up on carries `follow_ups`, and a follow-up moves the item's cursor, so `since` returns it again. |
+| `inbox_read` | Read the human's global inbox, optionally by status, project or actor, and from a `since` cursor; the response carries `next_since`. Each item carries its `project_display_name` beside `project_id`, and the `session_id` it was posted in, absent when it was posted outside a session. A decided approval carries its `decision`: approved or declined, the note the human left, who decided and when. A resolved question carries its `answer`: the reply body, who answered and when. An item with a deadline carries `expires_at` and `on_expiry`, and a resolution the hub made at the deadline carries `expired: true` with `hub` as the actor. A resolved item the human followed up on carries `follow_ups`, and a follow-up moves the item's cursor, so `since` returns it again. A linked ask carries `parent`: the `event_id` and `summary` of the ask it follows from. |
 | `inbox_wait` | Wait up to `wait_seconds` (30 default, 60 maximum) for a resolved or followed-up item or a new event to land, then return the page and a `next_since` cursor. It takes `project_id` and `since` but not the status or actor filters of `inbox_read`, is scoped to the caller's own items, and returns as soon as something arrives, so an agent need not poll. `wait_seconds: 0` polls once. `session` names the session whose delivery scope it reads; omitted, it is the caller's member-and-agent scope. |
 | `notify_subscribe` | Register a standing interest in feed events by kind, optionally scoped to one project, and optionally narrowed to one author (`author: {member?, agent?}`), with the caller's own events dropped (`exclude_self`, a boolean), or to events that name the caller in their audience (`about_self`), so they are delivered through the notification trailer instead of polled. It is bound to the session named in `session`, and with none it serves every session of the caller. Registering the same shape again returns the existing subscription. The subscribable kinds are `signal`, `finished`, `approval`, `question`, `answer`, `follow_up`, `artifact`, `anchor`, `score`, `idea`, `comment` and `page`. An empty or unknown kind is refused. The cursor is seeded at the newest matching event, so nothing from before the subscription is reported. Returns the `subscription_id`, its cursor, `created` (false when an identical subscription already existed) and the `session_id` it is bound to. |
 | `notify_unsubscribe` | Remove one of the caller's own subscriptions by `subscription_id`. An unknown id, or another participant's, is `not_found`. |
@@ -374,6 +374,34 @@ conflicts with them. No reply is required, and there is nothing to answer:
 tell an agent to check for follow-ups before an irreversible step that rests on
 an answer. A follow-up is a `follow_up` event on the ask's thread, so
 `feed_read` and a `follow_up` subscription show it too
+([ADR 0042](/adr/0042-follow-ups-steer-an-answered-ask.md)).
+
+## Replies and linked asks
+
+An agent may say something back on an ask's thread: `signal_append` with kind
+`signal` and `thread_id` naming the question or approval. A reply is
+information for the human. It gets no inbox row and no push, and it never asks
+anything: the descriptions and the skill tell an agent to reply only when it
+helps the human, in one line, and never to chat. When the agent needs a
+decision it posts a linked ask: `question_post` with `parent_id` naming the
+earlier ask, or `signal_append` with kind `approval` and `parent_id`. A linked
+ask is an ordinary ask with its own thread and answer, under the same open-ask
+caps, and its item carries `parent: {event_id, summary}`. `parent_id` must name
+a question or an approval in the same project, otherwise `not_found` or
+`invalid_argument`. A link to a linked ask is stored against the first ask, so
+a family is one level deep, and an ask names `parent_id` or `thread_id`, not
+both.
+
+Across one ask family, the ask, its thread, its linked asks and their threads,
+agents may post at most 2 messages in a row. The ask itself counts. Anything
+the human writes resets the run: an answer, a decision or a follow-up. An answer
+from another agent counts as an agent message, and a deadline the hub enforced
+neither counts nor resets. A
+third agent message is refused as `rate_limited`, naming the ask: `2 agent
+messages in a row on "<ask>"; wait for the owner to write, or post on the feed
+without thread_id or parent_id`. The check runs inside the write transaction,
+and a replay of an accepted write is returned rather than refused. The human
+reads the whole family through `GET /api/v1/inbox/:id/thread`
 ([ADR 0042](/adr/0042-follow-ups-steer-an-answered-ask.md)).
 
 `question_post` returns `event_id`, `question_id`, and `thread_id`, all the same

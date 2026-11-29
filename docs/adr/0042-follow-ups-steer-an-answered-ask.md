@@ -99,6 +99,45 @@ stop. `HUB_WAKE=never` still holds: nothing wakes the agent then.
 - The metrics kind count, the feed filter and the subscribable kinds grow by
   one.
 
+## Amendment (2026-11-29): agent replies and linked asks
+
+The agent may answer back, still under the mailbox. Nothing it writes on an
+ask is live chat, and anything that needs the human becomes an ask of its own.
+
+- **A reply is a `signal` on the ask's thread.** No new kind: `signal_append`
+  already passes `thread_id` through, and a signal on a question's thread gets
+  no inbox row and no push. A reply is told apart from a plain signal by its
+  thread root being a question or an approval.
+- **A linked ask names its parent.** `question_post`, and `signal_append` with
+  kind `approval`, take `parent_id`, stored in a nullable, indexed `parent_id`
+  column on events. The linked ask still roots its own thread, so a reply
+  naming it is accepted as on any ask. `parent_id` names a question or an
+  approval in the same project, and a link to a linked ask is stored against
+  the first ask, as an idea addendum lands on its root: one level, never a
+  tree. A linked ask is an ordinary ask under the open-ask caps, and its inbox
+  item carries `parent: {event_id, summary}`. The column was chosen over a
+  payload field, which would make the family a JSON scan, and over setting the
+  linked ask's thread to the parent, which would break the rule that a
+  question roots its own thread.
+- **At most two agent messages in a row per ask family.** The family is the
+  ask, its linked asks and every event on their threads; an approval posted
+  inside the ask's thread counts as a linked ask. The ask counts. Anything the
+  human writes resets the run: an answer, a decision or a follow-up. An answer
+  from another agent counts as an agent message, and a deadline the hub
+  enforced neither counts nor resets. A third agent message is refused as `rate_limited`, naming the ask; the
+  check runs inside the write transaction, as the inbox caps do, and a replay
+  is returned rather than refused. Two allows a status line and then a linked
+  ask; one would refuse that, and three or more starts to read as chat. The
+  limit is one constant, `AGENT_RUN_MAX`.
+- **The human reads the family as one thread.** `GET
+  /api/v1/inbox/{id}/thread` takes the first ask or a linked ask and returns
+  the family in event id order, each entry with its role, the ask it belongs
+  to, who and when. It is on the phone allow-list.
+
+Agents already posting signals on an ask's thread now count toward the run. A
+client that ignores `parent` reads a linked ask as a plain question and loses
+only the "re:" context.
+
 ## Related
 
 - [0007](0007-async-mailbox-semantics.md) - the async mailbox

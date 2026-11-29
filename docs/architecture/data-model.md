@@ -35,7 +35,7 @@ inbox, which is global.
 | Table | Holds |
 |---|---|
 | `projects` | Slug id, display name, an optional owning member (a personal space is a project a member owns), creation time, confidential status, lifecycle status (`active` or `deleting`), the artifact password policy, reserved retention hints, and a JSON settings column for what comes later. |
-| `events` | The feed: time-ordered, append-only, addressable. Kind, the author record (below), a one-line summary, a JSON payload, an action flag, a thread link for question, answer and follow-up, and the session the write happened during when one was open. |
+| `events` | The feed: time-ordered, append-only, addressable. Kind, the author record (below), a one-line summary, a JSON payload, an action flag, a thread link for question, answer and follow-up, the earlier ask a linked ask follows from, and the session the write happened during when one was open. |
 | `artifacts` | Artifact metadata. Title, description, version label, kind (HTML or markdown), current version, timestamps, the encryption envelope when the artifact is protected, the blob path, the author record, and the optional session id recording author lineage. |
 | `artifact_versions` | One immutable row per artifact version: the same display metadata plus the per-version envelope, size, blob path, and timestamp, so any version stays addressable. |
 | `comments` | Discussion on artifacts: the author record, body, an optional point or quote anchor with its version, resolution state, and a delete-token hash. |
@@ -72,6 +72,12 @@ answer `options`, so a question needs no table of its own.
 A `follow_up` sits on the thread of the question or approval it steers, after
 its answer. Its payload carries the human's `body`, the `answer_event_id` it
 steers and a `quote` of the ask and the answer. It has no inbox row.
+A question or an approval may name the earlier ask it follows from in
+`parent_id`, an indexed column. A linked ask still roots its own thread, and
+`parent_id` always names the first ask of the family, so the family of an ask,
+the ask, its linked asks and every event on their threads, is read by indexed
+lookups alone.
+An agent's reply on an ask is an ordinary `signal` on the ask's thread.
 
 An event also names the session it was written during, indexed, so a session
 detail screen counts what the session produced without reading a payload. The
