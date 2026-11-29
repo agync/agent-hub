@@ -108,6 +108,15 @@ nothing), `inbox_read` for an answer's whole text.
   open item. Resolving it frees a slot. Use `inbox_wait` instead of polling.
   If you can only wait so long, pass `expires_in_seconds`; an approval then
   declines itself at the deadline unless you name `on_expiry: "approve"`.
+- **Follow-ups steer answers.** The human can follow up on an answered
+  question or a decided approval at any time. It arrives as a `follow_up`
+  notification on the same item id, and in `follow_ups` on the item. Treat it
+  as a correction: the newest follow-up wins where it conflicts with the
+  answer. Before a long, costly or irreversible step that rests on an answer,
+  look for follow-ups first: the trailer on any hub call shows them, or call
+  `inbox_read(status: "resolved", since: <the answer's event id>)`. If you had
+  already acted on the earlier answer, reply once saying what you changed. No
+  reply is required; an optional reply is allowed.
 - **Read the trailer.** Every successful tool result may carry a
   `notifications` member with what needs your attention, delivered once. It is
   a nudge, not the record: the detail is read from the inbox or the feed. It

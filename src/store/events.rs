@@ -916,8 +916,8 @@ pub enum BriefFilter<'a> {
     /// Items still waiting on someone: the inbox status is `action` or
     /// `waiting`.
     Open,
-    /// Answers and decisions on the questions and approvals this actor
-    /// posted.
+    /// Answers, decisions and follow-ups on the questions and approvals this
+    /// actor posted.
     AnswersTo(&'a str),
 }
 
@@ -941,7 +941,7 @@ fn brief_clause(
         BriefFilter::AnswersTo(actor) => {
             params.push(Value::Text(actor.to_string()));
             sql.push_str(
-                " AND e.kind = 'answer' AND EXISTS (
+                " AND e.kind IN ('answer', 'follow_up') AND EXISTS (
                      SELECT 1 FROM events q WHERE q.id = e.thread_id AND q.actor = ?3
                        AND q.kind IN ('question', 'approval'))",
             );

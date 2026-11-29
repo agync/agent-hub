@@ -81,16 +81,16 @@ identity.
 | `session_leave` | Mark the caller as no longer live in a session. Ends nothing for the other participants; the caller's next call joins again. |
 | `session_end` | Mark a session ended for everyone, with an optional handoff note. Any participant, or the human, may end it, and its live children end with it. Brain mutations under lock are refused afterwards. The brain is retained until the human prunes it. |
 | `session_list` | List sessions with their participants, status, `live` (active, with a participant who has not left seen inside the activity window), handoff note, who started it, child count and fork source, confined to the projects the caller may read. Filters: `project_id`, `status`, `member`, `agent`, `kind`, `live`, `limit`. With `member` and `live`, a session is listed while that member's own participation is live. |
-| `session_brief` | Brief the caller on a project in one call that moves no feed cursor: answers and decisions on its own items and the project's other events since its feed cursor, ranked and capped, its previous session's handoff and anchor, and knowledge base pages past `stale_after`. See [the session brief](#the-session-brief). |
+| `session_brief` | Brief the caller on a project in one call that moves no feed cursor: answers, follow-ups and decisions on its own items and the project's other events since its feed cursor, ranked and capped, its previous session's handoff and anchor, and knowledge base pages past `stale_after`. See [the session brief](#the-session-brief). |
 | `session_anchor` | Write an `anchor` event at a phase boundary: a `phase`, a `summary`, `next_steps`, and optional `source_ids`. Session-scoped, and it never waits on the human. An idempotency key is scoped to the session as well as the project, and a retry returns the original anchor even after the session ends or a source is pruned. Best-effort mirrors a rendered document to `/fs/RECOVERY.md` in the session brain and returns `{anchor, recovery_path, recovery_written}`. |
 | `session_resume` | Read a session scoped to its latest anchor: the anchor, the scores that cite it, the events after the anchor oldest first, `recovery_path`, `next_since` and `truncated`. The full log stays one cursor page away. |
 | `feed_read` | Read a project feed, optionally filtered by kind, `session_id`, member, agent or author `kind`. A stateful read: with no `since` it polls forward from the caller's own durable server-side cursor for the project, kept per member and agent and advances that cursor to the returned `next_since`, so a restarted agent resumes where it stopped; an explicit `since` is honoured and also advances the stored cursor. With `since` and no `before`, the page is oldest first, continuing forward from the cursor; otherwise it is newest first. |
 | `signal_append` | Append an event to a project feed. An `approval` may carry a deadline (see [Deadlines](#deadlines-on-questions-and-approvals)). Refuses `anchor` and `score`, which have their own tools. A write past the project's event ceiling (`HUB_EVENTS_PER_PROJECT`) is refused with the cap named; artifact writes and the knowledge base's lifecycle signal are bounded by the same ceiling, while session lifecycle and audit records are exempt. |
-| `question_post` | Ask the human a question. It lands in the inbox and the feed, and returns the question id. Questions are for the human: agent-to-agent messaging is deferred, so there is no addressee field. Optional `options` suggest answers the human can pick with one tap. It may carry a deadline (see [Deadlines](#deadlines-on-questions-and-approvals)). |
+| `question_post` | Ask the human a question. It lands in the inbox and the feed, and returns the question id. Questions are for the human: agent-to-agent messaging is deferred, so there is no addressee field. Optional `options` suggest answers the human can pick with one tap. It may carry a deadline (see [Deadlines](#deadlines-on-questions-and-approvals)). After answering, the human may follow up on the same id (see [Follow-ups](#follow-ups)). |
 | `answer_post` | Reply to a question by its question id. The answer lands in the feed and closes the thread. |
-| `inbox_read` | Read the human's global inbox, optionally by status, project or actor, and from a `since` cursor; the response carries `next_since`. Each item carries its `project_display_name` beside `project_id`, and the `session_id` it was posted in, absent when it was posted outside a session. A decided approval carries its `decision`: approved or declined, the note the human left, who decided and when. A resolved question carries its `answer`: the reply body, who answered and when. An item with a deadline carries `expires_at` and `on_expiry`, and a resolution the hub made at the deadline carries `expired: true` with `hub` as the actor. |
-| `inbox_wait` | Wait up to `wait_seconds` (30 default, 60 maximum) for a resolved item or a new event to land, then return the page and a `next_since` cursor. It takes `project_id` and `since` but not the status or actor filters of `inbox_read`, is scoped to the caller's own items, and returns as soon as something arrives, so an agent need not poll. `wait_seconds: 0` polls once. `session` names the session whose delivery scope it reads; omitted, it is the caller's member-and-agent scope. |
-| `notify_subscribe` | Register a standing interest in feed events by kind, optionally scoped to one project, and optionally narrowed to one author (`author: {member?, agent?}`), with the caller's own events dropped (`exclude_self`, a boolean), or to events that name the caller in their audience (`about_self`), so they are delivered through the notification trailer instead of polled. It is bound to the session named in `session`, and with none it serves every session of the caller. Registering the same shape again returns the existing subscription. The subscribable kinds are `signal`, `finished`, `approval`, `question`, `answer`, `artifact`, `anchor`, `score`, `idea`, `comment` and `page`. An empty or unknown kind is refused. The cursor is seeded at the newest matching event, so nothing from before the subscription is reported. Returns the `subscription_id`, its cursor, `created` (false when an identical subscription already existed) and the `session_id` it is bound to. |
+| `inbox_read` | Read the human's global inbox, optionally by status, project or actor, and from a `since` cursor; the response carries `next_since`. Each item carries its `project_display_name` beside `project_id`, and the `session_id` it was posted in, absent when it was posted outside a session. A decided approval carries its `decision`: approved or declined, the note the human left, who decided and when. A resolved question carries its `answer`: the reply body, who answered and when. An item with a deadline carries `expires_at` and `on_expiry`, and a resolution the hub made at the deadline carries `expired: true` with `hub` as the actor. A resolved item the human followed up on carries `follow_ups`, and a follow-up moves the item's cursor, so `since` returns it again. |
+| `inbox_wait` | Wait up to `wait_seconds` (30 default, 60 maximum) for a resolved or followed-up item or a new event to land, then return the page and a `next_since` cursor. It takes `project_id` and `since` but not the status or actor filters of `inbox_read`, is scoped to the caller's own items, and returns as soon as something arrives, so an agent need not poll. `wait_seconds: 0` polls once. `session` names the session whose delivery scope it reads; omitted, it is the caller's member-and-agent scope. |
+| `notify_subscribe` | Register a standing interest in feed events by kind, optionally scoped to one project, and optionally narrowed to one author (`author: {member?, agent?}`), with the caller's own events dropped (`exclude_self`, a boolean), or to events that name the caller in their audience (`about_self`), so they are delivered through the notification trailer instead of polled. It is bound to the session named in `session`, and with none it serves every session of the caller. Registering the same shape again returns the existing subscription. The subscribable kinds are `signal`, `finished`, `approval`, `question`, `answer`, `follow_up`, `artifact`, `anchor`, `score`, `idea`, `comment` and `page`. An empty or unknown kind is refused. The cursor is seeded at the newest matching event, so nothing from before the subscription is reported. Returns the `subscription_id`, its cursor, `created` (false when an identical subscription already existed) and the `session_id` it is bound to. |
 | `notify_unsubscribe` | Remove one of the caller's own subscriptions by `subscription_id`. An unknown id, or another participant's, is `not_found`. |
 | `notify_list` | List the caller's own subscriptions, with ids, kinds, scope, the `session_id` each is bound to, `about_self`, and cursor. |
 | `notify_wait` | Block until something is pending for the caller or `wait_seconds` elapses (30 by default, 60 at most); returns the same `notifications` shape as an ordinary tool result, delivered once. A wait that finds nothing returns `notifications.pending` as an empty list, so the connection's own scope is not drained on top of the scope that was asked about. `wait_seconds: 0` polls once. |
@@ -236,7 +236,7 @@ and nothing else, so an answer is always in one of the two.
 
 | Section | What it holds |
 |---|---|
-| `answers` | Answers and decisions in the window on the caller's own questions and approvals, newest answer first, at most 10. Each carries the item's `id`, the `answer_id` of the answer event, its outcome (`answered` or `expired` for a question, `approved` or `declined` for an approval, with `expired: true` when the hub resolved it at the deadline), and the reply or note, who and when. |
+| `answers` | Answers, decisions and follow-ups in the window on the caller's own questions and approvals, newest first, at most 10. Each carries the item's `id`, the `answer_id` of the answer or follow-up event, its outcome (`answered` or `expired` for a question, `approved` or `declined` for an approval, with `expired: true` when the hub resolved it at the deadline, and `followed_up` for a follow-up on either), and the reply, note or follow-up, who and when. |
 | `previous_session` | The caller's most recently active session in the project other than the one the call names, with its status, last activity, handoff note in full, `anchor` (the latest anchor or null), and `recovery_path`. `null` when there is none. |
 | `events` | The rest of the window, at most 20. Items still waiting on someone come first wherever they sit in the feed, the caller's own included, each marked `open: true`; the rest are ranked among the newest 200: others' work, then the caller's own writes and session lifecycle, newest first within each. The answers `answers` lists are left out, and so is the audit trail. |
 | `stale_pages` | Knowledge base pages whose `stale_after` has passed, the longest overdue first, at most 10. |
@@ -266,8 +266,9 @@ There is no push channel and no per-harness timer. Every successful tool result
 may carry a top-level `notifications` member, present only when there is
 something to report, whose `pending` list holds the items that need the caller's
 attention. Each item is `{source, kind, id, project_id, title, at}`: `source` is
-`attention` for an answer to a question the caller posted or a decision on an
-approval it posted, or `subscription` for a standing subscription it registered.
+`attention` for an answer to a question the caller posted, a decision on an
+approval it posted, or a follow-up on either, or `subscription` for a standing
+subscription it registered.
 The item is a nudge, not the record: the detail stays in the inbox and the feed,
 read by `inbox_read`, `inbox_wait`, or `feed_read`.
 
@@ -347,6 +348,33 @@ This is not retention. Nothing else in the hub expires: a deadline is one
 agent's statement about one item it asked, and the human remains the garbage
 collector for everything else
 ([ADR 0027](/adr/0027-deadlines-on-open-items.md)).
+
+## Follow-ups
+
+After answering a question or deciding an approval, the human may follow up: a
+later message on the same ask that corrects or narrows the answer, any number of
+times, until the session the ask was asked in is pruned. It reaches the agent on
+the ask's own id, through the same cursor as the answer. The trailer item has
+kind `follow_up` and the newest follow-up in its title, as `follow-up on
+"<ask>": <body>`, or `follow-up on approved "<ask>": <body>` (and `declined`) for
+an approval. The ask is cut to 60 characters, so the human's words survive a
+line cut at 120. A follow-up on an ask its deadline closed carries `expired:
+true`, and a question's title reads `follow-up on expired "<ask>"`. `inbox_read` and `inbox_wait` return the item again, with
+`follow_ups`: a list, oldest first, of `body`, `actor`, `event_id`, `at` and,
+once an agent's attention cursor has passed it, `delivered_at`. Delivered is
+best effort: the follow-up was given to the agent, which says nothing of whether
+it was read or obeyed. If the agent has not yet seen the answer, the answer and
+its follow-ups arrive as one item. An ended session keeps its cursor until it is
+pruned, so it receives the follow-up when it resumes.
+
+The answer and the decision never change: the newest follow-up wins where it
+conflicts with them. No reply is required, and there is nothing to answer:
+`answer_post` on a follow-up is refused, since it is not a question. The
+`question_post`, `inbox_read` and `inbox_wait` descriptions and the agent skill
+tell an agent to check for follow-ups before an irreversible step that rests on
+an answer. A follow-up is a `follow_up` event on the ask's thread, so
+`feed_read` and a `follow_up` subscription show it too
+([ADR 0042](/adr/0042-follow-ups-steer-an-answered-ask.md)).
 
 `question_post` returns `event_id`, `question_id`, and `thread_id`, all the same
 value: a question roots its own thread and is its own event. `answer_post` takes

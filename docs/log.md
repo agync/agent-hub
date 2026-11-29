@@ -17,6 +17,13 @@ software release notes and the repository changelog.
   a phone, and a Follow-ups section with the rules and the problems.
 * **Update**: [Data model](/architecture/data-model.md) and
   [MCP tools](/reference/mcp-tools.md) list `follow_up` among the event kinds.
+* **Update**: [MCP tools](/reference/mcp-tools.md) adds a Follow-ups section:
+  a follow-up comes back on the ask's id with kind `follow_up`, the item
+  carries `follow_ups` with `delivered_at`, `inbox_read` and `inbox_wait`
+  return it again, the brief lists it, and `follow_up` is subscribable. The
+  [Data model](/architecture/data-model.md) lists `follow_up_deliveries`. The
+  tool descriptions and the agent skill say the newest follow-up wins, to check
+  for one before an irreversible step, and that no reply is required.
 
 ## 2026-11-28
 

@@ -559,6 +559,13 @@ pub(crate) async fn finish_delete(db: &Database, data_dir: &Path, id: &str) -> R
     .map_err(engine)?;
     crate::store::events::forget_dismissals_in_tx(&tx, id).await?;
     tx.execute(
+        "DELETE FROM follow_up_deliveries
+         WHERE event_id IN (SELECT id FROM events WHERE project_id = ?1)",
+        vec![Value::Text(id.to_string())],
+    )
+    .await
+    .map_err(engine)?;
+    tx.execute(
         "DELETE FROM events WHERE project_id = ?1",
         vec![Value::Text(id.to_string())],
     )

@@ -127,6 +127,7 @@ const TABLES: &[&str] = &[
     "identity_merge_paths",
     "artifact_shares",
     "id_high_water",
+    "follow_up_deliveries",
 ];
 
 #[tokio::test]

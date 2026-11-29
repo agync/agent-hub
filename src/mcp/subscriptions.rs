@@ -33,8 +33,18 @@ use super::{HubServer, to_error_data};
 /// The kinds an agent may subscribe to. `session` and `system` are the hub's
 /// own bookkeeping and are not offered.
 const SUBSCRIBABLE_KINDS: &[&str] = &[
-    "signal", "finished", "approval", "question", "answer", "artifact", "anchor", "score", "idea",
-    "comment", "page",
+    "signal",
+    "finished",
+    "approval",
+    "question",
+    "answer",
+    "follow_up",
+    "artifact",
+    "anchor",
+    "score",
+    "idea",
+    "comment",
+    "page",
 ];
 
 /// Who a subscription reports: events by this member, by this agent, or both.
@@ -49,7 +59,7 @@ struct AuthorArg {
 #[tool_router(router = subscriptions_router, vis = "pub")]
 impl HubServer {
     #[tool(
-        description = "Ask to be told about events of these kinds instead of polling for them. kinds is a comma-separated list from signal, finished, approval, question, answer, artifact, anchor, score, idea, comment, and page; an empty list or a kind outside that set is refused. project_id is optional and scopes the subscription to one project; omitted means every project you may read. The subscription starts at the newest matching event, so nothing from before it is reported, and returns its subscription_id, its cursor, created and the session_id it is bound to. It is bound to the session you name in session, else to none, which serves every session of yours; subscribing the same shape again returns the existing subscription with created false. author narrows it to events by a member, an agent, or both. exclude_self drops your own events (your member and agent). about_self keeps only events that name you in their audience: comments on artifacts and pages your session or you worked on, and edits to a page you wrote last. Matching events are delivered through the notifications member of a later tool result."
+        description = "Ask to be told about events of these kinds instead of polling for them. kinds is a comma-separated list from signal, finished, approval, question, answer, follow_up, artifact, anchor, score, idea, comment, and page; an empty list or a kind outside that set is refused. project_id is optional and scopes the subscription to one project; omitted means every project you may read. The subscription starts at the newest matching event, so nothing from before it is reported, and returns its subscription_id, its cursor, created and the session_id it is bound to. It is bound to the session you name in session, else to none, which serves every session of yours; subscribing the same shape again returns the existing subscription with created false. author narrows it to events by a member, an agent, or both. exclude_self drops your own events (your member and agent). about_self keeps only events that name you in their audience: comments on artifacts and pages your session or you worked on, and edits to a page you wrote last. Matching events are delivered through the notifications member of a later tool result."
     )]
     async fn notify_subscribe(
         &self,
@@ -213,7 +223,7 @@ impl HubServer {
     }
 
     #[tool(
-        description = "Wait for a relevant update, then return it, instead of polling. Blocks until something is pending for the caller (an answer to a question asked in its session, a decision on an approval, a comment that names it, or a subscribed feed event), or wait_seconds elapses (30 by default, 60 at most). The returned `notifications` member has the same shape as the one on an ordinary tool result and is delivered once; its cursors are advanced by the read. `wait_seconds: 0` polls once. What is delivered is the scope of the session you name in session. An idle agent that is not waiting on an answer can call this instead of waking on a timer."
+        description = "Wait for a relevant update, then return it, instead of polling. Blocks until something is pending for the caller (an answer to a question asked in its session, a decision on an approval, a follow-up on either, a comment that names it, or a subscribed feed event), or wait_seconds elapses (30 by default, 60 at most). The returned `notifications` member has the same shape as the one on an ordinary tool result and is delivered once; its cursors are advanced by the read. `wait_seconds: 0` polls once. What is delivered is the scope of the session you name in session. An idle agent that is not waiting on an answer can call this instead of waking on a timer."
     )]
     async fn notify_wait(
         &self,
@@ -1419,6 +1429,7 @@ mod tests {
             from: None,
             to: Some("evt".to_string()),
             backlog: Vec::new(),
+            follow_ups: Vec::new(),
         };
         let cursor = async |session_id: &str| -> Option<String> {
             let conn = crate::store::connect(&state.db).expect("connect");

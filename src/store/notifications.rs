@@ -93,6 +93,8 @@ pub struct Settle {
     pub to: Option<String>,
     /// Migrated backlog rows the page carried, deleted on settle.
     pub backlog: Vec<String>,
+    /// The follow-ups on the page's items, recorded as handed over on settle.
+    pub follow_ups: Vec<String>,
 }
 
 /// The next attention page: backlog rows first, then the cursor range.
@@ -161,6 +163,7 @@ pub async fn settle(db: &Database, settle: &Settle) -> Result<bool> {
                 if !settle.session_id.is_empty()
                     && !session_is_active(&tx, &settle.session_id).await?
                 {
+                    super::inbox::record_delivered_in_tx(&tx, &settle.follow_ups).await?;
                     tx.commit().await.map_err(super::engine)?;
                     return Ok(true);
                 }
@@ -184,6 +187,7 @@ pub async fn settle(db: &Database, settle: &Settle) -> Result<bool> {
             return Ok(false);
         }
     }
+    super::inbox::record_delivered_in_tx(&tx, &settle.follow_ups).await?;
     tx.commit().await.map_err(super::engine)?;
     Ok(true)
 }
@@ -340,6 +344,11 @@ async fn select(
             Entry::Event(event) => event_page.push(*event),
         }
     }
+    let follow_ups = items
+        .iter()
+        .flat_map(|item| item.follow_ups.iter())
+        .map(|follow_up| follow_up.event_id.clone())
+        .collect();
     Ok(Attention {
         items,
         events: event_page,
@@ -350,6 +359,7 @@ async fn select(
             to,
             // A backlog row whose item is no longer readable still settles.
             backlog,
+            follow_ups,
         },
     })
 }

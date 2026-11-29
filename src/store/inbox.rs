@@ -32,6 +32,11 @@ pub struct InboxItem {
     /// How a question was answered, once it has been.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answer: Option<Answer>,
+    /// Later messages from the human on a resolved ask, oldest first. They
+    /// correct or narrow the answer or decision; the newest wins where they
+    /// disagree.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub follow_ups: Vec<FollowUp>,
     /// When the asking agent said the item resolves itself, if it set a
     /// deadline. An RFC 3339 UTC stamp in whole seconds.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,6 +96,25 @@ pub struct Answer {
     pub author: crate::author::AuthorView,
     /// `hub` when the deadline closed it, null for a call.
     pub origin: Option<String>,
+}
+
+/// A follow-up on a resolved ask, as its inbox entry shows it.
+#[derive(Debug, Clone, Serialize)]
+pub struct FollowUp {
+    /// What the human wrote.
+    pub body: String,
+    /// Who wrote it.
+    pub actor: String,
+    /// The `follow_up` event on the ask's thread.
+    pub event_id: String,
+    pub at: String,
+    /// When an agent's attention cursor first passed it: the follow-up was
+    /// handed to the agent. Best effort; it does not say the agent read or
+    /// obeyed it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivered_at: Option<String>,
+    /// Who wrote it.
+    pub author: crate::author::AuthorView,
 }
 
 /// Status counts for the home summary.
@@ -450,16 +474,16 @@ async fn list_as(
     } else {
         "i.status, e.created_at, i.updated_at, i.expires_at, i.on_expiry, e.session_id, e.author_kind, e.member_id, e.agent, e.origin, (SELECT s.session_name FROM sessions s WHERE s.id = e.session_id)"
     };
-    // The answer that decides the entry, when one has: an answer on the entry's
-    // own thread in the same project. A cursor counts it, so an answer that
-    // arrived after the caller's cursor is seen even though the entry's own id
-    // is older. A question has one answer; `MAX` takes the latest if data is
-    // odd, which is the safe choice for a cursor.
+    // The newest answer or follow-up on the entry's own thread in the same
+    // project. A cursor counts it, so an answer or a follow-up that arrived
+    // after the caller's cursor is seen even though the entry's own id is
+    // older. A question has one answer, and a follow-up always sorts after it.
     let effective = "(SELECT MAX(a.id) FROM events a
-         WHERE a.kind = 'answer' AND a.thread_id = e.id AND a.project_id = e.project_id)";
+         WHERE a.kind IN ('answer', 'follow_up') AND a.thread_id = e.id
+           AND a.project_id = e.project_id)";
     let mut sql = format!(
         "SELECT e.id, e.project_id, e.kind, e.actor, e.summary, e.payload,
-                {projection}
+                {projection}, COALESCE({effective}, e.id)
          FROM inbox i JOIN events e ON e.id = i.event_id WHERE 1 = 1"
     );
     let mut params: Vec<Value> = Vec::new();
@@ -547,12 +571,22 @@ async fn list_as(
     let conn = super::connect(db)?;
     let mut rows = conn.query(&sql, params).await.map_err(engine)?;
     let mut items = Vec::new();
+    let mut keys = Vec::new();
     while let Some(row) = rows.next().await.map_err(engine)? {
         items.push(item_from_row(&row)?);
+        keys.push(required_text(&row, 17)?);
     }
     drop(rows);
     attach_decisions(&conn, &mut items).await?;
     attach_answers(&conn, &mut items).await?;
+    attach_follow_ups(&conn, &mut items).await?;
+    // The follow-ups are a second read. One that committed after the page
+    // was selected would move its item's cursor key past items the page never
+    // saw, so it waits for the next read.
+    for (item, key) in items.iter_mut().zip(&keys) {
+        item.follow_ups
+            .retain(|follow_up| follow_up.event_id.as_str() <= key.as_str());
+    }
     name_projects(&conn, &mut items).await?;
     let next_since = match items.first() {
         Some(first) => Some(item_effective_id(first).to_string()),
@@ -563,13 +597,14 @@ async fn list_as(
 
 /// The event id a cursor counts for one entry.
 ///
-/// It is the entry's own event, or the answer or decision that resolved it
-/// when one has: the deciding event is minted after the item and so is always
-/// the newer id.
+/// It is the entry's own event, or the newest follow-up on it, or the answer
+/// or decision that resolved it: each is minted after the one before and so
+/// is always the newer id.
 pub(crate) fn item_effective_id(item: &InboxItem) -> &str {
-    item.answer
-        .as_ref()
-        .map(|answer| answer.event_id.as_str())
+    item.follow_ups
+        .last()
+        .map(|follow_up| follow_up.event_id.as_str())
+        .or_else(|| item.answer.as_ref().map(|answer| answer.event_id.as_str()))
         .or_else(|| {
             item.decision
                 .as_ref()
@@ -731,6 +766,89 @@ async fn attach_answers(conn: &Connection, items: &mut [InboxItem]) -> Result<()
             .iter()
             .find(|(thread, project, _)| *thread == item.event_id && *project == item.project_id)
             .map(|(_, _, answer)| answer.clone());
+    }
+    Ok(())
+}
+
+/// Give each resolved ask on a page its follow-ups, oldest first, in one read
+/// for the page, with when each was handed to an agent.
+///
+/// The follow-ups are looked up by the ids of entries already listed, and one
+/// held by another project is not the entry's own, so a listing shows nothing
+/// its confinement did not already allow.
+async fn attach_follow_ups(conn: &Connection, items: &mut [InboxItem]) -> Result<()> {
+    let resolved: Vec<&str> = items
+        .iter()
+        .filter(|item| {
+            item.status == "resolved" && (item.kind == "question" || item.kind == "approval")
+        })
+        .map(|item| item.event_id.as_str())
+        .collect();
+    if resolved.is_empty() {
+        return Ok(());
+    }
+    let holes: Vec<String> = (1..=resolved.len()).map(|at| format!("?{at}")).collect();
+    let mut rows = conn
+        .query(
+            &format!(
+                "SELECT e.thread_id, e.project_id, e.id, e.actor, e.payload, e.created_at,
+                        e.author_kind, e.member_id, e.agent, e.session_id, d.delivered_at
+                 FROM events e LEFT JOIN follow_up_deliveries d ON d.event_id = e.id
+                 WHERE e.kind = 'follow_up' AND e.thread_id IN ({}) ORDER BY e.id ASC",
+                holes.join(", ")
+            ),
+            resolved
+                .iter()
+                .map(|id| Value::Text(id.to_string()))
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .map_err(engine)?;
+    let mut found: Vec<(String, String, FollowUp)> = Vec::new();
+    while let Some(row) = rows.next().await.map_err(engine)? {
+        let payload: serde_json::Value = match text_at(&row, 4)? {
+            Some(json) => serde_json::from_str(&json)
+                .map_err(|err| Error::Engine(format!("stored payload is not JSON: {err}")))?,
+            None => continue,
+        };
+        let Some(body) = payload.get("body").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        found.push((
+            required_text(&row, 0)?,
+            required_text(&row, 1)?,
+            FollowUp {
+                body: body.to_string(),
+                actor: required_text(&row, 3)?,
+                event_id: required_text(&row, 2)?,
+                at: required_text(&row, 5)?,
+                delivered_at: text_at(&row, 10)?,
+                author: crate::store::events::author_at(&row, 6, 3)?.view(None),
+            },
+        ));
+    }
+    for item in items.iter_mut() {
+        item.follow_ups = found
+            .iter()
+            .filter(|(thread, project, _)| *thread == item.event_id && *project == item.project_id)
+            .map(|(_, _, follow_up)| follow_up.clone())
+            .collect();
+    }
+    Ok(())
+}
+
+/// Record that the follow-ups with these ids were handed to an agent, keeping
+/// the first time each was. Runs inside the settle that moved the cursor past
+/// them.
+pub(crate) async fn record_delivered_in_tx(conn: &Connection, ids: &[String]) -> Result<()> {
+    let at = crate::store::now_rfc3339();
+    for id in ids {
+        conn.execute(
+            "INSERT OR IGNORE INTO follow_up_deliveries(event_id, delivered_at) VALUES (?1, ?2)",
+            vec![Value::Text(id.clone()), Value::Text(at.clone())],
+        )
+        .await
+        .map_err(engine)?;
     }
     Ok(())
 }
@@ -1228,6 +1346,7 @@ fn item_from_row(row: &Row) -> Result<InboxItem> {
         updated_at: required_text(row, 8)?,
         decision: None,
         answer: None,
+        follow_ups: Vec::new(),
         project_display_name: None,
         expires_at: text_at(row, 9)?,
         on_expiry: text_at(row, 10)?,

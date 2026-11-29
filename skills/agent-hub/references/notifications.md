@@ -7,10 +7,15 @@ next call you make, without a timer and without polling.
 
 Each entry in `pending` is one item with `source`, `kind`, `id`,
 `project_id`, `title`, and `at`. The `source` is `attention` for answers to
-your questions and decisions on your approvals, or a subscription source for
-standing subscriptions you registered. The `title` is one short human line,
-such as which question was answered or whether an approval was approved or
-declined, and `at` is when it was resolved.
+your questions, decisions on your approvals and the human's follow-ups on
+either, or a subscription source for standing subscriptions you registered.
+The `title` is one short human line, such as which question was answered or
+whether an approval was approved or declined, and `at` is when it was resolved.
+
+A follow-up comes back on the ask's own `id` with kind `follow_up`, and its
+title carries the instruction first: `follow-up on "Which port?": Use 9090
+instead.` It corrects the answer, and the newest follow-up wins. Read the item
+with `inbox_read` for the whole thread of follow-ups. No reply is required.
 
 Each item is delivered once. The hub records what it has shown you, so the
 next call carries only what is new since. When there is nothing to report,
