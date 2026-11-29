@@ -62,6 +62,10 @@ const NOTICE_LINGER: Duration = Duration::from_secs(15 * 60);
 /// The longest a close frame may take to leave before the session is shut.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
+/// How long a host waits after a phone asks to be unpaired before it closes
+/// that phone's session, so the answer leaves first.
+const ANSWER_GRACE: Duration = Duration::from_millis(300);
+
 /// How long a stopping host waits for its sessions to finish.
 const DRAIN_WAIT: Duration = Duration::from_secs(5);
 
@@ -548,6 +552,26 @@ impl Host {
     /// connect, and the host stays up for [`NOTICE_LINGER`] to tell it.
     pub(super) async fn revoke(&self, device_id: &str) -> Result<()> {
         devices::revoke(&self.db, device_id).await?;
+        self.finish_revoke(device_id).await;
+        Ok(())
+    }
+
+    /// Unpair the phone that is asking, over its own session. The row goes at
+    /// once, so the answer is true; Tendril's roster and the session follow
+    /// after [`ANSWER_GRACE`], so the phone hears the answer before the close.
+    pub(super) async fn revoke_caller(self: &Arc<Self>, device_id: &str) -> Result<()> {
+        devices::revoke(&self.db, device_id).await?;
+        self.linger();
+        let host = Arc::clone(self);
+        let id = device_id.to_string();
+        self.track(async move {
+            tokio::time::sleep(ANSWER_GRACE).await;
+            host.finish_revoke(&id).await;
+        });
+        Ok(())
+    }
+
+    async fn finish_revoke(&self, device_id: &str) {
         let id = device_id.to_string();
         let now = unix_ms() / 1000;
         match self
@@ -563,7 +587,6 @@ impl Host {
         }
         self.close_sessions(device_id).await;
         self.sync_v2().await;
-        Ok(())
     }
 
     async fn device(&self, device_id: &str) -> Result<devices::Device> {

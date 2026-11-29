@@ -99,9 +99,9 @@ interfaces your phones use, or not at all if they only use the relay.
 
 A confirmed phone is you, as the web app is, for what the app needs: it reads,
 answers, approves, prunes and approves joining machines. It cannot create
-members, issue or revoke tokens, change grants, pair or unpair phones, change
-notify targets, rename a project, make one public, delete one, take a backup,
-or make a share link or viewer pass, a link that would keep working after the
+members, issue or revoke tokens, change grants, pair a phone or unpair another
+one, change notify targets, rename a project, make one public, delete one, take
+a backup, or make a share link or viewer pass, a link that would keep working after the
 phone is unpaired. Those stay in the web app. A phone approves a joining
 machine as it asked: it may grant the projects the machine asked for, or some
 of them, and nothing else, and it cannot rename the machine or share. Do those
@@ -125,6 +125,11 @@ stops at once and shows "This phone was unpaired". A phone that is offline is
 told so on its next try while the hub is running its phone listener, which it
 does while any phone is paired and for 15 minutes after an unpair. The notice
 is kept for 30 days. Pairing it again needs a new code.
+
+A phone can also unpair itself, from its hub page in the app's settings. The
+hub answers, then closes that phone's session, and the row stays as unpaired
+with the other phones. A phone that cannot reach the hub can only forget the hub
+on its own side, which leaves the row here until you press **Unpair**.
 
 ## Backups
 

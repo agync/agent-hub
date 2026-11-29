@@ -218,6 +218,16 @@ impl Slot {
         devices::revoke(&state.db, device_id).await
     }
 
+    /// A phone unpairs itself over its own session: the row now, the close
+    /// of its session just after the answer.
+    pub async fn revoke_caller(&self, state: &AppState, device_id: &str) -> Result<()> {
+        #[cfg(all(feature = "phones", unix))]
+        if let Some(host) = self.running() {
+            return host.revoke_caller(device_id).await;
+        }
+        devices::revoke(&state.db, device_id).await
+    }
+
     /// Start the host when a phone is paired or waiting, so it can reach the
     /// hub after a restart. Serve runs this in the background.
     pub async fn start_if_paired(&self, state: &AppState) -> Result<()> {
