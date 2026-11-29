@@ -16,6 +16,8 @@ data class PairOffer(
   val typed: Boolean = false,
   /** The host id the scanned code pins. Null for a typed code, which pins nothing. */
   val pinnedHostId: String? = null,
+  /** The scanned code carries the hub's Wire v2 hint, so it pairs over Wire v2. A typed code carries none. */
+  val servesV2: Boolean = false,
 )
 
 /**
@@ -33,6 +35,8 @@ data class Handshake(
   val stateDir: String? = null,
   /** The address a typed code was claimed at, stored as the hub's route once confirmed. */
   val address: String? = null,
+  /** The Tendril wire this pairing ran over (1 or 2). The hub is dialled on the same wire from then on. */
+  val wire: Int = 1,
 )
 
 sealed class PairingException(message: String, cause: Throwable? = null) : Exception(message, cause) {

@@ -107,7 +107,16 @@ seals a refusal under the session keys. The code is the same long three-group
 code, which the handshake relies on.
 
 A phone pairs on whichever wire its app speaks, with the same code and the
-same check string. The hub drains the Wire v2 pairing and session queues next
+same check string. The app pairs a scanned code over Wire v2 when the URI carries
+the `iroh://v2` hint and over Wire v1 when it does not, so a hub with no relay
+route pairs scanned phones on Wire v1. A typed code carries no hint, so the app
+tries Wire v2 first and falls back to Wire v1 only on the failures a hub without
+Wire v2 produces (connection refused, the stream closed on the first bytes, the
+handshake unanswered for ten seconds); Tendril 0.3.0 gives a pairing failure no
+type or code, so the app matches a closed list of its transport messages and
+treats any other failure, a refusal and a code the hub turned down as final,
+since a second try would only burn the code. The app keeps the wire it paired on
+for each hub and dials that hub on it only. The hub drains the Wire v2 pairing and session queues next
 to the Wire v1 ones, with one pairing manager, and one session type stands for
 both wires in the bridge, the live map and the close path. A refused or
 pending Wire v2 phone is told the same things a Wire v1 one is, sealed under

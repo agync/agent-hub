@@ -16,7 +16,8 @@ import dev.agync.agenthub.tendril.TendrilPairing
 import dev.agync.agenthub.tendril.EndpointOps
 import dev.agync.agenthub.tendril.EndpointStore
 import dev.agync.agenthub.tendril.HubTransport
-import dev.agync.agenthub.tendril.SessionPipe
+import dev.agync.agenthub.tendril.EndpointDialer
+import dev.agync.agenthub.tendril.open
 import java.io.File
 import java.time.Clock
 
@@ -50,9 +51,9 @@ class AgentHubApp : Application() {
       pairing = TendrilPairing(EndpointOps(tendrilStore, owned = { dir -> pairedDirs().contains(dir) }), clock)
       clients =
         HubClientFactory { h: PairedHub ->
-          val ep = tendrilStore.open(h.stateDir ?: error("a paired hub has a state directory"))
+          val dialer = EndpointDialer(tendrilStore.open(h.stateDir ?: error("a paired hub has a state directory")))
           // A hub that was active before keeps that across restarts: a session that ends with nothing back then reads as an unpairing.
-          TendrilHubClient(HubTransport { SessionPipe(ep.connect(targetHostId = h.id)) }.also { if (h.wasActive) it.markActive() }, clock)
+          TendrilHubClient(HubTransport { dialer.open(h.id, h.wire) }.also { if (h.wasActive) it.markActive() }, clock)
         }
     }
     if (seeded && store.get("snoozes.seeded-hub") == null) {

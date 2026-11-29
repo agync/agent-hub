@@ -17,6 +17,14 @@ software release notes and the repository changelog.
   that is off does, and what to do when the hub is rolled back.
   [REST API](/reference/rest-api.md) lists the `wire` of each device.
 
+### The app pairs and connects over Wire v2
+
+* **Update**: [Phones](/operate/phones.md) says how the app chooses a wire when
+  it pairs (the `iroh://v2` hint of a scanned code, Wire v2 first for a typed
+  one) and that it dials a hub on the wire it paired on.
+  [ADR 0041](/adr/0041-phones-pair-and-connect-through-tendril.md) records the
+  choice and the narrow fallback.
+
 ### The hub stops publishing to Pkarr
 
 * **Update**: [ADR 0041](/adr/0041-phones-pair-and-connect-through-tendril.md)

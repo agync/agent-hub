@@ -63,4 +63,23 @@ class WaitProbeTest {
     }
     assertEquals(List(5) { Standing.Refused }, s)
   }
+
+  @Test fun `a Wire v2 hub that refuses the handshake as pending keeps the wait going`() {
+    val s = standings { throw refused("pending", 4004) }
+    assertTrue("a pending refusal at the handshake is a wait: $s", s.all { it == Standing.Pending })
+  }
+
+  @Test fun `a Wire v2 hub that refuses the handshake as revoked ends the wait as refused`() {
+    assertEquals(Standing.Refused, standings(1) { throw refused("revoked", 4001) }.single())
+  }
+
+  @Test fun `a refusal of another kind at the handshake keeps the wait going`() {
+    assertTrue(standings { throw TendrilRefusedException("other", 4400, "refused by peer (other)") }.all { it == Standing.Pending })
+  }
+
+  @Test fun `once a Wire v2 hub has refused, the wait stays refused over later sessions that cannot open`() {
+    var opened = 0
+    val s = standings(4) { if (opened++ == 0) throw refused("revoked", 4001) else throw IllegalStateException("handshake dropped") }
+    assertEquals(List(4) { Standing.Refused }, s)
+  }
 }

@@ -28,6 +28,7 @@ private class ScriptedPairing(
   val failWith: PairingException? = null,
   val confirmation: CompletableDeferred<Confirmation> = CompletableDeferred(),
   val needsLocalConfirm: Boolean = false,
+  val wire: Int = 1,
 ) : Pairing {
   val confirmed = mutableListOf<String>()
   val aborted = mutableListOf<String>()
@@ -47,7 +48,7 @@ private class ScriptedPairing(
 
   override suspend fun pair(offer: PairOffer, deviceName: String): Handshake {
     failWith?.let { throw it }
-    return Handshake("hub-1", "home hub", "k7m2 qwxa 4fbn r3td", "LAN", needsLocalConfirm)
+    return Handshake("hub-1", "home hub", "k7m2 qwxa 4fbn r3td", "LAN", needsLocalConfirm, wire = wire)
   }
 
   var nudge: ReceiveChannel<Unit>? = null
@@ -117,6 +118,17 @@ class PairViewModelTest {
     vm.continueToAlerts()
     assertEquals(PairStep.Alerts("home hub"), vm.step.value)
     assertEquals("my-pixel", reg.state.value.current!!.deviceName)
+  }
+
+  @Test fun `the hub is registered with the wire the pairing ran over`() = runTest {
+    for (wire in listOf(1, 2)) {
+      val scripted = ScriptedPairing(wire = wire)
+      val (vm, reg, _) = make(scripted)
+      vm.startScan(); vm.scanned("tendril://pair?v=1&host=home-lab&id=hub-1"); vm.pair()
+      scripted.confirmation.complete(Confirmation.Confirmed)
+      vm.continueToAlerts()
+      assertEquals(wire, reg.state.value.current!!.wire)
+    }
   }
 
   @Test fun `a code that does not work lands on the did-not-work screen`() = runTest {

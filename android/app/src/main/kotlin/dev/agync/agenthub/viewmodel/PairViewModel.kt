@@ -185,7 +185,7 @@ class PairViewModel(
         when (outcome) {
           Confirmation.Confirmed -> {
             pending = null
-            pairedHub = PairedHub(handshake.hubId, handshake.hubName, name, handshake.stateDir)
+            pairedHub = PairedHub(handshake.hubId, handshake.hubName, name, handshake.stateDir, wire = handshake.wire)
             registry.add(pairedHub!!)
             pairing.adopt(handshake)
             _step.value = PairStep.Confirmed(handshake)

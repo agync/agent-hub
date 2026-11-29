@@ -26,6 +26,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Assume.assumeFalse
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 
@@ -53,6 +54,12 @@ class RealHubTest {
     }
   }
 
+  /** `n0` offers Tendril's public relay, which puts the `iroh://v2` hint in the code and needs the network; the default offers none. */
+  private val relay = System.getenv("AGENT_HUB_TEST_RELAY") ?: "off"
+
+  /** Set when `AGENT_HUB_BIN` is a hub from before Wire v2: the Wire v2 cases skip, and the typed code must fall back to Wire v1. */
+  private val v1OnlyHub = System.getenv("AGENT_HUB_V1_ONLY") != null
+
   private fun startHub(): Hub {
     val root = File("build/real-hub").also { it.mkdirs() }
     val data = File(root, "data-" + System.nanoTime()).also { it.mkdirs() }
@@ -62,8 +69,9 @@ class RealHubTest {
     val pb = ProcessBuilder(binary, "serve").directory(root)
     pb.environment().putAll(
       mapOf(
-        "HUB_DATA_DIR" to data.absolutePath, "HUB_BIND" to "127.0.0.1:$port", "HUB_ADMIN_TOKEN" to "token", "HUB_NODE_NAME" to "local",
-        "HUB_PHONES_LISTEN" to "127.0.0.1:$phones", "HUB_PHONES_RELAY" to "off",
+        // An absent config file: a machine-wide /etc config would otherwise make the scratch hub exit.
+        "HUB_DATA_DIR" to data.absolutePath, "HUB_CONFIG" to File(data, "none.toml").absolutePath, "HUB_BIND" to "127.0.0.1:$port", "HUB_ADMIN_TOKEN" to "token", "HUB_NODE_NAME" to "local",
+        "HUB_PHONES_LISTEN" to "127.0.0.1:$phones", "HUB_PHONES_RELAY" to relay,
       ),
     )
     pb.redirectErrorStream(true).redirectOutput(File(root, "hub-$port.log"))
@@ -99,8 +107,25 @@ class RealHubTest {
     return Waiting(checked, result)
   }
 
-  private fun pendingDevice(hub: Hub): JsonObject =
-    obj(hub.admin(http, "GET", "/api/v1/devices", sameOrigin = true).second)["devices"]!!.jsonArray.map { it.jsonObject }.single { it["state"]!!.jsonPrimitive.content == "pending" }
+  private fun devices(hub: Hub): List<JsonObject> =
+    obj(hub.admin(http, "GET", "/api/v1/devices", sameOrigin = true).second)["devices"]!!.jsonArray.map { it.jsonObject }
+
+  private fun wireOf(hub: Hub, id: String): Int {
+    val all = devices(hub)
+    val row = all.singleOrNull { it["id"]!!.jsonPrimitive.content == id } ?: fail("no device $id in $all").let { error("unreachable") }
+    return row["wire"]?.jsonPrimitive?.content?.toInt() ?: 1
+  }
+
+  /** The hub records a Wire v2 phone a moment after the phone's handshake returns, so this waits for the row. */
+  private fun pendingDevice(hub: Hub): JsonObject {
+    val until = System.currentTimeMillis() + 10_000
+    while (System.currentTimeMillis() < until) {
+      devices(hub).singleOrNull { it["state"]!!.jsonPrimitive.content == "pending" }?.let { return it }
+      Thread.sleep(100)
+    }
+    fail("the hub never listed a pending phone")
+    error("unreachable")
+  }
 
   @Test fun aPhonePairsThroughTendrilAndTheAppsClientReadsAndDecidesAndIsUnpaired() {
     assumeTrue("AGENT_HUB_BIN names no hub binary", binary != null)
@@ -121,10 +146,12 @@ class RealHubTest {
       val handshake = runBlocking { pairing.pair(offer, "Test phone") }
       assertEquals("a pinned scan needs no local confirm", false, handshake.needsLocalConfirm)
       assertEquals(offer.pinnedHostId, handshake.hubId)
+      // With no relay the code carries no Wire v2 hint, so the phone pairs over Wire v1, as a phone always did.
+      if (relay == "off") assertFalse(offer.servesV2)
+      assertEquals(if (offer.servesV2) 2 else 1, handshake.wire)
 
       // The hub holds the phone pending; the operator compares the check string and confirms it.
-      val devices = obj(hub.admin(http, "GET", "/api/v1/devices", sameOrigin = true).second)["devices"]!!.jsonArray.map { it.jsonObject }
-      val pending = devices.single { it["state"]!!.jsonPrimitive.content == "pending" }
+      val pending = pendingDevice(hub)
       assertEquals(handshake.checkString, pending["check_string"]!!.jsonPrimitive.content)
       runBlocking { pairing.confirm(handshake) }
       // The phone is already waiting when the operator decides, as it is in the app: the hub tells it, pending, that it is not confirmed yet.
@@ -139,7 +166,7 @@ class RealHubTest {
       runBlocking { pairing.adopt(handshake) }
 
       // The app's client over the real session.
-      val client = TendrilHubClient(HubTransport { SessionPipe(endpoint.connect(targetHostId = handshake.hubId)) }, Fixtures.clock())
+      val client = TendrilHubClient(HubTransport { EndpointDialer(endpoint).open(handshake.hubId, handshake.wire) }, Fixtures.clock())
       val info = runBlocking { client.info() }
       assertEquals("local", info.name)
       assertTrue(info.version.isNotEmpty())
@@ -195,12 +222,12 @@ class RealHubTest {
     assertEquals(issued.second, 200, issued.first)
     val pairing = TendrilPairing(LiveOps(endpoint), pollEvery = java.time.Duration.ofMillis(300))
     val handshake = runBlocking { pairing.pair(pairing.read(obj(issued.second)["uri"]!!.jsonPrimitive.content)!!, "Test phone") }
-    val pending = obj(hub.admin(http, "GET", "/api/v1/devices", sameOrigin = true).second)["devices"]!!.jsonArray.map { it.jsonObject }.single { it["state"]!!.jsonPrimitive.content == "pending" }
+    val pending = pendingDevice(hub)
     val id = pending["id"]!!.jsonPrimitive.content
     assertEquals(200, hub.admin(http, "POST", "/api/v1/devices/$id/confirm", """{"check_string":"${handshake.checkString}"}""", sameOrigin = true).first)
     assertEquals(Confirmation.Confirmed, runBlocking { pairing.awaitConfirmation(handshake) })
     runBlocking { pairing.adopt(handshake) }
-    return TendrilHubClient(HubTransport { SessionPipe(endpoint.connect(targetHostId = handshake.hubId)) }, Fixtures.clock()) to id
+    return TendrilHubClient(HubTransport { EndpointDialer(endpoint).open(handshake.hubId, handshake.wire) }, Fixtures.clock()) to id
   }
 
   @Test fun aRefusedPhoneStopsAsRefusedWithinSeconds() {
@@ -230,8 +257,9 @@ class RealHubTest {
     }
   }
 
-  @Test fun aTypedThreeGroupCodeAndAddressPairAgainstTheRealHub() {
+  @Test fun aTypedThreeGroupCodeAndAddressPairAndConnectOverWireV2AgainstTheRealHub() {
     assumeTrue("AGENT_HUB_BIN names no hub binary", binary != null)
+    assumeFalse("the hub predates Wire v2", v1OnlyHub)
     val hub = startHub()
     val endpoint = TendrilEndpoint.create()
     try {
@@ -242,14 +270,162 @@ class RealHubTest {
       val offer = pairing.readTyped(code, "127.0.0.1:${hub.phonesPort}")!!
       val handshake = runBlocking { pairing.pair(offer, "Typed phone") }
       assertTrue("a typed pairing has no pin, so the person confirms the check string", handshake.needsLocalConfirm)
-      val pending = obj(hub.admin(http, "GET", "/api/v1/devices", sameOrigin = true).second)["devices"]!!.jsonArray.map { it.jsonObject }.single { it["state"]!!.jsonPrimitive.content == "pending" }
+      assertEquals("a typed code tries Wire v2 first, and this hub serves it", 2, handshake.wire)
+      val pending = pendingDevice(hub)
       assertEquals(handshake.checkString, pending["check_string"]!!.jsonPrimitive.content)
       runBlocking { pairing.confirm(handshake) }
       val waiting = startWaiting(pairing, handshake)
       waiting.untilChecked(2)
       val id = pending["id"]!!.jsonPrimitive.content
       assertEquals(200, hub.admin(http, "POST", "/api/v1/devices/$id/confirm", """{"check_string":"${handshake.checkString}"}""", sameOrigin = true).first)
-      assertEquals(Confirmation.Confirmed, waiting.result.get(60, TimeUnit.SECONDS))
+      assertEquals("the pending phone was told so over Wire v2 until the confirm", Confirmation.Confirmed, waiting.result.get(60, TimeUnit.SECONDS))
+      assertEquals(2, wireOf(hub, id))
+      runBlocking { pairing.adopt(handshake) }
+
+      // The app dials the hub the way it does for a wire 2 hub: over Wire v2 only.
+      val client = TendrilHubClient(HubTransport { EndpointDialer(endpoint).open(handshake.hubId, handshake.wire) }, Fixtures.clock())
+      assertEquals("local", runBlocking { client.info() }.name)
+      assertEquals("active", devices(hub).single { it["id"]!!.jsonPrimitive.content == id }["state"]!!.jsonPrimitive.content)
+      // A Wire v1 dial of the same hub is refused by Tendril, which holds the phone's floor at 2.
+      assertTrue("a wire 2 phone is not accepted over Wire v1", runCatching { endpoint.connect(targetHostId = handshake.hubId).use { it.pollEvent(2000) } }.isFailure)
+
+      assertEquals(200, hub.admin(http, "DELETE", "/api/v1/devices/$id", sameOrigin = true).first)
+      assertTrue("the unpaired Wire v2 phone is told apart", unpaired(client))
+    } finally {
+      endpoint.close()
+      hub.process.destroy()
+      hub.process.waitFor(10, TimeUnit.SECONDS)
+    }
+  }
+
+  private fun unpaired(client: TendrilHubClient): Boolean {
+    repeat(20) {
+      try {
+        runBlocking { client.info() }
+      } catch (e: HubException.Unpaired) {
+        return true
+      } catch (e: HubException) {
+        // A session that ended on the revocation can read as unreachable until the next one is refused.
+      }
+      Thread.sleep(300)
+    }
+    return false
+  }
+
+  @Test fun aRefusedWireV2PhoneStopsAsRefusedWithinSeconds() {
+    assumeTrue("AGENT_HUB_BIN names no hub binary", binary != null)
+    assumeFalse("the hub predates Wire v2", v1OnlyHub)
+    val hub = startHub()
+    val endpoint = TendrilEndpoint.create()
+    try {
+      val code = obj(hub.admin(http, "POST", "/api/v1/devices/pairing", sameOrigin = true).second)["code"]!!.jsonPrimitive.content
+      val pairing = TendrilPairing(LiveOps(endpoint), pollEvery = java.time.Duration.ofMillis(300))
+      val handshake = runBlocking { pairing.pair(pairing.readTyped(code, "127.0.0.1:${hub.phonesPort}")!!, "Refused phone") }
+      assertEquals(2, handshake.wire)
+      runBlocking { pairing.confirm(handshake) }
+      val waiting = startWaiting(pairing, handshake)
+      // Over Wire v2 the pending refusal comes at the handshake, not as a close: still waiting.
+      waiting.untilChecked(2)
+      assertFalse("a pending phone is not refused", waiting.result.isDone)
+
+      val id = pendingDevice(hub)["id"]!!.jsonPrimitive.content
+      assertEquals(204, hub.admin(http, "POST", "/api/v1/devices/$id/refuse", sameOrigin = true).first)
+      assertEquals(Confirmation.Refused, waiting.result.get(30, TimeUnit.SECONDS))
+    } finally {
+      endpoint.close()
+      hub.process.destroy()
+      hub.process.waitFor(10, TimeUnit.SECONDS)
+    }
+  }
+
+  @Test fun aTypedCodeFallsBackToWireV1WhenTheHubDoesNotServeWireV2() {
+    assumeTrue("AGENT_HUB_BIN names no hub binary", binary != null)
+    assumeTrue("needs a hub from before Wire v2: set AGENT_HUB_V1_ONLY=1", v1OnlyHub)
+    val hub = startHub()
+    val endpoint = TendrilEndpoint.create()
+    try {
+      val code = obj(hub.admin(http, "POST", "/api/v1/devices/pairing", sameOrigin = true).second)["code"]!!.jsonPrimitive.content
+      val pairing = TendrilPairing(LiveOps(endpoint), pollEvery = java.time.Duration.ofMillis(300))
+      val started = System.nanoTime()
+      val handshake = runBlocking { pairing.pair(pairing.readTyped(code, "127.0.0.1:${hub.phonesPort}")!!, "Typed phone") }
+      println("typed fallback to Wire v1 took ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)} ms")
+      assertEquals("the code was not spent by the failed Wire v2 try", 1, handshake.wire)
+      val pending = pendingDevice(hub)
+      assertEquals(handshake.checkString, pending["check_string"]!!.jsonPrimitive.content)
+      runBlocking { pairing.confirm(handshake) }
+      val id = pending["id"]!!.jsonPrimitive.content
+      assertEquals(200, hub.admin(http, "POST", "/api/v1/devices/$id/confirm", """{"check_string":"${handshake.checkString}"}""", sameOrigin = true).first)
+      assertEquals(Confirmation.Confirmed, runBlocking { pairing.awaitConfirmation(handshake) })
+      val client = TendrilHubClient(HubTransport { EndpointDialer(endpoint).open(handshake.hubId, handshake.wire) }, Fixtures.clock())
+      assertEquals("local", runBlocking { client.info() }.name)
+    } finally {
+      endpoint.close()
+      hub.process.destroy()
+      hub.process.waitFor(10, TimeUnit.SECONDS)
+    }
+  }
+
+  @Test fun aTypedCodeTheHubTurnsDownIsACodeFailureAndNotAnUnreachableHub() {
+    assumeTrue("AGENT_HUB_BIN names no hub binary", binary != null)
+    assumeFalse("a hub that predates Wire v2 closes the first try, which is the case for the second", v1OnlyHub)
+    val hub = startHub()
+    val endpoint = TendrilEndpoint.create()
+    try {
+      val code = obj(hub.admin(http, "POST", "/api/v1/devices/pairing", sameOrigin = true).second)["code"]!!.jsonPrimitive.content
+      val wrong = code.dropLast(4) + (if (code.endsWith("ZZZZ")) "YYYY" else "ZZZZ")
+      val ops = RecordingOps(LiveOps(endpoint))
+      val pairing = TendrilPairing(ops)
+      val failure = runCatching { runBlocking { pairing.pair(pairing.readTyped(wrong, "127.0.0.1:${hub.phonesPort}")!!, "Typed phone") } }.exceptionOrNull()
+      assertTrue("a wrong code is a code failure: $failure", failure is dev.agync.agenthub.pairing.PairingException.CodeFailed)
+      assertEquals("a wrong code is not tried again over Wire v1", listOf("pairV2Initiate"), ops.calls)
+      assertTrue("nothing paired", devices(hub).none { it["state"]!!.jsonPrimitive.content == "pending" })
+    } finally {
+      endpoint.close()
+      hub.process.destroy()
+      hub.process.waitFor(10, TimeUnit.SECONDS)
+    }
+  }
+
+  @Test fun aTypedCodeAtAnAddressNobodyServesIsUnreachableOnBothWires() {
+    assumeTrue("AGENT_HUB_BIN names no hub binary", binary != null)
+    val endpoint = TendrilEndpoint.create()
+    try {
+      val ops = RecordingOps(LiveOps(endpoint))
+      val pairing = TendrilPairing(ops)
+      val failure = runCatching { runBlocking { pairing.pair(pairing.readTyped("TND-AAAA-BBBB-CCCC", "127.0.0.1:${freePort()}")!!, "Typed phone") } }.exceptionOrNull()
+      assertTrue("$failure", failure is dev.agync.agenthub.pairing.PairingException.Unreachable)
+      assertEquals(listOf("pairV2Initiate", "pairInitiate"), ops.calls)
+    } finally {
+      endpoint.close()
+    }
+  }
+
+  @Test fun aScannedCodeWithTheV2HintPairsAndConnectsOverWireV2() {
+    assumeTrue("AGENT_HUB_BIN names no hub binary", binary != null)
+    assumeFalse("the hub predates Wire v2", v1OnlyHub)
+    assumeTrue("the hub offers the v2 hint only with the public relay: set AGENT_HUB_TEST_RELAY=n0", relay == "n0")
+    val hub = startHub()
+    val endpoint = TendrilEndpoint.create()
+    try {
+      val (client, id) = pairClient(hub, endpoint)
+      assertEquals(2, wireOf(hub, id))
+      assertEquals("local", runBlocking { client.info() }.name)
+    } finally {
+      endpoint.close()
+      hub.process.destroy()
+      hub.process.waitFor(10, TimeUnit.SECONDS)
+    }
+  }
+
+  @Test fun aScannedCodeWithNoV2HintPairsAndConnectsOverWireV1() {
+    assumeTrue("AGENT_HUB_BIN names no hub binary", binary != null)
+    assumeTrue("with the public relay the code carries the v2 hint", relay == "off")
+    val hub = startHub()
+    val endpoint = TendrilEndpoint.create()
+    try {
+      val (client, id) = pairClient(hub, endpoint)
+      assertEquals(1, wireOf(hub, id))
+      assertEquals("local", runBlocking { client.info() }.name)
     } finally {
       endpoint.close()
       hub.process.destroy()
@@ -299,11 +475,24 @@ class RealHubTest {
   }
 }
 
+/** A [LiveOps] that records which pairing calls the app made, in order. */
+class RecordingOps(private val inner: LiveOps) : TendrilOps by inner {
+  val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+
+  override fun pairV2Initiate(endpoint: String, code: String, deviceName: String): String { calls += "pairV2Initiate"; return inner.pairV2Initiate(endpoint, code, deviceName) }
+
+  override fun pairInitiate(endpoint: String, code: String, deviceName: String): String { calls += "pairInitiate"; return inner.pairInitiate(endpoint, code, deviceName) }
+}
+
 /** [TendrilOps] over a live endpoint: the real calls the app makes, with the state directory left to the caller. */
 class LiveOps(private val endpoint: TendrilEndpoint) : TendrilOps {
   override fun pairUri(uri: String, deviceName: String): String = endpoint.pairUri(uri, deviceName = deviceName)
 
+  override fun pairV2Uri(uri: String, deviceName: String): String = endpoint.pairV2Uri(uri, deviceName = deviceName)
+
   override fun pairInitiate(endpoint: String, code: String, deviceName: String): String = this.endpoint.pairInitiate(endpoint = endpoint, code = code, deviceName = deviceName)
+
+  override fun pairV2Initiate(endpoint: String, code: String, deviceName: String): String = this.endpoint.pairV2Initiate(endpoint = endpoint, code = code, deviceName = deviceName)
 
   override fun confirmPeer(peerId: String, sas: String?) = endpoint.confirmPeer(peerId, sas)
 
@@ -311,8 +500,8 @@ class LiveOps(private val endpoint: TendrilEndpoint) : TendrilOps {
 
   override fun setPeerRoutes(peerId: String, routes: List<String>) = endpoint.setPeerRoutes(peerId, routes)
 
-  override fun standing(hostId: String): Standing {
-    val probe = WaitProbe { SessionPipe(endpoint.connect(targetHostId = hostId)) }
+  override fun standing(hostId: String, wire: Int): Standing {
+    val probe = WaitProbe { EndpointDialer(endpoint).open(hostId, wire) }
     return try {
       probe.standing()
     } finally {

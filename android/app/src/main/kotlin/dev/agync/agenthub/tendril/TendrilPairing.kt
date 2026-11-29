@@ -6,6 +6,7 @@ import dev.agync.agenthub.pairing.PairOffer
 import dev.agync.agenthub.pairing.Pairing
 import dev.agync.agenthub.pairing.PairingException
 import dev.tendril.TendrilEndpoint
+import dev.tendril.TendrilRefusedException
 import java.net.URLDecoder
 import java.time.Clock
 import java.time.Duration
@@ -14,6 +15,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -24,7 +28,11 @@ enum class Standing { Pending, Active, Refused }
 interface TendrilOps {
   fun pairUri(uri: String, deviceName: String): String
 
+  fun pairV2Uri(uri: String, deviceName: String): String
+
   fun pairInitiate(endpoint: String, code: String, deviceName: String): String
+
+  fun pairV2Initiate(endpoint: String, code: String, deviceName: String): String
 
   fun confirmPeer(peerId: String, sas: String?)
 
@@ -32,8 +40,8 @@ interface TendrilOps {
 
   fun setPeerRoutes(peerId: String, routes: List<String>)
 
-  /** Where this phone stands with the hub: waiting on the operator, confirmed by them, or turned away. */
-  fun standing(hostId: String): Standing
+  /** Where this phone stands with the hub, asked over the wire it paired on: waiting on the operator, confirmed by them, or turned away. */
+  fun standing(hostId: String, wire: Int): Standing
 
   /** Where the pairing in progress keeps its identity. */
   val stateDir: String?
@@ -143,8 +151,13 @@ class EndpointOps(private val store: EndpointStore, owned: (String) -> Boolean =
 
   override fun pairUri(uri: String, deviceName: String): String = begin().pairUri(uri, deviceName = deviceName)
 
+  override fun pairV2Uri(uri: String, deviceName: String): String = begin().pairV2Uri(uri, deviceName = deviceName)
+
   override fun pairInitiate(endpoint: String, code: String, deviceName: String): String =
     begin().pairInitiate(endpoint = endpoint, code = code, deviceName = deviceName)
+
+  override fun pairV2Initiate(endpoint: String, code: String, deviceName: String): String =
+    begin().pairV2Initiate(endpoint = endpoint, code = code, deviceName = deviceName)
 
   override fun confirmPeer(peerId: String, sas: String?) = endpoint().confirmPeer(peerId, sas)
 
@@ -156,10 +169,10 @@ class EndpointOps(private val store: EndpointStore, owned: (String) -> Boolean =
   private var probe: WaitProbe? = null
 
   @Synchronized
-  private fun probeFor(hostId: String): WaitProbe =
+  private fun probeFor(hostId: String, wire: Int): WaitProbe =
     probe ?: run {
-      val ep = store.open(dirs.current ?: error("no pairing in progress"))
-      WaitProbe { SessionPipe(ep.connect(targetHostId = hostId)) }.also { probe = it }
+      val dialer = EndpointDialer(store.open(dirs.current ?: error("no pairing in progress")))
+      WaitProbe { dialer.open(hostId, wire) }.also { probe = it }
     }
 
   @Synchronized
@@ -168,9 +181,9 @@ class EndpointOps(private val store: EndpointStore, owned: (String) -> Boolean =
     probe = null
   }
 
-  override fun standing(hostId: String): Standing {
+  override fun standing(hostId: String, wire: Int): Standing {
     if (dirs.current == null) return Standing.Pending
-    return probeFor(hostId).standing()
+    return probeFor(hostId, wire).standing()
   }
 
   override fun adopt() { closeProbe(); dirs.adopt() }
@@ -205,7 +218,7 @@ class TendrilPairing(
     // `host` is the hub's name, shown before anything is dialled. `id` is the host id the URI pins:
     // the hub that answers must be that one. A URI with no `id` pins nothing and is treated like a typed code.
     val q = queryOf(s)
-    return PairOffer(raw = s, hubName = q["host"]?.takeIf { it.isNotBlank() }, pinnedHostId = q["id"]?.takeIf { it.isNotBlank() })
+    return PairOffer(raw = s, hubName = q["host"]?.takeIf { it.isNotBlank() }, pinnedHostId = q["id"]?.takeIf { it.isNotBlank() }, servesV2 = servesV2(s))
   }
 
   override fun readTyped(code: String, address: String): PairOffer? {
@@ -216,14 +229,15 @@ class TendrilPairing(
 
   override suspend fun pair(offer: PairOffer, deviceName: String): Handshake =
     withContext(Dispatchers.IO) {
-      val json =
-        try {
-          if (offer.typed) ops.pairInitiate(offer.address.orEmpty(), offer.raw, deviceName) else ops.pairUri(offer.raw, deviceName)
-        } catch (e: Exception) {
-          throw map(e)
-        }
+      val (json, wire) = start(offer, deviceName)
       val r = JSONObject(json)
       val hostId = r.getString("host_id")
+      if (!isActive) {
+        // Cancelled while the handshake ran: the peer it left behind is nobody's.
+        runCatching { ops.revokePeer(hostId) }
+        ops.discard()
+        ensureActive()
+      }
       val pinned = !offer.typed && offer.pinnedHostId != null
       if (pinned && (r.optBoolean("host_confirmed", false).not() || hostId != offer.pinnedHostId)) {
         // Fail closed: the answer is not the hub the code names, or Tendril did not verify the pin.
@@ -233,9 +247,43 @@ class TendrilPairing(
       }
       Handshake(
         hostId, offer.hubName ?: "hub", r.optString("sas"), viaOf(r.optString("provider")), needsLocalConfirm = !pinned,
-        stateDir = ops.stateDir, address = offer.address.takeIf { offer.typed },
+        stateDir = ops.stateDir, address = offer.address.takeIf { offer.typed }, wire = wire,
       )
     }
+
+  /**
+   * Starts the pairing and returns Tendril's answer and the wire it came over. A scanned code that
+   * carries the hub's Wire v2 hint pairs over Wire v2, any other scanned code over Wire v1. A typed
+   * code carries no hint, so Wire v2 is tried first, and Wire v1 only when nothing on that wire
+   * answered: after a wrong, used or expired code the hub has already spoken, and a second try
+   * would only burn the code.
+   */
+  private suspend fun start(offer: PairOffer, deviceName: String): Pair<String, Int> =
+    when {
+      !offer.typed ->
+        try {
+          if (offer.servesV2) ops.pairV2Uri(offer.raw, deviceName) to WIRE_2 else ops.pairUri(offer.raw, deviceName) to WIRE_1
+        } catch (e: Exception) {
+          throw map(e)
+        }
+      else -> startTyped(offer, deviceName)
+    }
+
+  private suspend fun startTyped(offer: PairOffer, deviceName: String): Pair<String, Int> {
+    val address = offer.address.orEmpty()
+    try {
+      return ops.pairV2Initiate(address, offer.raw, deviceName) to WIRE_2
+    } catch (e: Exception) {
+      if (!hubServesNoWireV2(e)) throw map(e)
+    }
+    // The Wire v2 try blocks in native code for up to ten seconds and cannot be interrupted: a person who cancelled meanwhile gets no second try.
+    currentCoroutineContext().ensureActive()
+    try {
+      return ops.pairInitiate(address, offer.raw, deviceName) to WIRE_1
+    } catch (e: Exception) {
+      throw map(e)
+    }
+  }
 
   override suspend fun confirm(handshake: Handshake) {
     // A pinned scan is already confirmed on this side: the URI's key pin was verified in the handshake
@@ -270,7 +318,7 @@ class TendrilPairing(
     // Steady and short: the operator is usually on the hub already, and each ask is a small request.
     // After the first few minutes the person has likely gone away, so it eases to a longer interval.
     while (clock.instant().isBefore(deadline)) {
-      val standing = withContext(io) { ops.standing(handshake.hubId) }
+      val standing = withContext(io) { ops.standing(handshake.hubId, handshake.wire) }
       val now = clock.instant()
       onChecked(now)
       when (standing) {
@@ -285,16 +333,48 @@ class TendrilPairing(
     return Confirmation.TimedOut
   }
 
+  /**
+   * Whether a failed Wire v2 try says the hub does not serve Wire v2, and so a Wire v1 try is worth
+   * making. Tendril 0.3.0 gives a pairing failure no type and no code: every one is an
+   * IllegalStateException whose text starts "tendril ffi error (-6)", and only a refusal has a
+   * class of its own. So this is a closed list of the transport failures a hub that does not serve
+   * Wire v2 produces (nothing listening, the stream closed on the first bytes, the handshake never
+   * answered), and anything else, a refusal, a wrong or spent code, a protocol error or a message
+   * not on the list, is not a reason to try again: the hub spoke, or it is not known that it did not.
+   */
+  private fun hubServesNoWireV2(e: Exception): Boolean {
+    if (e is TendrilRefusedException) return false
+    val m = e.message.orEmpty().lowercase()
+    return NO_WIRE_V2.any { it in m }
+  }
+
+  /**
+   * Tendril names a failure only in words. What the hub said about the code or the pin is a
+   * [PairingException.CodeFailed]; the rest (refused, closed, timed out, no route) says nothing
+   * reached the hub's pairing, and is [PairingException.Unreachable].
+   */
   private fun map(e: Exception): PairingException {
     val m = e.message.orEmpty().lowercase()
     return when {
-      "invalid" in m || "code" in m || "pin" in m -> PairingException.CodeFailed(e)
+      CODE_FAILURE.any { it in m } -> PairingException.CodeFailed(e)
       else -> PairingException.Unreachable(e)
     }
   }
 
   companion object {
+    private val NO_WIRE_V2 = listOf("transport i/o failed:", "transport stream closed", "pre-auth v2 pairing handshake timed out")
+    private val CODE_FAILURE = listOf("invalid", "code", "pin", "unauthorized", "authentication", "expired", "burned")
     private val CODE = Regex("TND-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}")
+
+    /** The route hints of a pairing URI: its `ep` list, decoded. */
+    fun hintsOf(uri: String): List<String> =
+      uri.substringAfter('?', "").split('&').firstOrNull { it.startsWith("ep=") }
+        ?.substring(3)?.split(',')?.filter { it.isNotEmpty() }
+        ?.map { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
+        .orEmpty()
+
+    /** The hub says it serves Wire v2 by putting `iroh://v2` among its hints. */
+    fun servesV2(uri: String): Boolean = hintsOf(uri).any { it == "iroh://v2" || it.startsWith("iroh://v2?") }
 
     fun queryOf(uri: String): Map<String, String> =
       uri.substringAfter('?', "").split('&').mapNotNull { part ->
