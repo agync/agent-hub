@@ -36,6 +36,22 @@ class MainActivity : FragmentActivity(), Platform {
   private val notificationLauncher =
     registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> notificationResult?.invoke(ok) }
 
+  private var micResult: ((Boolean) -> Unit)? = null
+
+  private val micLauncher =
+    registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> micResult?.invoke(ok); micResult = null }
+
+  override val voice: dev.agync.agenthub.voice.VoiceKit by lazy { dev.agync.agenthub.voice.AndroidVoiceKit(this) }
+
+  override fun requestMicrophone(onResult: (Boolean) -> Unit) {
+    if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+      onResult(true)
+    } else {
+      micResult = onResult
+      micLauncher.launch(Manifest.permission.RECORD_AUDIO)
+    }
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()

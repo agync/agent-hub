@@ -8,6 +8,9 @@ sealed interface RunOutcome {
   data class Answered(val label: String) : RunOutcome
 
   data class Later(val until: Instant) : RunOutcome
+
+  /** Passed over without an answer, as walk mode's "next" does. It stays on Now. */
+  data object Skipped : RunOutcome
 }
 
 /** The run offered above the steady list: every open ask it can take, and the quick ones among them. */
@@ -44,6 +47,8 @@ data class FocusRun(
     if (at < 0) return this
     return copy(outcomes = outcomes + (askId to outcome), index = maxOf(index, at + 1), done = false).settle(waiting)
   }
+
+  fun skip(askId: String, waiting: Set<String>): FocusRun = moveOn(askId, RunOutcome.Skipped, waiting)
 
   /** Undo on an answer: the ask comes back on screen with nothing sent. */
   fun undo(askId: String): FocusRun {

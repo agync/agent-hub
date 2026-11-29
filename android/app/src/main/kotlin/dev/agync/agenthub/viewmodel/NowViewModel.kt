@@ -297,6 +297,23 @@ class NowViewModel(
     run.value = FocusRun.start(offer, quick)
   }
 
+  /** Walk mode starts the same run, every ask it can take. False when nothing waits. */
+  fun startWalk(): Boolean {
+    if (ui.value.offer == null) return false
+    startRun(quick = false)
+    return run.value != null
+  }
+
+  /** Walk mode's "next": the ask is passed over unanswered and stays on Now. */
+  fun runSkip(ask: Ask) = run.update { it?.skip(ask.id, waiting()) }
+
+  /** Walk mode's "undo": takes back the newest answer of the run still held on the phone. */
+  fun undoLatest(): Boolean {
+    val inRun = run.value?.asks?.mapTo(HashSet()) { it.id } ?: return false
+    val newest = repo.state.value.held.values.filter { it.decision.askId in inRun }.maxByOrNull { it.untilEpochMilli } ?: return false
+    return undo(newest.decision.askId)
+  }
+
   /** Keep going from the done screen: a new run from what is open now. */
   fun keepGoing() = startRun(quick = false)
 

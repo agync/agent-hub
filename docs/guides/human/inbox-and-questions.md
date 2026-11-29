@@ -146,6 +146,22 @@ the question, why you see it and more context on request. Tap an answer to send 
 **Send** to send the agent's recommended answer. An approval offers **Approve** and **Decline**.
 The run ends on a screen that says you can stop here and lists what is left.
 
+**Walk mode: read aloud**, under the run offer, is the same run read aloud, for walking with
+headphones in. The first time, it says why it wants the microphone before Android asks; without the
+microphone it still reads aloud and you answer with big buttons. It then takes a 2 second sample of
+the room and says Good, Noisy or Too noisy. In a noisy room the buttons come first and you hold the
+mic to speak; when it is too noisy, walk mode pauses and offers **Continue with buttons**. Each ask
+is read with its options numbered, the agent's pick first, and the words show on screen as they are
+read. Hold **Answer by voice** and say "one", "two", "the recommended one", "approve" or "decline":
+what was heard is shown under "Heard as", and nothing goes until you say "send" or tap **Send**.
+Then the answer waits 5 seconds, as any other, and "undo" takes it back. "Later", "next", "read
+again", "more context", "pause" and "stop" do what they say. Speech is recognised and spoken by the
+phone itself, never by a cloud service; only your answer goes to the hub. With no headphones the
+first walk asks what to read on the speaker (titles only, everything, or nothing but captions) and
+remembers it; **Change** in the audio check and **Settings**, **Voice** change it. A confidential
+project is always read as "an ask in a confidential project". An ask with a table or code is read
+as its title and handed back to the screen. When walk mode ends, the mic and the speaker are off.
+
 **Since you looked** on the Android app is a digest. Now shows one line, such as "11 updates in 3
 projects, none of them need you", and **Open digest** opens one line per project: how many updates
 and the newest finished and published items by name. A line opens to its updates, and a tap on one

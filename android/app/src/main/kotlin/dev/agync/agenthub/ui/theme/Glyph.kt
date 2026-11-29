@@ -35,6 +35,7 @@ object G {
   const val Trash = "trash"; const val History = "history"; const val Globe = "globe"; const val Play = "play"
   const val Pause = "pause"; const val Share = "share"; const val Cloud = "cloud"; const val Snooze = "snooze"
   const val ChevU = "chevu"; const val Star = "star"; const val Stack = "stack"
+  const val Mic = "mic"; const val Head = "head"; const val Rep = "rep"
 }
 
 /** Turns the board's inner SVG (path, circle, ellipse, rect) into path data and fill flags. */

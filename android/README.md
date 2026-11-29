@@ -45,6 +45,30 @@ leaves the screen, and sent on the next start if the app was closed inside the w
 is claimed for sending once; a send cut short by the process dying is sent again on the next start,
 and the hub's idempotency key makes that second send a no-op.
 
+## Walk mode
+
+"Walk mode: read aloud" under the run offer is the same focus run, read aloud and answered by voice
+or big buttons. Speech runs on the phone only: Android's `TextToSpeech` with an offline voice, and
+the on-device `SpeechRecognizer` (Android 12 and later). A phone without an on-device recogniser gets
+buttons; there is no cloud fallback. Only the answer goes to the hub, through the same hold and undo
+as any other.
+
+`RECORD_AUDIO` is asked for when walk mode starts, after a screen that says why; a denial leaves
+read aloud and buttons. A 2 second sample (`AudioRecord`, median of 100 ms windows) turns the room
+into Good, Noisy, Too noisy or Not on this phone, with the margin thresholds in `model/Voice.kt`
+(`AudioCheck`) as starting points to tune on devices. The mic opens only while an ask is on screen
+and Answer by voice is held, or after the options when "Listen after reading" is on; it closes on
+each result, and the lift of the finger is watched on the walk screen itself, since the button pressed is
+replaced by the listening screen. With no offline voice nothing is spoken, rather than send the text
+to a network voice. Both engines are let go when walk mode ends, its screen goes or the app stops, and the
+screen is kept on only while an ask is being read or answered. Nothing runs in the background.
+
+The walk is a state machine, `model/Walk.kt`, with the short command parser and the readout in
+`model/Voice.kt`; both are unit tested without a screen or an engine. `voice/Voice.kt` runs the
+machine against the engines, and `voice/AndroidVoice.kt` is the Android side. Tests use the fakes in
+`src/test/.../voice/FakeVoice.kt`. Voice settings (speed, what the speaker reads, listen after
+reading) are under Settings, Voice, and are kept per phone.
+
 ## Updates
 
 "Since you looked" is a digest, not a stream. Now shows one line, "11 updates in 3 projects", and

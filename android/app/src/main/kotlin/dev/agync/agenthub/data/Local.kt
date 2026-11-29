@@ -92,4 +92,11 @@ data class DevicePrefs(
   val hideOnLockScreen: Boolean = true,
   val theme: String = "system",
   val seenAtEpochMilli: Long = 0,
+  /** What walk mode reads on the speaker, as [dev.agync.agenthub.model.SpeakerReads.key]; null until the phone is asked. */
+  val speakerReads: String? = null,
+  val voiceSpeed: Float = 1f,
+  /** Open the mic after the options are read, instead of holding the button. */
+  val listenAfterReading: Boolean = false,
+  /** The privacy line has been shown in a first audio check. */
+  val walkPrivacyShown: Boolean = false,
 )

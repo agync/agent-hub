@@ -110,6 +110,8 @@ data class NowActions(
   val onUndo: (String) -> Unit = {},
   /** Starts a focus run: the quick ones when true. Null where no run is offered, as in a tablet's list. */
   val onStartRun: ((Boolean) -> Unit)? = null,
+  /** Starts walk mode: the run read aloud. Null where no run is offered. */
+  val onWalk: (() -> Unit)? = null,
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
@@ -194,7 +196,7 @@ fun NowList(ui: NowUi, fmt: Fmt, actions: NowActions, state: LazyListState, sele
     }
     if (all && ui.offlineBanner == null) item(key = "lede") { LedeText(SteadyList.lede(steady)) }
     val offer = ui.offer
-    if (showSteady && offer != null && actions.onStartRun != null) item(key = "run-offer") { RunOfferCard(offer, actions.onStartRun) }
+    if (showSteady && offer != null && actions.onStartRun != null) item(key = "run-offer") { RunOfferCard(offer, actions.onStartRun, actions.onWalk) }
     if (all && steady.open == 0 && steady.fresh.isEmpty() && steady.rows.isEmpty() && ui.offlineBanner == null) {
       item(key = "empty-help") {
         Text(
@@ -321,7 +323,7 @@ private fun AnsweredRow(ask: Ask, sent: dev.agync.agenthub.model.Sent?, clock: S
  * filled choice when some asks are not quick; otherwise the one choice takes them all.
  */
 @Composable
-private fun RunOfferCard(offer: dev.agync.agenthub.model.RunOffer, onStart: (Boolean) -> Unit) {
+private fun RunOfferCard(offer: dev.agync.agenthub.model.RunOffer, onStart: (Boolean) -> Unit, onWalk: (() -> Unit)?) {
   val c = Hub.colors
   val count = offer.all.size
   val some = offer.quick.isNotEmpty() && offer.quick.size < offer.waiting
@@ -346,6 +348,9 @@ private fun RunOfferCard(offer: dev.agync.agenthub.model.RunOffer, onStart: (Boo
           contentDescription = "Start a run of $first, about ${offer.allMinutes} min",
         )
       }
+    }
+    if (onWalk != null) {
+      HubButton("Walk mode: read aloud", onWalk, Modifier.fillMaxWidth().padding(top = 4.dp), kind = ButtonKind.Text, glyph = G.Head, contentDescription = "Walk mode: read the asks aloud and answer by voice")
     }
   }
 }

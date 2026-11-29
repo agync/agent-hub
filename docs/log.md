@@ -46,6 +46,15 @@ software release notes and the repository changelog.
   [Harness plugins](/guides/agents/plugins.md): a batch holding a `follow_up`
   wakes an idle agent inside the five-minute wake limit, and `HUB_WAKE=never`
   still wakes nothing.
+### The Android app reads a run aloud in walk mode
+
+* **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says
+  walk mode reads the focus run aloud on the phone, checks the room before it
+  listens, takes a voice answer only on "send" or a tap and then through the
+  5 second undo, lists the short commands, remembers per phone what is read on
+  the speaker, reads a confidential project as "an ask in a confidential
+  project" and works with buttons when the microphone is denied.
+
 ### The Android app's "Since you looked" is a digest
 
 * **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says
