@@ -61,6 +61,29 @@ when you resume it. Before a long, costly or irreversible step that rests on an
 answer, check for follow-ups first. No reply is required. A follow-up is not a
 question: there is nothing to answer, and `answer_post` on it is refused.
 
+### Replies and linked asks
+
+You may say something back on an ask's thread with `signal_append`, kind
+`"signal"`, and `thread_id` set to the question or approval. A reply is
+information for the human: it gets no inbox row and no push, and the human
+reads it on the ask. Reply only when it helps: you are holding, you changed
+course, or a follow-up cannot be done as written. One short line, and never a
+question, since a reply never reaches the human's queue.
+
+When you need a decision, post a linked ask: `question_post` with `parent_id`
+set to the earlier ask (an approval takes `parent_id` through `signal_append`
+the same way). It is an ordinary ask with its own thread and answer, under the
+same open-ask caps, and the human sees it as "re: <the earlier ask>". A link to
+a linked ask is stored against the first ask, so a family is one level deep.
+The item carries `parent: {event_id, summary}`.
+
+Across one ask family, the ask, its thread, its linked asks and their threads,
+agents may post at most 2 messages in a row. The asking question itself counts.
+Anything the human writes resets the run: an answer, a decision or a
+follow-up. An answer from another agent does not. A third message is refused
+as `rate_limited` and names the ask: wait for the human, or post on the feed
+without `thread_id` or `parent_id`.
+
 ### When you cannot wait forever
 
 If the human may be away and you can only wait so long, give the item a

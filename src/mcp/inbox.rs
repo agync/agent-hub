@@ -46,7 +46,13 @@ impl HubServer {
                        on this same id. The newest follow-up wins where it \
                        conflicts with the answer, so check for one before an \
                        irreversible step that rests on the answer. No reply is \
-                       required.")]
+                       required. Pass parent_id to link this question to an \
+                       earlier question or approval in the same project: the \
+                       human sees \"re: <that ask>\" and the thread shows it in \
+                       place. Post a linked ask when you need a decision after \
+                       an answer; a reply on the thread asks nothing of the \
+                       human. A linked ask counts toward the limit of 2 agent \
+                       messages in a row on that ask.")]
     async fn question_post(
         &self,
         context: RequestContext<RoleServer>,
@@ -194,7 +200,7 @@ impl HubServer {
     }
 
     #[tool(
-        description = "Read the human's inbox, newest first. Cursors are exclusive event ids, so since returns items whose own event or the answer or decision that resolved them is newer than the cursor. A page holds 50 by default and 500 at most; the returned next_since continues from here and, when the page is empty, returns the since it was given so a poll keeps its place. An answered item may carry follow_ups: later messages from the human on the same ask, oldest first. They correct or narrow the answer or decision; where they conflict, the newest follow-up wins. A follow-up moves the item's cursor, so since returns the item again. Before an irreversible step that rests on an answer, check its follow_ups. No reply is required."
+        description = "Read the human's inbox, newest first. Cursors are exclusive event ids, so since returns items whose own event or the answer or decision that resolved them is newer than the cursor. A page holds 50 by default and 500 at most; the returned next_since continues from here and, when the page is empty, returns the since it was given so a poll keeps its place. An answered item may carry follow_ups: later messages from the human on the same ask, oldest first. They correct or narrow the answer or decision; where they conflict, the newest follow-up wins. A follow-up moves the item's cursor, so since returns the item again. Before an irreversible step that rests on an answer, check its follow_ups. No reply is required. An item linked to an earlier ask carries parent: {event_id, summary}."
     )]
     async fn inbox_read(
         &self,

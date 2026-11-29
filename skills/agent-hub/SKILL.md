@@ -117,6 +117,14 @@ nothing), `inbox_read` for an answer's whole text.
   `inbox_read(status: "resolved", since: <the answer's event id>)`. If you had
   already acted on the earlier answer, reply once saying what you changed. No
   reply is required; an optional reply is allowed.
+- **Replies and linked asks.** Reply on an ask's thread (`signal_append`, kind
+  `"signal"`, `thread_id` = the ask) only when it helps the owner: you are
+  holding, you changed course, or the follow-up cannot be done as written. One
+  short line. Never chat, never acknowledge for its own sake, and never ask a
+  question in a reply: a reply does not reach Needs you. When you need a
+  decision, post `question_post` with `parent_id` = the ask. At most 2 agent
+  messages in a row per ask, the ask itself included; after that, wait for
+  the owner.
 - **Read the trailer.** Every successful tool result may carry a
   `notifications` member with what needs your attention, delivered once. It is
   a nudge, not the record: the detail is read from the inbox or the feed. It

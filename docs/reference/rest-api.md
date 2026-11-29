@@ -52,6 +52,7 @@ GET    /api/v1/projects/:id/kb/...      the routes in Knowledge base pages
 GET    /api/v1/inbox?status=&project=&limit=&unread_only=
 GET    /api/v1/inbox/:id
 POST   /api/v1/inbox/:id/follow-up
+GET    /api/v1/inbox/:id/thread
 POST   /api/v1/inbox/:id/read
 POST   /api/v1/inbox/:id/unread
 POST   /api/v1/inbox/read-all
@@ -374,9 +375,9 @@ one, and only for such a request.
 
 Over a phone's session the REST API answers as it does for the admin token,
 with no token sent, for an allow-list of routes: Now, the inbox, its items,
-answers, decisions and follow-ups, enrolment approve and refuse, projects and their feeds
+answers, decisions, follow-ups and an ask's thread, enrolment approve and refuse, projects and their feeds
 and artifacts, ideas, sessions with their brains and end, artifacts (reads,
-`raw`, `live`, versions, comments, the frame page), members and grants (reads),
+`raw` at any `?version=N`, `live`, versions, comments and posting one, the frame page), members and grants (reads),
 storage and prune with its undo, search, resolve, the event stream and
 `devices/me`. The frame page of an artifact a share link hides answers the
 phone as it answers the operator's viewer. Every other route is `403` with the reason `operator_only`,
@@ -437,9 +438,10 @@ from a proxy, and a number that cannot be measured is absent rather than zero.
 | `GET /api/v1/sessions/:id/brain?path=` | `entries[]` with `path`, `type` (`key`, `file` or `dir`) and `size_bytes`, one directory level per request, with `path` echoed and `truncated` when the level held more |
 | `GET /api/v1/sessions/:id/brain/entry?path=` | one entry's `path`, `type` (`key` or `file`), `size_bytes`, `content` as text, and `written_at` (null when unrecorded). Refuses directory paths with 409 and non-UTF-8 bytes with 422 |
 | `GET /api/v1/search` | `count`, the hits on this page before grouping, `truncated` when the limit cut the result, `took_ms` around the store call, `backend` (the recall backend that served the page), and `groups[]` each with its own `count`; every hit carries its `project_display_name` beside `project_id`, and by family: `event_kind` and `actor` on a feed hit, `version` and `size_bytes` (the current version's) on an artifact hit, `session_name` and `session_status` on a session brain hit. They are read after the ranked fetch, one query per family on the page, and never change the order. The human's search leaves out `comment` and `page` feed events before it ranks and counts. `mode=semantic` asks for semantic recall; when no embedding model is configured the hub falls back to the lexical index and reports `fts-fallback` |
-| `GET /api/v1/inbox` | `items[]`, each with `event_id`, `project_id` and its `project_display_name` (null for an id no project row carries), `kind`, `actor`, `summary`, `payload`, `status`, `created_at` and `updated_at`; `session_id`, the session the item was posted in, when one was in scope; a decided approval also carries `decision` (`decision`, `approved` or `declined`; `note`, null when none was left; `actor`; `event_id`, the answer that records it; `decided_at`); a resolved question carries `answer` (`body`, what was written in reply; `actor`; `event_id`, the answer that records it; `answered_at`) |
+| `GET /api/v1/inbox` | `items[]`, each with `event_id`, `project_id` and its `project_display_name` (null for an id no project row carries), `kind`, `actor`, `summary`, `payload`, `status`, `created_at` and `updated_at`; `session_id`, the session the item was posted in, when one was in scope; a decided approval also carries `decision` (`decision`, `approved` or `declined`; `note`, null when none was left; `actor`; `event_id`, the answer that records it; `decided_at`); a resolved question carries `answer` (`body`, what was written in reply; `actor`; `event_id`, the answer that records it; `answered_at`); a linked ask carries `parent` (`event_id`, the first ask of its family; `summary`, null when that ask is no longer held) |
 | `GET /api/v1/inbox/:id` | one entry shaped as in the listing, however long ago it was resolved, so an old answered ask can still be opened; an event with no inbox entry, a follow-up among them, is a `404` |
 | `POST /api/v1/inbox/:id/follow-up` | takes `body` and an optional `idempotency_key`; answers with `event_id`, the `follow_up` event appended to the ask's thread. See [Follow-ups](#follow-ups) |
+| `GET /api/v1/inbox/:id/thread` | the family of an ask: `event_id`, the first ask, `project_id`, and `entries[]` in event id order. See [An ask's thread](#an-asks-thread) |
 | `POST /api/v1/approvals/:id/decision` | takes `decision` (`approve` or `decline`), an optional `note` and an optional `idempotency_key`; answers with `event_id`, the answer appended to the approval's thread, whose payload holds `body`, `decision` and, when one was left, `note` |
 | `POST /api/v1/inbox/:id/read` and `.../unread` | `event_id`, the `status` the entry carries now, and `changed`, false when the entry was already there or carries no read state |
 | `POST /api/v1/inbox/read-all` | `marked`, how many entries moved |
@@ -506,6 +508,23 @@ session is fine and receives it when it resumes. The body is trimmed, a blank
 one is a `400`, and one over 2000 characters is a `413`. The project's event
 ceiling applies. A retry with the same `idempotency_key` returns the first
 follow-up, and the key bound to another ask is a `400`.
+
+### An ask's thread
+
+An agent may reply on an ask's thread with a `signal` that names the ask as
+its `thread_id`, and may post a linked ask: a question or an approval with
+`parent_id` naming the earlier ask. A link to a linked ask is stored against
+the first ask, so a family is one level deep. `GET /api/v1/inbox/:id/thread`
+takes the first ask or any of its linked asks and returns the whole family:
+the first ask, its linked asks, and every event on their threads, oldest
+first. Each entry carries `event_id`, `kind`, `role` (`ask`, `linked_ask`,
+`answer`, `decision`, `follow_up` or `reply`), `ask_id` (the ask the entry
+belongs to: its own id for an ask, otherwise the ask whose thread it sits on),
+`summary`, `payload`, `actor`, `author`, `origin` and `created_at`. An ask
+carries its inbox `status`, a linked ask its `parent_id`, an answer, a decision
+or a follow-up its `body`, a decision its `decision`, and a follow-up handed to
+an agent its `delivered_at`. An event that is not a question or an approval is
+a `404`.
 
 Read is explicit. The human marks one inbox entry read or unread, or marks every
 unread entry read, optionally within one project; nothing is read by scrolling

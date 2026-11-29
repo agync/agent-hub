@@ -17,6 +17,9 @@ title carries the instruction first: `follow-up on "Which port?": Use 9090
 instead.` It corrects the answer, and the newest follow-up wins. Read the item
 with `inbox_read` for the whole thread of follow-ups. No reply is required.
 
+A linked ask, posted with `parent_id`, is answered like any question: the
+answer comes back on the linked ask's own `id`.
+
 Each item is delivered once. The hub records what it has shown you, so the
 next call carries only what is new since. When there is nothing to report,
 the `notifications` member is absent. `session_brief` counts as delivery for
