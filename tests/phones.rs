@@ -1102,6 +1102,92 @@ async fn a_phone_reads_the_frame_of_a_shared_artifact() {
     state.phones.shutdown().await;
 }
 
+/// The app reads any version of an artifact and leaves a comment on it, as
+/// the operator.
+#[tokio::test]
+async fn a_phone_reads_an_old_version_and_comments_on_an_artifact() {
+    let (test, state, _tendril, _phone, _id, mut client) = connected("phones-comment", 0x96).await;
+    agent_hub::store::projects::create(&state.db, "proj", "Project")
+        .await
+        .expect("project");
+    let writer = common::seed::writer("laptop");
+    let artifact = agent_hub::store::artifacts::publish(
+        &state.db,
+        test.dir(),
+        agent_hub::store::artifacts::NewArtifact {
+            writer: &writer,
+            project_id: "proj",
+            title: "Notes",
+            kind: "html",
+            content: b"<h1>One</h1>",
+            envelope: None,
+            description: "",
+            label: None,
+            session_id: None,
+        },
+        None,
+    )
+    .await
+    .expect("publish");
+    agent_hub::store::artifacts::update(
+        &state.db,
+        test.dir(),
+        &writer,
+        &artifact.id,
+        b"<h1>Two</h1>",
+        agent_hub::store::artifacts::EnvelopeUpdate::Keep,
+        agent_hub::store::artifacts::UpdateOptions::default(),
+        None,
+    )
+    .await
+    .expect("update");
+
+    let response = client
+        .send(
+            "GET",
+            &format!("/api/v1/artifacts/{}/raw?version=1", artifact.id),
+            &[],
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    assert_eq!(
+        &bytes[..],
+        b"<h1>One</h1>",
+        "the version asked for, not the current one"
+    );
+
+    let (status, comment) = client
+        .post_json(
+            &format!("/api/v1/artifacts/{}/comments", artifact.id),
+            &json!({"body": "The heading reads well."}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{comment}");
+    assert_eq!(
+        comment["actor"], "human",
+        "a phone comments as the operator"
+    );
+    let (status, listed) = client
+        .call(
+            "GET",
+            &format!("/api/v1/artifacts/{}/comments", artifact.id),
+            None,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        listed.to_string().contains("The heading reads well."),
+        "{listed}"
+    );
+    state.phones.shutdown().await;
+}
+
 /// A new code withdraws the one before it, and Close withdraws the code on
 /// screen: only a code the operator is looking at can be claimed.
 #[tokio::test]
