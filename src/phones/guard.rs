@@ -44,6 +44,7 @@ pub fn phone_router(state: AppState) -> Router {
 /// The routes a phone may call: method and path as the router matched it.
 pub const ALLOWED: &[(&str, &str)] = &[
     ("GET", "/api/v1/devices/me"),
+    ("DELETE", "/api/v1/devices/me"),
     ("GET", "/api/v1/home"),
     ("GET", "/api/v1/stream"),
     ("GET", "/api/v1/feed"),

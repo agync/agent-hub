@@ -675,6 +675,38 @@ async fn an_unpaired_phone_hears_it_on_its_next_connect() {
     state.phones.shutdown().await;
 }
 
+/// A phone unpairs itself over its own session: the hub answers first, then
+/// closes the session with Tendril's revoked code and keeps the row as unpaired.
+#[tokio::test]
+async fn a_phone_unpairs_itself_and_hears_the_answer_first() {
+    let (_test, state, _tendril, phone, id, mut client) =
+        connected("phones-unpair-self", 0x4d).await;
+    let (status, _) = client.call("DELETE", "/api/v1/devices/me", None).await;
+    assert_eq!(
+        status,
+        StatusCode::NO_CONTENT,
+        "the answer reaches the phone"
+    );
+    assert_eq!(client.closed_with().await, SessionCloseCode::REVOKED);
+    assert_eq!(device(&state, &id).await.expect("kept")["state"], "revoked");
+
+    phone.refused_with(Some(RefusalReason::Revoked)).await;
+    state.phones.shutdown().await;
+}
+
+/// The operator unpairs a phone by its id; `me` names no phone for the
+/// operator's token, so the same verb does nothing there.
+#[tokio::test]
+async fn unpairing_me_needs_a_phone() {
+    let (_test, state, _tendril) = hub("phones-unpair-me-operator").await;
+    let response = call(
+        &state,
+        request("DELETE", "/api/v1/devices/me", Some(BEARER), None),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+}
+
 /// The host that unpaired its only phone stays up past its idle check, so
 /// the phone can still be told.
 #[tokio::test]

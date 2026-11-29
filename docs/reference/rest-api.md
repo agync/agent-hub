@@ -33,6 +33,7 @@ POST   /api/v1/devices/:id/confirm
 POST   /api/v1/devices/:id/refuse
 DELETE /api/v1/devices/:id
 GET    /api/v1/devices/me
+DELETE /api/v1/devices/me
 GET    /api/v1/me/pending?session=&limit=&wait=&after=
 GET    /api/v1/feed
 GET    /api/v1/projects
@@ -365,6 +366,10 @@ route here but `me` takes the admin token and is refused to a phone.
   name, state, hub: {name, version, web_url}, phone_api}`. `web_url` is
   `HUB_PUBLIC_URL`, present only when it is set and not a loopback address. `phone_api` is the contract
   version, `1`.
+- `DELETE /api/v1/devices/me` is a phone unpairing itself, over its own session
+  only (`204`; the operator's token gets `404`). The row is marked unpaired
+  before the answer, and the session closes with Tendril's revoked code a
+  moment after it, as for `DELETE /api/v1/devices/:id`.
 
 Every device route but `me` needs a `Host` the hub owns: an IP literal,
 `localhost` or a name under it, or the host of `HUB_PUBLIC_URL`; any other is
@@ -381,7 +386,7 @@ answers, decisions, follow-ups and an ask's thread, enrolment approve and refuse
 and artifacts, ideas, sessions with their brains and end, artifacts (reads,
 `raw` at any `?version=N`, `live`, versions, comments and posting one, the frame page), members and grants (reads),
 storage and prune with its undo, search, resolve, the event stream and
-`devices/me`. The frame page of an artifact a share link hides answers the
+`devices/me` (read, and unpair itself). The frame page of an artifact a share link hides answers the
 phone as it answers the operator's viewer. Every other route is `403` with the reason `operator_only`,
 among them members, tokens, grants, devices, notify targets, project changes
 and deletes, backups, share links and viewer passes. A phone's

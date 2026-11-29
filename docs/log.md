@@ -4,6 +4,15 @@ This log tracks the evolution of the knowledge base: page additions,
 deprecations, and structural refactors. It is deliberately decoupled from
 software release notes and the repository changelog.
 
+## 2026-11-30
+
+### A phone can unpair itself
+
+* **Update**: [REST API](/reference/rest-api.md) lists `DELETE /api/v1/devices/me`,
+  the one device write a phone may make, on its own row.
+  [Phones](/operate/phones.md) says what it does and what a phone does when the
+  hub is out of reach.
+
 ## 2026-11-29
 
 ### Phones pair and connect over Wire v2

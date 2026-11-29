@@ -104,7 +104,10 @@ fn routes() -> Vec<(&'static str, MethodRouter<AppState>)> {
             delete(members::ungrant),
         ),
         ("/api/v1/devices", get(devices::list)),
-        ("/api/v1/devices/me", get(devices::me)),
+        (
+            "/api/v1/devices/me",
+            get(devices::me).delete(devices::leave),
+        ),
         (
             "/api/v1/devices/pairing",
             post(devices::pairing).delete(devices::withdraw),

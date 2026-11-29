@@ -282,6 +282,28 @@ pub async fn me(
     }))
 }
 
+/// `DELETE /api/v1/devices/me`: a phone unpairs itself, as Unpair does in the
+/// web app. The hub keeps the row as unpaired and closes the session with
+/// Tendril's revoked code just after it has answered.
+pub async fn leave(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> std::result::Result<axum::http::StatusCode, Problem> {
+    let principal = crate::http::auth::admin(&state, bearer_token(&headers).as_deref())?;
+    let Some(device_id) = principal.device() else {
+        return Err(Problem::from_error(&Error::NotFound(
+            "this request did not come from a paired phone".to_string(),
+        )));
+    };
+    state
+        .phones
+        .revoke_caller(&state, device_id)
+        .await
+        .map_err(|err| Problem::from_error(&err))?;
+    state.notify();
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
 async fn found(state: &AppState, id: &str) -> std::result::Result<Json<Device>, Problem> {
     devices::get(&state.db, id)
         .await
