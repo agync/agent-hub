@@ -2,7 +2,13 @@ package dev.agync.agenthub.ui
 
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -124,9 +130,137 @@ class FlowsTest {
     val app = App().paired()
     show(app)
     waitForDesc("Now, 4 need you")
+    scrollTo(hasContentDescription("Answer nightly: Yes, tonight"))
     compose.onNodeWithContentDescription("Answer nightly: Yes, tonight").performClick()
     waitForDesc("Now, 3 need you")
     assertEquals(AskStatus.Answered, runBlocking { app.hub.ask("9MX4TB") }.status)
+  }
+
+  private fun openRowAt(text: String) =
+    compose.onNode(hasText(text, substring = true) and hasClickAction()).performTouchInput { click(androidx.compose.ui.geometry.Offset(30f, 30f)) }
+
+  /** The list is lazy: what is below the fold is not composed until it is scrolled to. */
+  private fun scrollTo(matcher: androidx.compose.ui.test.SemanticsMatcher) = compose.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performScrollToNode(matcher)
+
+  private fun inSheet(desc: String) = compose.onNode(hasContentDescription(desc) and hasAnyAncestor(hasTestTag("Quick sheet")))
+
+  @Test fun `answering a row leaves every other row where it was and says what was sent`() {
+    val app = App().paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    val before = compose.onNodeWithContentDescription("Review studio-mac").fetchSemanticsNode().boundsInRoot.top
+    compose.onNodeWithContentDescription("Answer docs-sweep: Reference").performClick()
+    waitForDesc("Now, 3 need you")
+    waitFor("Sent: Reference")
+    assertEquals(before, compose.onNodeWithContentDescription("Review studio-mac").fetchSemanticsNode().boundsInRoot.top, 0.5f)
+  }
+
+  @Test fun `a new ask waits under a line until it is shown`() {
+    val app = App().paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    runBlocking {
+      app.hub.captureIdea("home-lab", "Try Longhorn for the media volume", null)
+      app.repo.refresh()
+    }
+    scrollTo(hasText("1 new ask arrived"))
+    compose.onNodeWithText("noted: Try Longhorn", substring = true).assertDoesNotExist()
+    compose.onNodeWithContentDescription("Show the new ask").performClick()
+    scrollTo(hasText("noted: Try Longhorn", substring = true))
+    compose.onNodeWithText("1 new ask arrived").assertDoesNotExist()
+  }
+
+  @Test fun `tapping a question opens the quick sheet, and tapping an answer in it sends it`() {
+    val app = App().paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    openRowAt("Which section should the API reference")
+    waitFor("Why you see this")
+    inSheet("Answer docs-sweep: Reference").performClick()
+    compose.waitUntil(5_000) { runBlocking { app.hub.ask("DS5REF") }.status == AskStatus.Answered }
+    compose.onNodeWithTag("Quick sheet").assertDoesNotExist()
+    waitFor("Sent: Reference")
+  }
+
+  @Test fun `an approval's sheet shows what happens if you do nothing and approves from it`() {
+    val app = App().paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    openRowAt("Run the migration on staging")
+    waitFor("If you do nothing: declined at 18:00.")
+    inSheet("Approve feat-invoices: Run the migration on staging").performClick()
+    compose.waitUntil(5_000) { runBlocking { app.hub.ask("7HQ2KD") }.status == AskStatus.Approved }
+  }
+
+  @Test fun `swiping the sheet down closes it without answering`() {
+    val app = App().paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    openRowAt("Which section should the API reference")
+    waitFor("Why you see this")
+    compose.onNodeWithTag("Sheet handle").performTouchInput { swipe(androidx.compose.ui.geometry.Offset(centerX, 0f), androidx.compose.ui.geometry.Offset(centerX, 300f)) }
+    compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("Quick sheet")).fetchSemanticsNodes().isEmpty() }
+    assertEquals(AskStatus.Waiting, runBlocking { app.hub.ask("DS5REF") }.status)
+  }
+
+  @Test fun `Later in the sheet puts the ask off on this phone only, and the row says so in place`() {
+    val app = App().paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    val top = compose.onNode(hasText("Which section should the API reference", substring = true) and hasClickAction()).fetchSemanticsNode().boundsInRoot.top
+    openRowAt("Which section should the API reference")
+    waitFor("Why you see this")
+    compose.onNode(hasText("Later") and hasAnyAncestor(hasTestTag("Quick sheet")) and hasClickAction()).performClick()
+    waitFor("Later, on this phone")
+    waitFor("Other devices still show it")
+    compose.onNode(hasText("In 1 hour") and hasClickAction()).performClick()
+    compose.waitUntil(5_000) { app.repo.state.value.snoozes.containsKey("DS5REF") }
+    waitFor("Later on this phone, until 15:32")
+    // The row says it, besides the snackbar, and has not moved.
+    assertEquals(2, compose.onAllNodes(hasText("Later on this phone, until 15:32", substring = true)).fetchSemanticsNodes().size)
+    assertEquals(top, compose.onNode(hasText("Which section should the API reference", substring = true) and hasClickAction()).fetchSemanticsNode().boundsInRoot.top, 0.5f)
+    assertEquals(AskStatus.Waiting, runBlocking { app.hub.ask("DS5REF") }.status)
+  }
+
+  @Test fun `an answer waiting to send is listed under the Waiting to send filter`() {
+    val app = App().paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    app.hub.reachable = false
+    compose.onNodeWithContentDescription("Answer docs-sweep: Reference").performClick()
+    waitFor("Waiting to send")
+    compose.onNode(hasText("Waiting to send", substring = true) and hasClickAction()).performClick()
+    waitFor("Your answer, ")
+  }
+
+  @Test fun `a joining request opens its item, not the sheet`() {
+    val app = App().paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    openRowAt("studio-mac wants to join")
+    compose.waitUntil(5_000) { app.navigator.current == Route.Item("JN3STU") }
+    compose.onNodeWithTag("Quick sheet").assertDoesNotExist()
+  }
+
+  @Test fun `leaving Now and coming back puts the order together again`() {
+    val app = App().paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    compose.onNodeWithContentDescription("Answer docs-sweep: Reference").performClick()
+    waitFor("Sent: Reference")
+    app.navigator.selectTab(Route.Projects)
+    waitFor("home-lab")
+    app.navigator.selectTab(Route.Now)
+    compose.waitUntil(5_000) { compose.onAllNodes(hasText("Sent: Reference", substring = true)).fetchSemanticsNodes().isEmpty() }
+  }
+
+  @Test fun `with the sheet open every control is named and at least 48 by 48`() {
+    val app = App().paired()
+    show(app)
+    waitForDesc("Now, 4 need you")
+    openRowAt("Which section should the API reference")
+    waitFor("Why you see this")
+    compose.assertEveryControlIsNamedAndBigEnough()
   }
 
   @Test fun `approving from the item screen decides it and opens the next ask`() {
@@ -237,6 +371,7 @@ class FlowsTest {
     runBlocking { app.hub.captureIdea("home-lab", "Try Longhorn for the media volume", null) }
     show(app)
     waitForDesc("Now, 5 need you")
+    scrollTo(hasContentDescription("Resolve the idea: Try Longhorn for the media volume"))
     compose.onNodeWithContentDescription("Resolve the idea: Try Longhorn for the media volume").performClick()
     waitForDesc("Now, 4 need you")
     val id = runBlocking { app.hub.now() }.asks.first { it.kind == dev.agync.agenthub.model.AskKind.Idea }.id

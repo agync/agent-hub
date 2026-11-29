@@ -13,8 +13,6 @@ import org.junit.Test
 class NowBuilderTest {
   private suspend fun loaded(): Fixtures.Rig = Fixtures.rig().also { it.repo.refresh() }
 
-  private fun text(spans: List<Span>) = spans.joinToString("") { it.text }
-
   @Test fun `three asks need you and the snoozed one can wait`() = runTest {
     val rig = loaded()
     rig.repo.snooze("DS5REF")
@@ -22,18 +20,6 @@ class NowBuilderTest {
     assertEquals(listOf("7HQ2KD", "9MX4TB", "JN3STU").sortedBy { it }, m.needsYou.map { it.id }.sortedBy { it })
     assertEquals(3, m.badge)
     assertEquals(listOf("DS5REF"), m.canWait.map { it.id })
-  }
-
-  @Test fun `the lede names two asks and counts the rest`() = runTest {
-    val rig = loaded()
-    rig.repo.snooze("DS5REF")
-    val m = NowBuilder.build(rig.repo.state.value, Fixtures.now, Fixtures.fmt())
-    assertEquals(
-      "Three agents need you. feat-invoices wants a decision on “Run the migration on staging”, and nightly asks “Upgrade k3s to 1.31 tonight?”, and one more. One can wait.",
-      text(m.lede),
-    )
-    assertTrue(m.lede.first { it.text == "feat-invoices" }.bold)
-    assertTrue(m.lede.last().muted)
   }
 
   @Test fun `a snooze that has run out puts the ask back under needs you`() = runTest {
@@ -57,7 +43,7 @@ class NowBuilderTest {
     assertTrue(m.needsYou.none { it.id == "9MX4TB" })
   }
 
-  @Test fun `with nothing waiting the lede says so and names live work`() = runTest {
+  @Test fun `with everything decided nothing needs you`() = runTest {
     val rig = loaded()
     for (a in rig.repo.state.value.snapshot!!.asks) {
       when (a.kind) {
@@ -69,7 +55,7 @@ class NowBuilderTest {
     }
     val m = NowBuilder.build(rig.repo.state.value, Fixtures.now, Fixtures.fmt())
     assertTrue(m.needsYou.isEmpty())
-    assertEquals("Nothing waits on you. Two sessions are working, and the last ask was answered at 14:32.", text(m.lede))
+    assertEquals(0, m.badge)
   }
 
   @Test fun `a refused answer is not counted as waiting to send`() {

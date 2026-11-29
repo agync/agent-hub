@@ -46,6 +46,13 @@ software release notes and the repository changelog.
   [Harness plugins](/guides/agents/plugins.md): a batch holding a `follow_up`
   wakes an idle agent inside the five-minute wake limit, and `HUB_WAKE=never`
   still wakes nothing.
+### The Android app's Now is a steady list
+
+* **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says
+  Now on the Android app groups asks as Due today, Quick and Needs reading,
+  holds that order while you work, keeps an answered row in place, and holds a
+  new ask under a line until you show it. A tap opens an ask in a sheet over
+  the list, and Later is per phone, with three times.
 
 ## 2026-11-28
 

@@ -24,6 +24,16 @@ a JDK 17 or 21, and for the Tendril binding an NDK, CMake 3.22.1 and the Rust ta
 `aarch64-linux-android`. `android/scripts/gradle.sh` finds them, runs Gradle under a CPU cap, and
 installs nothing. The app ships `arm64-v8a` only, because Tendril does.
 
+## Now
+
+Now is a steady list. Asks that need you are grouped as Due today, Quick and Needs reading, and the
+order is fixed when the screen opens: answering a row leaves it where it was with what was sent, and
+an ask that arrives waits under a line until you press Show. Pull to refresh, Show and coming back
+to Now after leaving it put the order together again. Tapping a question or an approval opens it in
+a sheet over the list; tapping an answer sends it. Later puts an ask off on this phone only, for an
+hour, until this evening or until tomorrow morning, and the hub is not told. The ordering and hold
+logic is `model/SteadyList.kt` and is unit tested without a screen.
+
 ## Signing
 
 The release key never lives in this repository. `keystore.properties` holds `storeFile`,

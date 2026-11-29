@@ -8,7 +8,7 @@ import java.time.format.FormatStyle
 import java.util.Locale
 
 /** Time and size text. Times follow the phone's locale; ages are short words the board uses. */
-class Fmt(private val zone: ZoneId = ZoneId.systemDefault(), private val locale: Locale = Locale.getDefault()) {
+class Fmt(val zone: ZoneId = ZoneId.systemDefault(), private val locale: Locale = Locale.getDefault()) {
   private val timeFormat = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).withZone(zone)
   private val dayFormat = DateTimeFormatter.ofPattern("EEE d MMM", locale).withZone(zone)
   private val dateFormat = DateTimeFormatter.ofPattern("d MMM", locale).withZone(zone)

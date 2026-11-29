@@ -87,7 +87,7 @@ class SystemAlertPoster(private val context: Context, private val prefs: () -> D
       AskKind.Approval -> {
         b.addAction(if (viaApp) NotificationCompat.Action.Builder(0, "Approve", open(hubId, ask.id, "approve")).build() else action("Approve", broadcast(hubId, ask.id, AlertIntents.ACTION_APPROVE)))
         b.addAction(if (viaApp) NotificationCompat.Action.Builder(0, "Decline", open(hubId, ask.id, "decline")).build() else action("Decline", broadcast(hubId, ask.id, AlertIntents.ACTION_DECLINE)))
-        b.addAction(action("Snooze 1h here", broadcast(hubId, ask.id, AlertIntents.ACTION_SNOOZE)))
+        b.addAction(action("Later, 1 h here", broadcast(hubId, ask.id, AlertIntents.ACTION_SNOOZE)))
       }
       AskKind.Question -> {
         val reply = NotificationCompat.Action.Builder(R.drawable.ic_notification, "Reply", if (viaApp) open(hubId, ask.id, "reply") else broadcast(hubId, ask.id, AlertIntents.ACTION_ANSWER, AlertIntents.TYPED, mutable = true))

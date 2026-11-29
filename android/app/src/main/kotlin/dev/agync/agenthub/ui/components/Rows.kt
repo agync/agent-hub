@@ -270,11 +270,11 @@ fun detail(text: String, c: dev.agync.agenthub.ui.theme.HubColors, accentTail: S
     if (accentTail != null) withStyle(SpanStyle(color = c.accent, fontFamily = dev.agync.agenthub.ui.theme.PlexMono)) { append(accentTail) }
   }
 
-/** The quiet "queued" line: an upload glyph and words. */
+/** The quiet status line under a row: a small glyph, an upload by default, and words. */
 @Composable
-fun QueuedLine(text: String, modifier: Modifier = Modifier) {
+fun QueuedLine(text: String, modifier: Modifier = Modifier, glyph: String = G.Queue) {
   Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-    Glyph(G.Queue, size = 16.dp, tint = Hub.colors.ink2)
+    Glyph(glyph, size = 16.dp, tint = Hub.colors.ink2)
     Text(text, style = Hub.type.meta.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Hub.colors.ink2))
   }
 }

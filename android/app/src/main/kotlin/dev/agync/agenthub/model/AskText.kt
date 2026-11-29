@@ -69,6 +69,21 @@ object AskText {
       AskKind.Idea -> "Unlock to see it."
     }
 
+  /** Why the person is seeing the ask: what happens if they do nothing, else the body's first sentence, else who waits. Never empty. */
+  fun why(ask: Ask): String {
+    ask.onSilence?.takeIf { it.isNotBlank() }?.let { return "If you do nothing: ${it.trim().replaceFirstChar(Char::lowercase).trimEnd('.')}." }
+    val first = ask.prose?.trim()?.substringBefore(". ")?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() }
+    if (first != null) return "Why you see this: $first."
+    return "Why you see this: ${ask.agent} is waiting for you."
+  }
+
+  /** The body [why] has not already quoted: all of it, or what follows its first sentence. Null when nothing is left. */
+  fun contextAfterWhy(ask: Ask): String? {
+    val body = ask.prose?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    if (!ask.onSilence.isNullOrBlank()) return body
+    return body.substringAfter(". ", "").trim().takeIf { it.isNotEmpty() }
+  }
+
   fun kindLabel(kind: AskKind): String =
     when (kind) {
       AskKind.Approval -> "Approval"

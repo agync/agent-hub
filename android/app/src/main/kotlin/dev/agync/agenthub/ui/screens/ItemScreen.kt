@@ -216,7 +216,7 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
   Row(Modifier.weight(1f).fillMaxWidth()) {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
       KindLine(ask.kind) {
-        if (ui.snoozedUntil != null) Text("Snoozed on this $device until ${fmt.time(ui.snoozedUntil)}", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2))
+        if (ui.snoozedUntil != null) Text("Later on this $device, until ${fmt.time(ui.snoozedUntil)}", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2))
         else StatusPill("Waiting on you")
       }
       TitleAndMeta(ask, fmt)
@@ -325,7 +325,7 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
     if (wide) {
       Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(dueText ?: AnnotatedString("Refusing turns the machine away. It gets no reason."), style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.weight(1f))
-        if (ui.snoozedUntil == null && ask.kind != AskKind.Joining) TextAction("Snooze 1h on this $device", a.onSnooze)
+        if (ui.snoozedUntil == null && ask.kind != AskKind.Joining) TextAction("Later, 1 hour, on this $device", a.onSnooze)
         when (ask.kind) {
           AskKind.Approval -> {
             HubButton("Decline", { a.onDecline(note) }, Modifier.widthIn(min = 140.dp), size = ButtonSize.Large, contentDescription = "Decline ${ask.agent}: ${ask.sentence}")
@@ -349,7 +349,7 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
         Text("Refusing turns the machine away. It gets no reason.", style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.weight(1f))
       } else {
         Text(dueText ?: AnnotatedString(""), style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.weight(1f))
-        if (ui.snoozedUntil == null) TextAction("Snooze 1h on this $device", a.onSnooze)
+        if (ui.snoozedUntil == null) TextAction("Later, 1 hour, on this $device", a.onSnooze)
       }
     }
     when (ask.kind) {
