@@ -147,7 +147,7 @@ data class SettingsActions(
   val onBack: () -> Unit,
   val onPairAnother: () -> Unit,
   val onSelectHub: (PairedHub) -> Unit,
-  val onAlertHow: () -> Unit,
+  val onStayConnected: (Boolean) -> Unit,
   val onAlertKinds: () -> Unit,
   val onFingerprint: (Boolean) -> Unit,
   val onHideLock: (Boolean) -> Unit,
@@ -179,7 +179,11 @@ fun SettingsScreen(
       }
       SettingsRow(G.Plus, "Pair another hub", onClick = actions.onPairAnother)
       SectionLabel("Alerts")
-      SettingsRow(G.Bell, "How alerts arrive", onClick = actions.onAlertHow, detail = AnnotatedString(if (prefs.stayConnected) (if (hubs.size > 1) "Stay connected, to all hubs. Each alert names its hub." else "Stay connected. Alerts arrive within seconds.") else "Only when you open the app."), end = { Glyph(G.ChevR, tint = c.ink3) })
+      SettingsRow(
+        G.Bell, "How alerts arrive", Modifier.switchRow(prefs.stayConnected, actions.onStayConnected),
+        detail = AnnotatedString(if (prefs.stayConnected) (if (hubs.size > 1) "Stay connected, to all hubs. Each alert names its hub." else "Stay connected. Alerts arrive within seconds.") else "Only when you open the app."),
+        end = { HubSwitch(prefs.stayConnected, null) },
+      )
       SettingsRow(G.Tile, "Alert kinds", onClick = actions.onAlertKinds, detail = AnnotatedString("Approvals, Questions, Joining, Finished work, Connection. Set sound and priority for each in Android."), end = { Glyph(G.Open, tint = c.ink3) })
       SectionLabel("Security")
       SettingsRow(G.Finger, "Fingerprint before approving", Modifier.switchRow(prefs.fingerprintBeforeApproving, actions.onFingerprint), detail = AnnotatedString("In the app and the shade. The lock screen always asks for an unlock."), end = { HubSwitch(prefs.fingerprintBeforeApproving, null) })
