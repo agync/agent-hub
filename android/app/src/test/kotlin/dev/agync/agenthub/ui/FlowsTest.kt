@@ -19,6 +19,7 @@ import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.performTextInput
@@ -152,6 +153,8 @@ class FlowsTest {
     val app = App().paired()
     show(app)
     waitForDesc("Now, 4 need you")
+    // The run offer sits above the list; move it up far enough that the row below the answered one is on screen too.
+    compose.onNode(androidx.compose.ui.test.hasScrollToNodeAction()).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, 300f) }
     val before = compose.onNodeWithContentDescription("Review studio-mac").fetchSemanticsNode().boundsInRoot.top
     compose.onNodeWithContentDescription("Answer docs-sweep: Reference").performClick()
     waitForDesc("Now, 3 need you")

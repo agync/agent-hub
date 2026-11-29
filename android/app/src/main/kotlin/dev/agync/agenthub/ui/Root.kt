@@ -71,6 +71,9 @@ import dev.agync.agenthub.ui.screens.SettingsActions
 import dev.agync.agenthub.ui.screens.SettingsScreen
 import dev.agync.agenthub.ui.screens.StorageScreen
 import dev.agync.agenthub.ui.screens.ViewerScreen
+import dev.agync.agenthub.ui.screens.VoiceSettingsScreen
+import dev.agync.agenthub.ui.screens.WalkActions
+import dev.agync.agenthub.ui.screens.WalkScreen
 import dev.agync.agenthub.ui.theme.BottomNav
 import dev.agync.agenthub.ui.theme.G
 import dev.agync.agenthub.ui.theme.Hub
@@ -119,6 +122,12 @@ interface Platform {
   suspend fun confirmWithFingerprint(reason: String): Boolean
 
   fun setStayConnected(stay: Boolean)
+
+  /** Asks for the microphone, for walk mode. Calls back with the answer. */
+  fun requestMicrophone(onResult: (Boolean) -> Unit)
+
+  /** The phone's speech engines, for walk mode. */
+  val voice: dev.agync.agenthub.voice.VoiceKit
 
   val protectedGate: ProtectedGate
 
@@ -233,13 +242,13 @@ private fun MainShell(container: AppContainer, repo: HubRepository, platform: Pl
       snack = when (e) {
         // In a run the ask has already moved on, and the snack would sit over the dock; the done screen lists it.
         is NowEvent.Snoozed ->
-          if (currentRoute == Route.Run) snack
+          if (currentRoute == Route.Run || currentRoute == Route.Walk) snack
           else Snack("Later on this $device, until ${e.until}", "Undo") { nowVm.undoSnooze(e.askId); snack = null }
         is NowEvent.Queued -> Snack(e.what)
         is NowEvent.Refused -> Snack(e.what)
         // On Now the row carries the Undo, and a run has its own bar above the dock.
         is NowEvent.Held ->
-          if (currentRoute == Route.Now || currentRoute == Route.Run) snack
+          if (currentRoute == Route.Now || currentRoute == Route.Run || currentRoute == Route.Walk) snack
           else Snack(e.message, "Undo", HubRepository.HOLD.toMillis()) { snack = if (nowVm.undo(e.askId)) null else Snack("Already sent. It cannot be taken back.") }
       }
     }
@@ -282,6 +291,7 @@ private fun MainShell(container: AppContainer, repo: HubRepository, platform: Pl
   val nowActions = NowActions(
     onQuick = ::openQuick, onShowNew = nowVm::show, onUndo = { nowVm.undo(it) },
     onStartRun = { quick -> nowVm.startRun(quick); nav.push(Route.Run) },
+    onWalk = { nav.push(Route.Walk) },
     onOpenAsk = { nav.push(Route.Item(it.id)) }, onVerb = ::onVerb, onFilter = nowVm::setFilter, onRefresh = nowVm::refresh, onPullRefresh = nowVm::pullToRefresh,
     onSwitchHub = { sheet = { HubSwitchSheet(container, repo.hub.id, { sheet = null }, onPair) } },
     onSearch = { nav.push(Route.Search) },
@@ -364,6 +374,14 @@ private fun RouteContent(
     }
     is Route.Item -> ItemRoute(route.askId, container, repo, nav, platform, gated, sheet, heldOrder = nowVm::heldOrder)
     Route.Run -> RunRoute(nowVm, nowUi, fmt, nav, gated)
+    Route.Walk -> WalkRoute(container, repo, nowVm, nowUi, prefs, platform, nav, gated)
+    Route.Voice ->
+      VoiceSettingsScreen(
+        platform.voice.info(), prefs, onBack = { nav.pop() },
+        onSpeed = { s -> container.prefs.update { it.copy(voiceSpeed = s) } },
+        onSpeaker = { r -> container.prefs.update { it.copy(speakerReads = r.key) } },
+        onListenAfter = { v -> container.prefs.update { it.copy(listenAfterReading = v) } },
+      )
     Route.Digest ->
       DigestScreen(
         nowUi.digest, fmt,
@@ -429,6 +447,7 @@ private fun RouteContent(
           onAlertKinds = platform::openNotificationSettings, onFingerprint = { v -> container.prefs.update { it.copy(fingerprintBeforeApproving = v) } },
           onHideLock = { v -> container.prefs.update { it.copy(hideOnLockScreen = v) } }, onForget = { container.vault.forget(repo.hub.id, it) },
           onTheme = { container.prefs.update { it.copy(theme = when (it.theme) { "system" -> "light"; "light" -> "dark"; else -> "system" }) } },
+          onVoice = { nav.push(Route.Voice) },
         ),
       )
     }
@@ -525,6 +544,118 @@ private fun RunRoute(nowVm: NowViewModel, nowUi: dev.agync.agenthub.viewmodel.No
       onUndo = { nowVm.undo(it) },
       onDone = ::leave,
       onKeepGoing = nowVm::keepGoing,
+    ),
+  )
+}
+
+/**
+ * Walk mode over the focus run. The voice layer is made here and goes with the screen: leaving it, or the app
+ * stopping, ends walk mode and lets go of the speech engine and the recogniser. The screen stays on while it reads.
+ */
+@Composable
+private fun WalkRoute(
+  container: AppContainer, repo: HubRepository, nowVm: NowViewModel, nowUi: dev.agync.agenthub.viewmodel.NowUi, prefs: DevicePrefs, platform: Platform, nav: Navigator,
+  gated: (String, () -> Unit) -> Unit,
+) {
+  val scope = rememberCoroutineScope()
+  var started by remember { mutableStateOf(false) }
+  // Confidential projects are read as "an ask in a confidential project". Until the list is known, every ask is.
+  var confidential by remember { mutableStateOf<Set<String>?>(null) }
+  var projectsKnown by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    confidential = repo.guarded { projects() }?.filter { it.confidential }?.flatMap { listOf(it.name, it.id) }?.toSet()
+    projectsKnown = true
+  }
+  val host = remember {
+    object : dev.agync.agenthub.voice.WalkHost {
+      override fun startRun(): Boolean = nowVm.startWalk().also { started = it }
+
+      override fun answer(ask: Ask, option: dev.agync.agenthub.model.AnswerOption) = nowVm.runAnswer(ask, option.value)
+
+      override fun decide(ask: Ask, approve: Boolean, note: String?) = gated("${if (approve) "Approve" else "Decline"} ${ask.agent}") { nowVm.runDecide(ask, approve, note) }
+
+      override fun later(ask: Ask) = nowVm.runLater(ask, container.clock.instant().plus(HubRepository.SNOOZE))
+
+      override fun skip(ask: Ask) = nowVm.runSkip(ask)
+
+      override fun undo(): Boolean = nowVm.undoLatest()
+
+      override fun endRun() = nowVm.endRun()
+
+      override fun remember(reads: dev.agync.agenthub.model.SpeakerReads) = container.prefs.update { it.copy(speakerReads = reads.key) }
+
+      override fun askForMic(onResult: (Boolean) -> Unit) = platform.requestMicrophone(onResult)
+    }
+  }
+  val controller = remember {
+    dev.agync.agenthub.voice.WalkController(
+      dev.agync.agenthub.model.WalkMachine(
+        dev.agync.agenthub.model.SpeakerReads.of(prefs.speakerReads), prefs.listenAfterReading, firstCheck = !prefs.walkPrivacyShown, zone = container.fmt.zone, now = container.clock::instant,
+      ),
+      platform.voice, host, scope, prefs.voiceSpeed,
+    )
+  }
+  val walk by controller.state.collectAsState()
+  val level by controller.level.collectAsState()
+  val run = nowUi.run
+  fun leave() {
+    controller.close()
+    if (started) nowVm.closeRun()
+    nav.pop()
+  }
+  LaunchedEffect(Unit) { controller.on { open(nowUi.offer != null, platform.voice.micAllowed()) } }
+  LaunchedEffect(walk.phase == dev.agync.agenthub.model.WalkPhase.Checked && walk.firstCheck) {
+    if (walk.phase == dev.agync.agenthub.model.WalkPhase.Checked && walk.firstCheck) container.prefs.update { it.copy(walkPrivacyShown = true) }
+  }
+  val current = run?.current?.takeIf { started }
+  LaunchedEffect(current?.id, projectsKnown) {
+    if (current != null && projectsKnown) {
+      val asks = run.run.asks
+      controller.on { shown(current, confidential?.contains(current.project) ?: true, last = asks.lastOrNull()?.id == current.id) }
+    }
+  }
+  LaunchedEffect(started && run?.done != null) { if (started && run?.done != null) controller.on { runDone() } }
+  androidx.compose.runtime.DisposableEffect(Unit) { onDispose { controller.close() } }
+  OnAppForeground(onLeft = { controller.on { end() } }, onReturned = {})
+  val reading = walk.phase is dev.agync.agenthub.model.WalkPhase.Reading || walk.phase is dev.agync.agenthub.model.WalkPhase.Listening ||
+    walk.phase is dev.agync.agenthub.model.WalkPhase.Confirm || walk.phase == dev.agync.agenthub.model.WalkPhase.Paused
+  val view = androidx.compose.ui.platform.LocalView.current
+  androidx.compose.runtime.DisposableEffect(reading) {
+    view.keepScreenOn = reading
+    onDispose { view.keepScreenOn = false }
+  }
+  val beforeStart = !started || walk.phase == dev.agync.agenthub.model.WalkPhase.Ended || walk.phase == dev.agync.agenthub.model.WalkPhase.Empty
+  BackHandler { if (beforeStart) leave() else controller.on { end() } }
+  WalkScreen(
+    walk, run, nowUi.offer?.all?.size ?: 0, level,
+    WalkActions(
+      onLeave = ::leave,
+      onEnd = { controller.on { end() } },
+      onAllowMic = { controller.on { allowMic() } },
+      onButtonsOnly = { controller.on { micAnswered(false) } },
+      onSelectSpeaker = { r -> controller.on { selectSpeaker(r) } },
+      onConfirmSpeaker = { controller.on { confirmSpeaker() } },
+      onKeepSpeaker = { controller.on { keepSpeaker() } },
+      onChange = { controller.on { change() } },
+      onCheckAgain = { controller.on { checkAgain() } },
+      onStart = { other -> controller.on { start(other = other) } },
+      onButtons = { controller.on { start(buttons = true) } },
+      onType = { controller.on { start(typing = true) } },
+      onTalk = { controller.on { talk() } },
+      onLetGo = { controller.on { letGo() } },
+      onSend = { controller.on { sendPicked() } },
+      onCancel = { controller.on { cancel() } },
+      onAnswer = { o -> controller.on { tapped(o) } },
+      onDecide = { approve -> controller.on { tappedDecision(approve) } },
+      onReply = { text -> controller.on { tapped(dev.agync.agenthub.model.AnswerOption(text, text, false)) } },
+      onPause = { controller.on { pause() } },
+      onResume = { controller.on { resume() } },
+      onAgain = { controller.on { again() } },
+      onLater = { controller.on { later() } },
+      onFixWord = { i, w -> controller.on { fixWord(i, w) } },
+      // Taken back from the end screen, the answer stays unsent and walk mode stays ended: the ask waits on Now.
+      onUndo = { id -> if (nowVm.undo(id) && walk.phase == dev.agync.agenthub.model.WalkPhase.Ended) nowVm.endRun() },
+      onOpenAsk = { ask -> controller.close(); nowVm.closeRun(); nav.replace(Route.Item(ask.id)) },
     ),
   )
 }

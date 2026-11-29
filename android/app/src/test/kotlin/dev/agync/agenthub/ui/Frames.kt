@@ -76,7 +76,7 @@ object Frames {
   val names =
     listOf(
       "pair-welcome", "pair-scan", "pair-confirm", "pair-sas", "pair-sas-slow", "pair-confirmed", "pair-refused", "pair-ran-out", "pair-notify", "pair-manual", "pair-code-failed", "pair-camera-denied", "pair-notify-denied",
-      "pair-too-old", "home", "home-top", "home-steady", "home-since", "digest", "digest-open", "digest-seen", "digest-all-seen", "digest-calm", "digest-200", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-undo", "run-later", "run-done", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
+      "pair-too-old", "home", "home-top", "home-steady", "home-since", "digest", "digest-open", "digest-seen", "digest-all-seen", "digest-calm", "digest-200", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-undo", "run-later", "run-done", "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4", "walk-v5", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
       "item-question", "item-question-rec", "item-approval", "item-enrol", "item-queued", "item-refused", "item-resolved",
       "projects", "project-feed", "project-sessions", "session", "artifacts", "artifact-viewer", "artifact-locked",
       "hub", "member", "settings", "storage-prune", "tablet", "nav-200", "search",
@@ -132,6 +132,52 @@ object Frames {
   }
 
   private fun opened(rig: Fixtures.Rig) = SteadyList.arrange(null, rig.repo.state.value, Fixtures.now, fmt.zone, emptyMap())
+
+  private val headset = dev.agync.agenthub.model.AudioReport(dev.agync.agenthub.model.MicKind.Bluetooth, true, dev.agync.agenthub.model.AudioSample(-52.0, false), true)
+  private val phoneMic = dev.agync.agenthub.model.AudioReport(dev.agync.agenthub.model.MicKind.Phone, false, dev.agync.agenthub.model.AudioSample(-40.0, false), true)
+
+  /** Walk mode's frames, each put in its state the way a walk would put it there, over a run of three seeded asks. */
+  private fun walkFrame(name: String, rig: Fixtures.Rig): Frame {
+    rig.repo.unsnooze("DS5REF")
+    val asks = rig.repo.state.value.snapshot!!.asks.associateBy { it.id }
+    val ref = asks.getValue("DS5REF")
+    val approve = asks.getValue("7HQ2KD")
+    val waiting = asks.values.filter { it.waiting }.mapTo(HashSet()) { it.id }
+    val steady = opened(rig).view
+    var run = FocusRun(listOf(ref, approve, asks.getValue("9MX4TB")), quick = false)
+    var held = emptyMap<String, HeldDecision>()
+    fun machine(remembered: dev.agync.agenthub.model.SpeakerReads? = dev.agync.agenthub.model.SpeakerReads.Titles, first: Boolean = false) =
+      dev.agync.agenthub.model.WalkMachine(remembered, firstCheck = first, zone = fmt.zone, now = { Fixtures.now })
+    val m =
+      when (name) {
+        "walk-d1" -> machine(first = true).apply { open(true, true); checked(headset) }
+        "walk-d2" -> machine().apply { open(true, true); checked(headset); start(); shown(ref, false); phraseStarted(0) }
+        "walk-d3" -> machine().apply { open(true, true); checked(headset); start(); shown(ref, false); talk(); heard(listOf("put it under reference please", "put it under preference please")) }
+        "walk-d4" -> {
+          held = mapOf("DS5REF" to held(ref, DecisionKind.Answer, "Reference (recommended)", "Reference"))
+          run = run.answered("DS5REF", "Reference", waiting)
+          machine().apply { open(true, true); checked(headset); start(); shown(approve, false); phraseStarted(1) }
+        }
+        "walk-d5" -> {
+          run = run.answered("DS5REF", "Reference", waiting).answered("7HQ2KD", "Approved", waiting).end()
+          machine().apply { open(true, true); checked(headset); start(); shown(asks.getValue("9MX4TB").copy(prose = "Compare:\n\n| node | now |\n|---|---|\n| a | 1.30 |"), false); runDone() }
+        }
+        "walk-d6" -> machine().apply { open(false, false) }
+        "walk-v1" -> machine().apply { open(true, true); checked(headset.copy(sample = dev.agync.agenthub.model.AudioSample(-40.0, false))); start(); shown(ref, false) }
+        "walk-v2" -> machine().apply { open(true, true); checked(headset.copy(mic = dev.agync.agenthub.model.MicKind.Phone, sample = dev.agync.agenthub.model.AudioSample(-29.0, false))) }
+        "walk-v3" -> machine(remembered = null).apply { open(true, true); checked(phoneMic) }
+        "walk-v3b" -> machine().apply { open(true, true); checked(phoneMic) }
+        else -> {
+          run = run.answered("DS5REF", "Reference", waiting)
+          machine().apply { open(true, true); checked(headset); start(); shown(approve, false); talk(); heard(listOf("decline the migration needs a backup first", "decline the migration needs a pickup first", "decline the migration needs a back up first")) }
+        }
+      }
+    val view = RunView.of(run, steady, held, waiting)
+    val walk = m.state
+    return Frame(name) {
+      dev.agync.agenthub.ui.screens.WalkScreen(walk, view, 3, 0.6f, dev.agync.agenthub.ui.screens.WalkActions(), fixing = if (name == "walk-v4") 5 else null)
+    }
+  }
 
   private fun itemVm(rig: Fixtures.Rig, id: String) = ItemViewModel(rig.repo, id, Fixtures.fmt(), rig.clock)
 
@@ -221,7 +267,7 @@ object Frames {
       }
       "run-offer" -> {
         rig.repo.unsnooze("DS5REF")
-        Frame(name, nav = 0, badge = 4) { NowScreen(steadyUi(rig), fmt, noNow.copy(onStartRun = {})) }
+        Frame(name, nav = 0, badge = 4) { NowScreen(steadyUi(rig), fmt, noNow.copy(onStartRun = {}, onWalk = {})) }
       }
       "run-approval", "run-ask", "run-ask-context", "run-undo", "run-later", "run-done" -> {
         rig.repo.unsnooze("DS5REF")
@@ -243,6 +289,13 @@ object Frames {
           }
         Frame(name) { RunScreen(view, fmt, Fixtures.now, noRun, initialLater = name == "run-later", initialContext = name == "run-ask-context") }
       }
+      "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4" -> walkFrame(name, rig)
+      "walk-v5" ->
+        Frame(name) {
+          dev.agync.agenthub.ui.screens.VoiceSettingsScreen(
+            dev.agync.agenthub.voice.VoiceInfo("English, on this phone", "English 2, offline"), DevicePrefs(speakerReads = "titles"), {}, {}, {}, {},
+          )
+        }
       "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later" -> {
         rig.repo.unsnooze("DS5REF")
         val id = when (name) { "quick-sheet" -> "9MX4TB"; "quick-sheet-rec" -> "DS5REF"; "quick-approval" -> "7HQ2KD"; else -> "7HQ2KD" }

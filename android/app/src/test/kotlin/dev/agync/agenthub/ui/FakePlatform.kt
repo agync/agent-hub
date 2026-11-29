@@ -31,6 +31,18 @@ class FakePlatform(var fingerprintOk: Boolean = true) : Platform {
 
   override fun setStayConnected(stay: Boolean) { this.stay = stay }
 
+  /** What the microphone prompt answers, and how many times it was shown. */
+  var micAnswer = true
+  var micAsked = 0
+
+  override fun requestMicrophone(onResult: (Boolean) -> Unit) {
+    micAsked++
+    voice.allowed = micAnswer
+    onResult(micAnswer)
+  }
+
+  override val voice = dev.agync.agenthub.voice.FakeVoiceKit()
+
   override val protectedGate: ProtectedGate =
     object : ProtectedGate {
       override suspend fun remembered(hubId: String, project: String): String? = null

@@ -20,6 +20,12 @@ sealed interface Route {
   /** A focus run: one ask to a screen, then a planned stop. */
   data object Run : Route
 
+  /** Walk mode: the focus run read aloud, answered by voice or big buttons. */
+  data object Walk : Route
+
+  /** Voice settings: the speech pack, the voice, its speed and what is read on the speaker. */
+  data object Voice : Route
+
   /** "Since you looked": what is new, one line per project. */
   data object Digest : Route
 

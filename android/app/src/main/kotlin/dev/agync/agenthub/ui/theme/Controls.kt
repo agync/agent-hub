@@ -58,6 +58,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Controls keep the web's 4 radius; sheets and dialogs take 12 to 16. */
 val ControlShape = RoundedCornerShape(4.dp)
@@ -83,7 +84,7 @@ fun Modifier.hubFocusRing(focused: Boolean, color: Color, radius: Dp = 4.dp): Mo
 
 enum class ButtonKind { Default, Primary, Ink, Text, Danger, DangerPrimary }
 
-enum class ButtonSize(val height: Dp) { Small(36.dp), Normal(40.dp), Large(52.dp) }
+enum class ButtonSize(val height: Dp) { Small(36.dp), Normal(40.dp), Large(52.dp), Walk(64.dp) }
 
 /**
  * A button drawn at 40 (36 compact, 52 for thumb-bar verbs) with a hit area that reaches 48.
@@ -120,7 +121,7 @@ fun HubButton(
   if (outline != null) border = outline
   val strong = kind == ButtonKind.Primary || kind == ButtonKind.Ink || kind == ButtonKind.DangerPrimary
   val style =
-    (if (size == ButtonSize.Large) Hub.type.buttonLarge else Hub.type.button)
+    (when (size) { ButtonSize.Walk -> Hub.type.buttonLarge.copy(fontSize = 18.sp); ButtonSize.Large -> Hub.type.buttonLarge; else -> Hub.type.button })
       .copy(fontWeight = if (strong) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Medium, color = fg)
   Box(
     modifier
@@ -142,7 +143,7 @@ fun HubButton(
         .defaultMinSize(minHeight = size.height)
         .background(bg, ControlShape)
         .border(BorderStroke(1.dp, border), ControlShape)
-        .padding(horizontal = if (kind == ButtonKind.Text || size == ButtonSize.Large) 12.dp else 16.dp, vertical = 6.dp),
+        .padding(horizontal = if (kind == ButtonKind.Text || size >= ButtonSize.Large) 12.dp else 16.dp, vertical = 6.dp),
       horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
       verticalAlignment = Alignment.CenterVertically,
     ) {

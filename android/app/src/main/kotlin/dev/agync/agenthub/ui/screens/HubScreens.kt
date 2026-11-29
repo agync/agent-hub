@@ -153,6 +153,7 @@ data class SettingsActions(
   val onHideLock: (Boolean) -> Unit,
   val onForget: (String) -> Unit,
   val onTheme: () -> Unit,
+  val onVoice: () -> Unit = {},
 )
 
 @Composable
@@ -185,6 +186,7 @@ fun SettingsScreen(
       SettingsRow(G.EyeOff, "Hide what agents ask on the lock screen", Modifier.switchRow(prefs.hideOnLockScreen, actions.onHideLock), end = { HubSwitch(prefs.hideOnLockScreen, null) })
       SettingsRow(G.Key, "Remembered project passwords", detail = AnnotatedString(remembered.joinToString(", ").ifEmpty { "None" }), end = { remembered.firstOrNull()?.let { r -> HubButton("Forget", { actions.onForget(r) }, size = ButtonSize.Small) } })
       SectionLabel("Display")
+      SettingsRow(G.Head, "Voice", onClick = actions.onVoice, detail = AnnotatedString("Walk mode: on-device speech, speed, what the speaker reads"), end = { Glyph(G.ChevR, tint = c.ink3) })
       SettingsRow(G.Sun, "Theme", onClick = actions.onTheme, detail = AnnotatedString(when (prefs.theme) { "light" -> "Light"; "dark" -> "Dark"; else -> "Follow Android" }))
     }
   }
