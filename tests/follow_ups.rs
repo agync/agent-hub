@@ -38,6 +38,7 @@ async fn ask(db: &turso::Database, subject: &str, session_id: Option<&str>) -> S
             idempotency_key: None,
             session_id,
             deadline: None,
+            parent_id: None,
         },
     )
     .await

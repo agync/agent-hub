@@ -1281,6 +1281,7 @@ mod tests {
                 idempotency_key: None,
                 session_id: session,
                 deadline: None,
+                parent_id: None,
             },
         )
         .await

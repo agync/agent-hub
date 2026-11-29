@@ -92,6 +92,7 @@ impl HubServer {
                 idempotency_key: params.idempotency_key.as_deref(),
                 session_id: resolved.session_id(),
                 deadline,
+                parent_id: params.parent_id.as_deref(),
             },
         )
         .await
@@ -391,6 +392,11 @@ struct QuestionPostParams {
     /// The session this question is asked in.
     #[serde(default)]
     session: Option<SessionArg>,
+    /// The question or approval this one follows from, in the same project.
+    /// A question linked to a linked ask is linked to the first ask. It counts
+    /// toward the limit of 2 agent messages in a row on that ask.
+    #[serde(default)]
+    parent_id: Option<String>,
 }
 
 /// Arguments for `answer_post`.

@@ -189,6 +189,11 @@ pub const MIGRATIONS: &[Migration] = &[
         ddl: V31,
         data: None,
     },
+    Migration {
+        version: 32,
+        ddl: V32,
+        data: None,
+    },
 ];
 
 /// The highest migration version this binary knows how to produce.
@@ -1078,4 +1083,14 @@ CREATE TABLE follow_up_deliveries(
   event_id TEXT PRIMARY KEY,
   delivered_at TEXT NOT NULL
 );
+"#;
+
+/// Version 32: an ask names the earlier ask it follows from.
+///
+/// A linked ask still roots its own thread, so the link is its own column
+/// rather than a thread id. It always names the first ask of the family, one
+/// level deep, and the index makes the family of an ask one read.
+const V32: &str = r#"
+ALTER TABLE events ADD COLUMN parent_id TEXT;
+CREATE INDEX IF NOT EXISTS events_parent ON events(parent_id);
 "#;

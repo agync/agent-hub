@@ -30,6 +30,9 @@ pub struct NewQuestion<'a> {
     /// When the question closes itself unanswered, if the asker set a
     /// deadline.
     pub deadline: Option<inbox::Deadline>,
+    /// The earlier question or approval this one follows from, in the same
+    /// project. A link to a linked ask is stored against the first ask.
+    pub parent_id: Option<&'a str>,
 }
 
 /// Post a question. It opens a thread, lands on the feed, and enters the inbox
@@ -66,6 +69,7 @@ pub async fn post_outcome(
         idempotency_key,
         session_id,
         deadline,
+        parent_id,
     } = question;
 
     // Before anything is written, so a refused list posts nothing.
@@ -109,6 +113,7 @@ pub async fn post_outcome(
             session_id: session_id.map(str::to_string),
         },
         deadline.as_ref(),
+        parent_id,
     )
     .await?;
 

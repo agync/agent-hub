@@ -118,6 +118,7 @@ async fn concurrent_same_key_questions_serialize() {
                     idempotency_key: Some("q-key"),
                     session_id: None,
                     deadline: None,
+                    parent_id: None,
                 },
             )
             .await
@@ -165,6 +166,7 @@ async fn concurrent_same_key_answers_serialize() {
             idempotency_key: None,
             session_id: None,
             deadline: None,
+            parent_id: None,
         },
     )
     .await

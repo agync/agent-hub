@@ -47,6 +47,12 @@ impl HubServer {
                 SIGNAL_KINDS.join(", ")
             ))));
         }
+        if params.parent_id.is_some() && params.kind != "approval" {
+            return Err(to_error_data(Error::InvalidArgument(format!(
+                "parent_id links an approval to an earlier ask; kind '{}' takes thread_id instead",
+                params.kind
+            ))));
+        }
         let deadline = crate::store::inbox::Deadline::from_request(
             &params.kind,
             params.expires_in_seconds,
@@ -114,6 +120,7 @@ impl HubServer {
                 params.idempotency_key.as_deref(),
                 event,
                 deadline.as_ref(),
+                params.parent_id.as_deref(),
             )
             .await
         } else {
@@ -315,6 +322,10 @@ struct SignalAppendParams {
     /// outcome the hub records at the deadline. `decline` when absent.
     #[serde(default)]
     on_expiry: Option<String>,
+    /// Approvals only. The question or approval this one follows from, in the
+    /// same project, as `question_post` takes it.
+    #[serde(default)]
+    parent_id: Option<String>,
 }
 
 /// Arguments for `feed_read`.
