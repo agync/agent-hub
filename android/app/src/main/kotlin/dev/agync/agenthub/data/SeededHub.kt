@@ -3,6 +3,12 @@ package dev.agync.agenthub.data
 import dev.agync.agenthub.model.AgentSeen
 import dev.agync.agenthub.model.Anchor
 import dev.agync.agenthub.model.ArtifactComment
+import dev.agync.agenthub.model.ArtifactKind
+import dev.agync.agenthub.model.ArtifactVersionInfo
+import dev.agync.agenthub.model.RawArtifact
+import dev.agync.agenthub.tendril.Markdown
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import dev.agync.agenthub.model.BrainEntry
 import dev.agync.agenthub.model.SearchHit
 import dev.agync.agenthub.model.SearchKind
@@ -149,16 +155,21 @@ class SeededHub(
     session("01JDQ2DS", "docs-sweep", "docs-site", SessionState.Idle, 9, 940_000, 80, who = listOf(Participant("opencode", "desktop"))),
   )
 
-  private fun artifact(id: String, name: String, project: String, tool: String, version: Int, kb: Long, minutes: Long, comments: Int = 0, live: Boolean = false, protectedFlag: Boolean = false) =
-    ArtifactSummary(id, name, project, tool, version, kb * 1000, ago(minutes), comments, live, protectedFlag)
+  private fun artifact(
+    id: String, name: String, project: String, tool: String, version: Int, kb: Long, minutes: Long, comments: Int = 0, live: Boolean = false, protectedFlag: Boolean = false,
+    kind: ArtifactKind = ArtifactKind.Html, description: String = "", label: String? = null,
+  ) = ArtifactSummary(id, name, project, tool, version, kb * 1000, ago(minutes), comments, live, protectedFlag, kind, description, label)
 
   private val artifacts =
     mutableListOf(
-      artifact("ar1", "migration-plan.md", "billing-svc", "claude", 4, 4, 1, 2),
-      artifact("ar2", "Backup report", "home-lab", "gemini", 1, 18, 52, live = true),
+      artifact(
+        "ar1", "migration-plan.md", "billing-svc", "claude", 4, 4, 1, 2, kind = ArtifactKind.Markdown, label = "schedule added",
+        description = "Moves invoice totals into two stored columns and backfills them in batches. Staging first, production after a 24 hour soak.",
+      ),
+      artifact("ar2", "Backup report", "home-lab", "gemini", 1, 18, 52, live = true, description = "Last night's backup run: two disks, one skipped share."),
       artifact("ar3", "Docs sweep report", "docs-site", "opencode", 1, 22, 80),
-      artifact("ar4", "q3-roadmap.html", "space-a", "claude", 2, 31, 60L * 24, protectedFlag = true),
-      artifact("ar5", "k3s upgrade plan", "home-lab", "gemini", 2, 6, 60L * 24 * 2),
+      artifact("ar4", "q3-roadmap.html", "space-a", "claude", 2, 31, 60L * 24, protectedFlag = true, description = "Plans for the third quarter, kept sealed."),
+      artifact("ar5", "k3s upgrade plan", "home-lab", "gemini", 2, 6, 60L * 24 * 2, kind = ArtifactKind.Markdown),
     ) + (1..9).map {
       artifact("ar-old$it", listOf("dns notes", "node inventory", "invoice schema", "restore drill", "tax export", "runbook", "style guide", "release notes", "cost review")[it - 1],
         listOf("home-lab", "home-lab", "billing-svc", "home-lab", "billing-svc", "home-lab", "docs-site", "docs-site", "infra-notes")[it - 1], "claude", 1 + it % 3, 3L + it * 2, 60L * 24 * (3 + it), protectedFlag = it == 6)
@@ -266,24 +277,74 @@ class SeededHub(
 
   override suspend fun artifacts(): List<ArtifactSummary> = gate().let { artifacts.sortedByDescending { it.at } }
 
-  override suspend fun artifact(id: String, version: Int?): ArtifactView {
-    gate()
-    val s = artifacts.first { it.id == id }
-    if (s.protected) {
-      return ArtifactView(s, s.version, s.version, s.at, "", emptyList(), SealedArtifact(PROTECTED_ENVELOPE, PROTECTED_CIPHERTEXT))
+  /** What each seeded artifact had in each version: the migration plan grows a section and loses a question between v3 and v4. */
+  private fun source(s: ArtifactSummary, version: Int): String =
+    when {
+      s.id == "ar1" ->
+        buildString {
+          append("# Migration plan: invoice totals\n\n## Goal\n\nStore invoice totals so reports stop summing line items.\n\n## Steps\n\n")
+          append("Migration 0042 adds total_cents and tax_cents to invoices.\n\n")
+          append(if (version >= 3) "It backfills them from line items in batches of 2,000, with 200 ms between batches.\n\n" else "It backfills them from line items in one pass.\n\n")
+          append("## Rollback\n\nThe down migration restores the view and drops the columns.")
+          if (version >= 4) append(" It takes under a minute on staging.")
+          append("\n\n")
+          if (version >= 4) append("## Schedule\n\nStaging on Tuesday, production after a 24 hour soak.\n") else append("## Open questions\n\nShould the backfill pause when the search index is busy?\n")
+        }
+      s.kind == ArtifactKind.Markdown -> "# ${s.name}\n\n## Plan\n\nUpgrade one node at a time.\n\n## Checks\n\nDrain, upgrade, uncordon, then wait for ready.\n"
+      else -> SAMPLE_HTML
     }
-    return ArtifactView(
-      summary = s,
-      shownVersion = version ?: (s.version - 1).coerceAtLeast(1),
-      latestVersion = s.version,
-      latestAt = s.at,
-      html = SAMPLE_HTML,
-      comments = listOf(
+
+  private val labels = mapOf("ar1" to listOf("first draft", "one pass", "batches", "schedule added"))
+
+  private val comments =
+    mutableMapOf(
+      "ar1" to mutableListOf(
         ArtifactComment("c1", "you", ago(8), "Do the batches pause between runs? Staging shares the disk with the search index.", "backfills them from line items in batches of 2,000"),
         ArtifactComment("c2", "claude", ago(5), "Yes, 200 ms between batches.", null),
       ),
     )
+
+  /** The comments the phone posted, as the hub got them: artifact, body, anchor quote and the version it was made on. */
+  val posted = mutableListOf<List<String?>>()
+
+  override suspend fun artifact(id: String, version: Int?): ArtifactView {
+    gate()
+    val s = artifacts.first { it.id == id }
+    val shown = version ?: (if (s.id == "ar1") s.version - 1 else s.version).coerceAtLeast(1)
+    val label = labels[id]?.getOrNull(shown - 1)
+    if (s.protected) {
+      return ArtifactView(s, version ?: s.version, s.version, s.at, "", emptyList(), SealedArtifact(PROTECTED_ENVELOPE, PROTECTED_CIPHERTEXT), s.kind, s.description, null)
+    }
+    val text = source(s, shown)
+    val page = if (s.kind == ArtifactKind.Markdown) Markdown.page(s.name, text) else text
+    return ArtifactView(
+      summary = s, shownVersion = shown, latestVersion = s.version, latestAt = s.at, html = page,
+      comments = comments[id].orEmpty().toList(), kind = s.kind, description = s.description, label = label, source = text,
+    )
   }
+
+  override suspend fun artifactVersions(id: String): List<ArtifactVersionInfo> {
+    gate()
+    val s = artifacts.first { it.id == id }
+    return (1..s.version).map { v -> ArtifactVersionInfo(v, labels[id]?.getOrNull(v - 1), if (v == s.version) s.description else "", s.at.minusSeconds(3600L * (s.version - v) * 6), s.tool, s.bytes) }
+  }
+
+  override suspend fun artifactRaw(id: String, version: Int, protected: Boolean): RawArtifact {
+    gate()
+    val s = artifacts.first { it.id == id }
+    if (s.protected) return RawArtifact(null, SealedArtifact(PROTECTED_ENVELOPE, PROTECTED_CIPHERTEXT))
+    return RawArtifact(source(s, version), null)
+  }
+
+  override suspend fun postArtifactComment(id: String, body: String, anchor: JsonObject?, anchorVersion: Int?, idempotencyKey: String): ArtifactComment {
+    gate()
+    if (refuseComments) throw HubException.NotAllowed("comments")
+    posted += listOf(id, body, (anchor?.get("quote") as? JsonPrimitive)?.content, anchorVersion?.toString(), idempotencyKey)
+    return ArtifactComment("c${posted.size + 2}", "you", clock.instant(), body, (anchor?.get("quote") as? JsonPrimitive)?.content).also { comments.getOrPut(id) { mutableListOf() }.add(it) }
+  }
+
+  /** A hub that turns comments away, as one that does not allow them to a phone would. */
+  @Volatile var refuseComments: Boolean = false
 
   private val members = mutableListOf(
     Member("studio-mac", pending = true, reason = "Design work in space-a", tools = listOf("opencode"), lastUsed = ago(42)),

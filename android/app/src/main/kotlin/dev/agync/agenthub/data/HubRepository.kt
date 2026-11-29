@@ -84,8 +84,13 @@ class HubRepository(
   /** Where a held answer waits out its window and is sent. It outlives every screen; it holds no wakelock. */
   private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
   private val holdWindow: Duration = HOLD,
+  /** What the phone keeps of the artifacts it opened. */
+  private val copies: ArtifactCopies = MemoryArtifactCopies(),
 ) {
   private val mutex = Mutex()
+
+  /** Artifacts beyond the list: opening with a copy to fall back on, versions, raw bytes, what changed, comments, and the versions read. */
+  val desk: ArtifactDesk by lazy { ArtifactDesk(this, store, copies) }
   private var activeReported = false
   private val outboxKey = "outbox." + hub.id
   private val snoozeKey = "snoozes." + hub.id

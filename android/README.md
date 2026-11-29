@@ -92,6 +92,27 @@ the hub's `feed/seen` call for the same 5 seconds as an answer, so Undo puts the
 hub never hears of it; a call the hub cannot take yet is kept in the store and sent on a later
 refresh. Opening a project's feed moves its cursor too.
 
+## Artifacts
+
+An artifact opens on a summary: the agent's description (or the opening paragraph), the version, how long it
+reads, what changed since the version this phone last marked read, and for Markdown a list of headings. The
+last read version is `data/ArtifactReads.kt`, kept per phone and per hub and never sent. What changed is
+`model/ArtifactText.kt` (`ArtifactChanges`): both versions' text from `/raw?version=N`, split into paragraphs
+under their headings and compared, with HTML reduced to its text. All of it is unit tested without a screen.
+
+Share and Save to device are `model/ArtifactExport.kt` (file name, version, the protected warning and its gate)
+and `data/ArtifactHandoff.kt` (the bytes, decrypted on the phone for a protected artifact). The screens go
+through `ui/FileHandoff.kt`, which `MainActivity` implements: Share is `ACTION_SEND` over a `FileProvider` URI
+for a file in `cache/shared` (one file at a time, cleared on the next share and on start), and Save is
+`ACTION_CREATE_DOCUMENT` starting at Downloads. The app holds no storage permission. A protected artifact
+warns on every Share and Save, in `ArtifactExport.gate`, which keeps no memory of an earlier yes.
+
+A comment is posted by `ArtifactDesk.comment` with the anchor from `model/CommentAnchors.kt`: the page is
+asked for its selection with one fixed `evaluateJavascript` call and answers with the quote and 32 characters
+either side. The web view has no JavaScript interface, no file access and no network. The last opened version
+of each artifact is kept in `files/artifacts` (a protected one only sealed), so the reader, Share and Save work
+with the hub out of reach; `data/ArtifactCopies.kt`.
+
 ## Signing
 
 The release key never lives in this repository. `keystore.properties` holds `storeFile`,

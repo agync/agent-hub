@@ -67,6 +67,15 @@
       </intent-filter>
     </activity>
 
+    <!-- Only the files the app hands to the share sheet, from its own cache and never from anywhere else. -->
+    <provider
+      android:name="androidx.core.content.FileProvider"
+      android:authorities="${applicationId}.files"
+      android:exported="false"
+      android:grantUriPermissions="true">
+      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/shared_files" />
+    </provider>
+
     <service
       android:name=".alerts.HoldService"
       android:exported="false"

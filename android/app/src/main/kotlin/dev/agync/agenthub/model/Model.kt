@@ -156,9 +156,20 @@ data class ArtifactSummary(
   val comments: Int = 0,
   val live: Boolean = false,
   val protected: Boolean = false,
+  val kind: ArtifactKind = ArtifactKind.Html,
+  /** What the agent wrote when it published the current version. Up to 2000 characters, often empty. */
+  val description: String = "",
+  /** The current version's label, when it has one. */
+  val label: String? = null,
 )
 
 data class ArtifactComment(val id: String, val by: String, val at: Instant, val text: String, val anchorText: String?, val resolved: Boolean = false)
+
+/** One row of an artifact's version history. */
+data class ArtifactVersionInfo(val version: Int, val label: String?, val description: String, val at: Instant?, val by: String?, val bytes: Long)
+
+/** The bytes of one version as the hub's raw route gives them: text, or for a protected artifact the sealed form. */
+data class RawArtifact(val text: String?, val sealed: SealedArtifact?)
 
 /** What the viewer needs: the hub's frame route for the page, and the version facts for the bar. */
 data class ArtifactView(
@@ -170,6 +181,15 @@ data class ArtifactView(
   val comments: List<ArtifactComment>,
   /** Set for a protected artifact: the hub holds only this, and the phone opens it with the project password. */
   val sealed: SealedArtifact? = null,
+  val kind: ArtifactKind = ArtifactKind.Html,
+  /** What the agent wrote for the version shown. */
+  val description: String = "",
+  /** The shown version's label, when it has one. */
+  val label: String? = null,
+  /** The version's own text: the Markdown source or the HTML file. Empty for a protected artifact, which the hub holds only sealed. */
+  val source: String = "",
+  /** This is the copy the phone kept, shown because the hub could not be reached. */
+  val offline: Boolean = false,
 )
 
 data class SealedArtifact(val envelope: dev.agync.agenthub.crypto.Envelope, val ciphertext: String)

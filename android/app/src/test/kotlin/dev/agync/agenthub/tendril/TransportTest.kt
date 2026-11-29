@@ -259,6 +259,98 @@ class TransportTest {
     assertEquals("", v.html)
   }
 
+  @Test fun `a list row carries the kind, the description and the label the reader needs`() = runBlocking {
+    respond = { req ->
+      when (req.url.encodedPath) {
+        "/api/v1/projects" -> json(body = """{"projects":[{"id":"checks","display_name":"Checks"}]}""")
+        "/api/v1/projects/checks/artifacts" -> json(body = """{"artifacts":[{"id":"a1","title":"Spec","kind":"markdown","version":3,"description":"Held answers wait on the phone.","label":"queue limits added","protected":false,"size_bytes":7}]}""")
+        else -> json(404, "{}")
+      }
+    }
+    val a = client().artifacts().single()
+    assertEquals(dev.agync.agenthub.model.ArtifactKind.Markdown, a.kind)
+    assertEquals("Held answers wait on the phone.", a.description)
+    assertEquals("queue limits added", a.label)
+  }
+
+  @Test fun `raw by version is asked for the version the sheet names and read as the text it is`() = runBlocking {
+    respond = { req -> if (req.url.encodedPath == "/api/v1/artifacts/a1/raw") MockResponse.Builder().code(200).addHeader("Content-Type", "text/plain; charset=utf-8").body("# Hi\n\nTwo words é").build() else json(404, "{}") }
+    val raw = client().artifactRaw("a1", 2, protected = false)
+    assertEquals("# Hi\n\nTwo words é", raw.text)
+    assertEquals("version=2", seen.single().url.encodedQuery)
+    assertNull(raw.sealed)
+  }
+
+  @Test fun `raw of a protected artifact is its envelope and ciphertext, which the phone opens`() = runBlocking {
+    respond = { json(body = """{"envelope":{"alg":"AES-256-GCM","kdf":"PBKDF2-HMAC-SHA256","iterations":600000,"iv":"iv","salt":"salt"},"ciphertext":"CIPHER"}""") }
+    val raw = client().artifactRaw("a2", 1, protected = true)
+    assertEquals("CIPHER", raw.sealed!!.ciphertext)
+    assertEquals(600000, raw.sealed.envelope.iterations)
+    assertNull(raw.text)
+  }
+
+  @Test fun `a version history is read oldest first with its labels`() = runBlocking {
+    respond = { json(body = """{"versions":[{"version":1,"label":"first draft","description":"","size_bytes":10,"created_at":"2026-11-24T08:00:00Z","author":{"agent":"codex"}},{"version":2,"label":null,"description":"Adds limits","size_bytes":12,"created_at":"2026-11-24T09:00:00Z"}]}""") }
+    val v = client().artifactVersions("a1")
+    assertEquals(listOf(1, 2), v.map { it.version })
+    assertEquals("first draft", v[0].label)
+    assertEquals("codex", v[0].by)
+    assertNull(v[1].label)
+    assertEquals("Adds limits", v[1].description)
+    assertEquals("/api/v1/artifacts/a1/versions", seen.single().url.encodedPath)
+  }
+
+  @Test fun `a comment on a passage is posted with its text anchor, the version it was made on and an idempotency key`() = runBlocking {
+    respond = { json(body = """{"id":"c9","artifact_id":"a1","actor":"human","author":{"kind":"human"},"body":"Why 50?","anchor":{"mode":"text","quote":"at most 50 answers"},"anchor_version":3,"done":false,"created_at":"2026-11-24T14:40:00Z"}""") }
+    val anchor = dev.agync.agenthub.model.CommentAnchors.text(dev.agync.agenthub.model.Selection("at most 50 answers", "The phone holds ", " ."))
+    val c = client().postArtifactComment("a1", "Why 50?", anchor, 3, "k-1")
+    val r = seen.single()
+    assertEquals("POST", r.method)
+    assertEquals("/api/v1/artifacts/a1/comments", r.url.encodedPath)
+    assertNull(r.headers["Authorization"])
+    val body = kotlinx.serialization.json.Json.parseToJsonElement(r.body!!.utf8()) as kotlinx.serialization.json.JsonObject
+    assertEquals("Why 50?", (body["body"] as kotlinx.serialization.json.JsonPrimitive).content)
+    assertEquals("at most 50 answers", ((body["anchor"] as kotlinx.serialization.json.JsonObject)["quote"] as kotlinx.serialization.json.JsonPrimitive).content)
+    assertEquals("3", (body["anchor_version"] as kotlinx.serialization.json.JsonPrimitive).content)
+    assertEquals("k-1", (body["idempotency_key"] as kotlinx.serialization.json.JsonPrimitive).content)
+    assertEquals("c9", c.id)
+    assertEquals("you", c.by)
+    assertEquals("at most 50 answers", c.anchorText)
+  }
+
+  @Test fun `a comment on the whole artifact has no anchor and no anchor version`() = runBlocking {
+    respond = { json(body = """{"id":"c10","body":"Looks right","anchor":null,"created_at":"2026-11-24T14:40:00Z","actor":"human"}""") }
+    client().postArtifactComment("a1", "Looks right", null, 3, "k-2")
+    val body = kotlinx.serialization.json.Json.parseToJsonElement(seen.single().body!!.utf8()) as kotlinx.serialization.json.JsonObject
+    assertEquals(setOf("body", "idempotency_key"), body.keys)
+  }
+
+  @Test fun `a hub that turns the comment down is a refusal, not a lost connection`() {
+    respond = { json(422, """{"status":422,"code":"invalid_argument","detail":"comment body is too long"}""") }
+    val e = assertThrows(HubException.Rejected::class.java) { runBlocking { client().postArtifactComment("a1", "x", null, 1, "k") } }
+    assertEquals(422, e.status)
+    respond = { json(403, """{"status":403,"code":"forbidden","details":{"reason":"operator_only"}}""") }
+    assertThrows(HubException.NotAllowed::class.java) { runBlocking { client().postArtifactComment("a1", "x", null, 1, "k") } }
+  }
+
+  @Test fun `an artifact read keeps the shown version's description, label and source`() = runBlocking {
+    respond = { req ->
+      when (req.url.encodedPath) {
+        "/api/v1/projects" -> json(body = """{"projects":[{"id":"checks","display_name":"Checks"}]}""")
+        "/api/v1/projects/checks/artifacts" -> json(body = """{"artifacts":[{"id":"a1","title":"Spec","kind":"markdown","version":3,"protected":false,"size_bytes":7}]}""")
+        "/api/v1/artifacts/a1" -> json(body = """{"title":"Spec","kind":"markdown","protected":false,"envelope":null,"content":"# Spec\n\nBody","version":2,"description":"Older text","label":"one pass"}""")
+        "/api/v1/artifacts/a1/comments" -> json(body = """{"comments":[]}""")
+        else -> json(404, "{}")
+      }
+    }
+    val v = client().artifact("a1", 2)
+    assertEquals(2, v.shownVersion)
+    assertEquals(3, v.latestVersion)
+    assertEquals("Older text", v.description)
+    assertEquals("one pass", v.label)
+    assertEquals("# Spec\n\nBody", v.source)
+  }
+
   @Test fun `storage lists ended sessions only for projects the hub says have prunable ones`() = runBlocking {
     respond = { req ->
       when (req.url.encodedPath) {

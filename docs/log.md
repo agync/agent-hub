@@ -15,6 +15,15 @@ software release notes and the repository changelog.
   the answers for the 5 second undo as a group with **Undo all**, counts
   decisions on the done screen, and in walk mode is never sent by voice alone.
 
+### Artifacts on the Android app
+
+* **Update**: [Artifacts](/guides/human/artifacts.md) gains an Android section: an
+  artifact opens on its summary, the version last read is kept on the phone and what changed
+  since is worked out from the text of the two versions, Share and Save to device send the
+  version the menu names as a `.md` or `.html` file, a protected artifact warns before every
+  share or save, comments can be written from the phone, and an artifact opens from the copy
+  the phone kept when the hub is out of reach.
+
 ### Agent replies and linked asks
 
 * **Update**: [ADR 0042](/adr/0042-follow-ups-steer-an-answered-ask.md) gains

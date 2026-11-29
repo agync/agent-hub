@@ -23,6 +23,16 @@ import dev.agync.agenthub.ui.screens.SearchScreen
 import dev.agync.agenthub.ui.screens.SettingsScreen
 import dev.agync.agenthub.ui.screens.StorageScreen
 import dev.agync.agenthub.ui.screens.ViewerScreen
+import dev.agync.agenthub.ui.screens.ArtifactHandoffs
+import dev.agync.agenthub.ui.screens.HandoffRequest
+import dev.agync.agenthub.ui.screens.ViewerSheet
+import dev.agync.agenthub.data.ArtifactHandoff
+import dev.agync.agenthub.model.ArtifactExport
+import dev.agync.agenthub.model.Handoff
+import dev.agync.agenthub.model.SavedFile
+import dev.agync.agenthub.model.Selection
+import dev.agync.agenthub.viewmodel.ChangesState
+import dev.agync.agenthub.viewmodel.ViewerMode
 import dev.agync.agenthub.data.DevicePrefs
 import dev.agync.agenthub.viewmodel.ArtifactsViewModel
 import dev.agync.agenthub.viewmodel.HubViewModel
@@ -79,6 +89,7 @@ object Frames {
       "pair-too-old", "home", "home-top", "home-steady", "home-since", "digest", "digest-open", "digest-seen", "digest-all-seen", "digest-calm", "digest-200", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-undo", "run-later", "run-done", "run-pile", "run-pile-sheet", "run-pile-left", "run-pile-undo", "walk-pile", "walk-pile-sheet", "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4", "walk-v5", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
       "item-question", "item-question-rec", "item-approval", "item-enrol", "item-queued", "item-refused", "item-resolved",
       "projects", "project-feed", "project-sessions", "session", "artifacts", "artifact-viewer", "artifact-locked",
+      "artifact-menu", "artifact-summary-plain", "artifact-summary-protected", "artifact-changes", "artifact-reader", "artifact-headings", "artifact-more", "artifact-versions", "artifact-saved", "artifact-share-warning", "artifact-save-warning", "artifact-offline", "artifact-compose", "artifact-comments",
       "hub", "member", "settings", "storage-prune", "tablet", "nav-200", "search",
     )
 
@@ -212,6 +223,21 @@ object Frames {
       RunScreen(view, fmt, Fixtures.now, noRun, initialPile = name == "run-pile-sheet" || name == "run-pile-left", initialLeft = if (name == "run-pile-left") setOf("PG2") else emptySet())
     }
   }
+  private fun artifactHandoffs(rig: Fixtures.Rig) =
+    ArtifactHandoffs(ArtifactHandoff(rig.repo, { null }, { _, _ -> null }), FileHandoff.None, {}, {})
+
+  /** The viewer of [id] as a person sees it who marked v3 read: the changes since then are worked out already. */
+  private fun changed(rig: Fixtures.Rig, id: String, mode: ViewerMode = ViewerMode.Summary): ViewerViewModel {
+    rig.repo.desk.reads.markRead(id, 3)
+    val vm = ViewerViewModel(rig.repo, id)
+    val view = runBlocking { rig.repo.desk.open(id, 4) }
+    vm.show(4)
+    vm.changes.value = ChangesState.Ready(3, 4, runBlocking { rig.repo.desk.changes(view, 3)!! })
+    vm.mode.value = mode
+    return vm
+  }
+
+  private fun linkedAsk(rig: Fixtures.Rig) = rig.repo.state.value.snapshot!!.asks.first { it.id == "7HQ2KD" }.copy(agent = "claude", sentence = "wants you to approve this plan before the migration runs")
 
   private fun itemVm(rig: Fixtures.Rig, id: String) = ItemViewModel(rig.repo, id, Fixtures.fmt(), rig.clock)
 
@@ -414,9 +440,47 @@ object Frames {
       "project-feed" -> Frame(name, nav = 1, badge = 3) { ProjectScreen(ProjectViewModel(rig.repo, "home-lab"), rig.repo.state.value, fmt, now, {}, {}, {}, {}, {}, {}) }
       "project-sessions" -> Frame(name, nav = 1, badge = 3) { ProjectScreen(ProjectViewModel(rig.repo, "billing-svc"), rig.repo.state.value, fmt, now, {}, {}, {}, {}, {}, {}, initialTab = 1) }
       "session" -> Frame(name, nav = 1, badge = 3) { SessionScreen(SessionViewModel(rig.repo, "01JDQ7RT"), fmt, now, {}, {}, {}, {}, {}) }
-      "artifacts" -> Frame(name, nav = 2, badge = 3) { ArtifactsScreen(ArtifactsViewModel(rig.repo), fmt, now, "home hub", {}, {}, {}, {}, {}) }
-      "artifact-viewer" -> Frame(name) { ViewerScreen(ViewerViewModel(rig.repo, "ar1"), fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}) }
-      "artifact-locked" -> Frame(name) { ViewerScreen(ViewerViewModel(rig.repo, "ar4"), fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}) }
+      "artifacts" -> Frame(name, nav = 2, badge = 3) {
+        rig.repo.desk.reads.markRead("ar1", 3)
+        rig.repo.desk.reads.markRead("ar5", 1)
+        ArtifactsScreen(ArtifactsViewModel(rig.repo), fmt, now, "home hub", {}, {}, {}, {}, {}, handoffs = artifactHandoffs(rig))
+      }
+      "artifact-menu" -> Frame(name, nav = 2, badge = 3) {
+        val v = runBlocking { rig.seeded.artifacts() }.first { it.id == "ar2" }
+        ArtifactsScreen(ArtifactsViewModel(rig.repo), fmt, now, "home hub", {}, {}, {}, {}, {}, handoffs = artifactHandoffs(rig), initialMenu = v)
+      }
+      "artifact-viewer" -> Frame(name) { ViewerScreen(changed(rig, "ar1"), fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}, askFor = linkedAsk(rig)) }
+      "artifact-locked" -> Frame(name) { ViewerScreen(ViewerViewModel(rig.repo, "ar4").also { it.mode.value = ViewerMode.Reader }, fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}) }
+      "artifact-summary-protected" -> Frame(name) { ViewerScreen(ViewerViewModel(rig.repo, "ar4"), fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}) }
+      "artifact-summary-plain" -> Frame(name) { ViewerScreen(ViewerViewModel(rig.repo, "ar2"), fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}) }
+      "artifact-changes" -> Frame(name) { ViewerScreen(changed(rig, "ar1", ViewerMode.Changes), fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}, askFor = linkedAsk(rig)) }
+      "artifact-reader" -> Frame(name) { ViewerScreen(ViewerViewModel(rig.repo, "ar1").also { it.mode.value = ViewerMode.Reader }, fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}) }
+      "artifact-headings" -> Frame(name) { ViewerScreen(changed(rig, "ar1", ViewerMode.Reader), fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}, initialSheet = ViewerSheet.Headings) }
+      "artifact-more" -> Frame(name) { ViewerScreen(changed(rig, "ar1", ViewerMode.Reader), fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}, initialSheet = ViewerSheet.More) }
+      "artifact-versions" -> Frame(name) { ViewerScreen(ViewerViewModel(rig.repo, "ar1").also { it.mode.value = ViewerMode.Reader; it.loadVersions() }, fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}, initialSheet = ViewerSheet.Versions) }
+      "artifact-saved" -> Frame(name) {
+        ViewerScreen(ViewerViewModel(rig.repo, "ar1").also { it.mode.value = ViewerMode.Reader; it.saved.value = SavedFile("migration-plan-v3.md", "content://downloads/migration-plan-v3.md", "text/markdown") }, fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {})
+      }
+      "artifact-share-warning" -> Frame(name) {
+        val s = runBlocking { rig.seeded.artifacts() }.first { it.id == "ar4" }
+        ViewerScreen(ViewerViewModel(rig.repo, "ar4").also { it.mode.value = ViewerMode.Reader }, fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}, initialRequest = HandoffRequest(ArtifactExport.target(s), Handoff.Share))
+      }
+      "artifact-save-warning" -> Frame(name) {
+        val s = runBlocking { rig.seeded.artifacts() }.first { it.id == "ar4" }
+        ArtifactsScreen(ArtifactsViewModel(rig.repo), fmt, now, "home hub", {}, {}, {}, {}, {}, handoffs = artifactHandoffs(rig), initialRequest = HandoffRequest(ArtifactExport.target(s), Handoff.Save))
+      }
+      "artifact-offline" -> {
+        runBlocking { rig.repo.desk.open("ar1", 3) }
+        rig.seeded.reachable = false
+        Frame(name, time = "09:30") { ViewerScreen(ViewerViewModel(rig.repo, "ar1").also { it.mode.value = ViewerMode.Reader }, fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}, initialSheet = ViewerSheet.More) }
+      }
+      "artifact-compose" -> Frame(name) {
+        ViewerScreen(
+          ViewerViewModel(rig.repo, "ar1").also { it.mode.value = ViewerMode.Reader }, fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}, initialSheet = ViewerSheet.Compose,
+          initialSelection = Selection("batches of 2,000", "line items in ", " with 200 ms"),
+        )
+      }
+      "artifact-comments" -> Frame(name) { ViewerScreen(ViewerViewModel(rig.repo, "ar1").also { it.mode.value = ViewerMode.Reader }, fmt, now, FakePlatform().protectedGate, "seeded-hub", {}, {}, initialSheet = ViewerSheet.Comments) }
       "hub" -> Frame(name, nav = 3, badge = 3) {
         HubScreen(HubViewModel(rig.repo), fmt, now, "home hub", "1.13.0", "LAN", {}, {}, {}, {}, {}, {}, null, null, "pixel-phone, this one · tablet", {})
       }
