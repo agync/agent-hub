@@ -161,10 +161,11 @@ provider (iOS, APNs). Nothing sends a wake yet.
 
 ### Version
 
-The dependency is pinned to Tendril's main branch at `68c215b` and moves to
-the `v0.2.0` tag when it is published. That revision does not build on
-Windows, so phones are not available on Windows hubs yet: a Windows build
-behaves as one without the `phones` feature until the tag lifts the gate.
+The dependency is Tendril 0.3.0 from crates.io, with the `auto-advertise` and
+`p2p-iroh` features, so a container build fetches no Tendril source from git.
+Phones are not available on Windows hubs yet: the dependency is declared for
+Unix only, and a Windows build behaves as one without the `phones` feature
+until the Windows build of the p2p-iroh stack is verified.
 
 ## Consequences
 
@@ -183,11 +184,12 @@ behaves as one without the `phones` feature until the tag lifts the gate.
 - The hub's build carries Tendril, and with its public relay the Iroh stack.
 - A phone's credential is its Tendril key. Losing the phone is handled by
   unpairing it; nothing on the phone is a bearer token that works elsewhere.
-- Tendril 0.1 refuses a pending or revoked peer inside the handshake and sends
-  it nothing, so a phone that was offline when it was unpaired sees its
-  connection end with no close frame. It tells "unpaired" from "unreachable"
-  only by its own record and repeated refusals until Tendril sends an
-  authenticated refusal.
+- Tendril answers a pending phone with an authenticated refusal, so a phone
+  that connects before the operator confirms it can tell "not confirmed yet"
+  from "unreachable". A revoked phone gets one only when the hub records a
+  notice at revocation, and the hub records none yet: a phone that was offline
+  when it was unpaired sees its connection end with no close frame, and tells
+  "unpaired" from "unreachable" only by its own record and repeated refusals.
 - The path a phone connected over is Tendril's to report. The hub does not
   show it until Tendril exposes it.
 

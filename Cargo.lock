@@ -5668,8 +5668,9 @@ dependencies = [
 
 [[package]]
 name = "tendril-core"
-version = "0.1.0"
-source = "git+https://github.com/agync/tendril?rev=68c215b46ab993e94b25303c6c8bf5b7158c2457#68c215b46ab993e94b25303c6c8bf5b7158c2457"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68a771c2552092052cf6e70173588d941cc001e475b088b7be9b3be3e61a6b09"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -5695,8 +5696,9 @@ dependencies = [
 
 [[package]]
 name = "tendril-relay"
-version = "0.1.0"
-source = "git+https://github.com/agync/tendril?rev=68c215b46ab993e94b25303c6c8bf5b7158c2457#68c215b46ab993e94b25303c6c8bf5b7158c2457"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cace02b5c2e86f57ea729f63283848c465fb30482a01218d2e7cca1aa0648720"
 dependencies = [
  "clap",
  "ed25519-dalek",
@@ -5718,8 +5720,9 @@ dependencies = [
 
 [[package]]
 name = "tendril-runtime"
-version = "0.1.0"
-source = "git+https://github.com/agync/tendril?rev=68c215b46ab993e94b25303c6c8bf5b7158c2457#68c215b46ab993e94b25303c6c8bf5b7158c2457"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "24545f653d921d8180ed4cd48c15200bc23879dd56d3d63fbcb321b998a4642a"
 dependencies = [
  "async-trait",
  "bytes",
@@ -5728,6 +5731,7 @@ dependencies = [
  "h2",
  "http",
  "iroh",
+ "n0-future",
  "netdev",
  "ring",
  "rustix 1.1.4",
@@ -5746,6 +5750,7 @@ dependencies = [
  "tracing",
  "url",
  "webpki-roots 1.0.9",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

@@ -87,11 +87,10 @@ phones = ["dep:tendril-core", "dep:tendril-runtime"]
 # screen reports, and the signals that stop a hub. Safe API only.
 [target.'cfg(unix)'.dependencies]
 # Phones reach the hub through Tendril: its pairing, device keys, revocation
-# and transport, used as they ship. Pinned to a main revision until the
-# v0.2.0 tag (docs/adr/0041-phones-pair-and-connect-through-tendril.md). Unix
-# only until then: that revision does not build on Windows.
-tendril-core = { git = "https://github.com/agync/tendril", rev = "68c215b46ab993e94b25303c6c8bf5b7158c2457", optional = true }
-tendril-runtime = { git = "https://github.com/agync/tendril", rev = "68c215b46ab993e94b25303c6c8bf5b7158c2457", features = ["auto-advertise", "p2p-iroh"], optional = true }
+# and transport, used as they ship (docs/adr/0041-phones-pair-and-connect-through-tendril.md).
+# Unix only until the Windows build of the p2p-iroh stack is verified.
+tendril-core = { version = "0.3.0", optional = true }
+tendril-runtime = { version = "0.3.0", features = ["auto-advertise", "p2p-iroh"], optional = true }
 rustix = { version = "1.1.4", features = ["fs", "process", "system"] }
 
 # The volume's free space, the path a transcript handle names, a lock file's

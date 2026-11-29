@@ -6,6 +6,13 @@ software release notes and the repository changelog.
 
 ## 2026-11-29
 
+### Phones move to Tendril 0.3.0
+
+* **Update**: [ADR 0041](/adr/0041-phones-pair-and-connect-through-tendril.md)
+  now names Tendril 0.3.0 from crates.io in place of a pinned main revision,
+  and its consequences say a pending phone is told it is pending while a
+  revoked phone is told nothing until the hub records a notice at revocation.
+
 ### The Android app offers a pile of similar questions inside a run
 
 * **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says

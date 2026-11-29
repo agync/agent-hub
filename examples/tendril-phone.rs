@@ -84,7 +84,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     phone::run().await
 }
 
-/// Phones are unix-only until Tendril builds on Windows.
+/// Phones are unix-only until the Windows build of the p2p-iroh stack is verified.
 #[cfg(not(unix))]
 fn main() {
     eprintln!("tendril-phone: phones are not available on Windows yet");

@@ -22,14 +22,15 @@ use http_body_util::BodyExt;
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use serde_json::{Value, json};
 use tendril_core::crypto::{SigningKeypair, StaticKeypair};
+use tendril_core::error::RefusalReason;
 use tendril_core::identity::EndpointIdentity;
 use tendril_core::pairing::{PairOutcome, PairingUri};
 use tendril_core::roster::{PeerState, Roster};
 use tendril_core::session::SessionCloseCode;
 use tendril_runtime::providers::hints::{HintDialerConfig, HintDialers};
 use tendril_runtime::{
-    ConcurrentSession, ConnectOpts, PairPolicyOptions, RosterAccess, SessionDriver, SessionEvent,
-    drive_pair_initiator_with_policy,
+    AttemptError, ConcurrentSession, ConnectOpts, ConnectResult, PairPolicyOptions, RosterAccess,
+    SessionDriver, SessionEvent, drive_pair_initiator_with_policy,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower::ServiceExt;
@@ -149,17 +150,35 @@ impl Phone {
         }
     }
 
-    /// Tendril 0.1 refuses a pending or revoked phone inside the handshake
-    /// and sends no close frame: the connect fails, or the session it returns
-    /// ends at once with nothing on it.
-    async fn refused(&self) {
-        if let Ok(session) = self.connect().await {
-            let mut client = Client::over(session, Arc::clone(self.roster.roster())).await;
-            assert_eq!(client.closed_with().await, ENDED);
-        }
+    /// The hub refuses this phone with an authenticated close of `kind`, or,
+    /// with `None`, silently: the connect fails, or the session it returns
+    /// ends, with no refusal on it. A refusal the hub no longer sends, or one
+    /// of another kind, fails the assertion.
+    async fn refused_with(&self, kind: Option<RefusalReason>) {
+        let heard = match self.try_connect().await {
+            Err(err) => err.error.refusal(),
+            Ok(connected) => {
+                let session = connected.session.into_concurrent();
+                let event = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    session.next_event_locked_now(self.roster.roster()),
+                )
+                .await
+                .expect("the refusal arrives");
+                match event {
+                    Ok(Some(SessionEvent::Closed { code, .. })) => {
+                        RefusalReason::from_close_code(code)
+                    }
+                    Err(err) => err.refusal(),
+                    Ok(None) => None,
+                    Ok(Some(other)) => panic!("a refused phone got {other:?}"),
+                }
+            }
+        };
+        assert_eq!(heard, kind);
     }
 
-    async fn connect(&self) -> Result<Arc<ConcurrentSession>, String> {
+    async fn try_connect(&self) -> Result<ConnectResult<SessionDriver>, AttemptError> {
         let host = self.host_id.as_deref().expect("paired");
         SessionDriver::connect_with_policy_and_store(
             Arc::clone(&self.identity),
@@ -168,8 +187,13 @@ impl Phone {
             ConnectOpts::new(dialers()),
         )
         .await
-        .map(|connected| Arc::new(connected.session.into_concurrent()))
-        .map_err(|err| err.to_string())
+    }
+
+    async fn connect(&self) -> Result<Arc<ConcurrentSession>, String> {
+        self.try_connect()
+            .await
+            .map(|connected| Arc::new(connected.session.into_concurrent()))
+            .map_err(|err| err.to_string())
     }
 }
 
@@ -361,8 +385,9 @@ async fn a_phone_pairs_is_confirmed_reaches_the_api_and_is_unpaired() {
     );
     assert_eq!(pending["name"], "Pixel 9");
 
-    // Pending: Tendril refuses the handshake, so no session reaches the hub.
-    phone.refused().await;
+    // Pending: Tendril refuses the handshake with an authenticated close, so
+    // no session reaches the hub.
+    phone.refused_with(Some(RefusalReason::Pending)).await;
 
     let wrong = call(
         &state,
@@ -435,8 +460,22 @@ async fn a_phone_pairs_is_confirmed_reaches_the_api_and_is_unpaired() {
     assert_eq!(client.closed_with().await, SessionCloseCode::REVOKED);
     assert_eq!(device(&state, &id).await.expect("kept")["state"], "revoked");
 
-    // And Tendril refuses its handshake from then on.
-    phone.refused().await;
+    // And Tendril refuses its handshake from then on, silently: the hub
+    // records no notice when it unpairs a phone.
+    phone.refused_with(None).await;
+    state.phones.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_pending_phone_is_told_it_is_pending() {
+    let (_test, state, _tendril) = hub("phones-pending-told").await;
+    let pairing = issue(&state).await;
+    let mut phone = Phone::new(0x47);
+    phone.pair(&pairing).await;
+    let id = phone.identity.device_id();
+    assert_eq!(paired(&state, &id).await["state"], "pending");
+
+    phone.refused_with(Some(RefusalReason::Pending)).await;
     state.phones.shutdown().await;
 }
 
@@ -863,7 +902,7 @@ async fn a_phone_unpaired_while_the_host_was_down_is_revoked_on_start() {
     );
     issue(&state).await;
     assert_eq!(roster_state(), Some(PeerState::Revoked));
-    phone.refused().await;
+    phone.refused_with(None).await;
     state.phones.shutdown().await;
 }
 
