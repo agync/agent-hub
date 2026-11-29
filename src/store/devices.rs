@@ -51,37 +51,42 @@ pub struct Device {
     /// When the phone last connected since it was confirmed: none until its
     /// first connection after the confirm, which the web app waits for.
     pub checked_in_at: Option<String>,
+    /// The Tendril wire the phone paired on: 1, or 2 once it pairs over Wire
+    /// v2. A phone on wire 2 never connects over wire 1 again.
+    pub wire: u8,
 }
 
 const COLUMNS: &str =
-    "id, name, kind, state, check_string, paired_at, confirmed_at, revoked_at, last_seen_at";
+    "id, name, kind, state, check_string, paired_at, confirmed_at, revoked_at, last_seen_at, wire";
 
 /// Record a phone that just paired, pending the operator's confirmation.
 ///
-/// A phone pairing again under the same key replaces its name, kind and check
-/// string and goes back to pending, as Tendril's roster does.
+/// A phone pairing again under the same key replaces its name, kind, wire and
+/// check string and goes back to pending, as Tendril's roster does.
 pub async fn record_pending(
     db: &Database,
     id: &str,
     name: &str,
     kind: &str,
     check_string: &str,
+    wire: u8,
 ) -> Result<()> {
     let _turn = super::write_turn().await?;
     let conn = super::connect(db)?;
     let now = super::now_rfc3339();
     conn.execute(
-        "INSERT INTO devices(id, name, kind, state, check_string, paired_at) \
-         VALUES (?1, ?2, ?3, 'pending', ?4, ?5) \
+        "INSERT INTO devices(id, name, kind, state, check_string, paired_at, wire) \
+         VALUES (?1, ?2, ?3, 'pending', ?4, ?5, ?6) \
          ON CONFLICT(id) DO UPDATE SET name = excluded.name, kind = excluded.kind, \
          state = 'pending', check_string = excluded.check_string, \
-         paired_at = excluded.paired_at, confirmed_at = NULL",
+         paired_at = excluded.paired_at, confirmed_at = NULL, wire = excluded.wire",
         vec![
             Value::Text(id.to_string()),
             Value::Text(name.to_string()),
             Value::Text(kind.to_string()),
             Value::Text(check_string.to_string()),
             Value::Text(now),
+            Value::Integer(i64::from(wire)),
         ],
     )
     .await
@@ -120,6 +125,20 @@ pub async fn get(db: &Database, id: &str) -> Result<Option<Device>> {
         Some(row) => Ok(Some(device(&row)?)),
         None => Ok(None),
     }
+}
+
+/// Record that a phone is on `wire`, when it pairs again under a key Tendril
+/// already holds as active and so stays active.
+pub async fn set_wire(db: &Database, id: &str, wire: u8) -> Result<()> {
+    let _turn = super::write_turn().await?;
+    let conn = super::connect(db)?;
+    conn.execute(
+        "UPDATE devices SET wire = ?2 WHERE id = ?1",
+        vec![Value::Text(id.to_string()), Value::Integer(i64::from(wire))],
+    )
+    .await
+    .map_err(super::engine)?;
+    Ok(())
 }
 
 /// Mark a pending phone active. The check string is spent.
@@ -234,6 +253,7 @@ fn device(row: &Row) -> Result<Device> {
         revoked_at: text_at(row, 7)?,
         last_seen_at,
         checked_in_at,
+        wire: integer_at(row, 9)?,
     })
 }
 
@@ -244,6 +264,16 @@ fn since(seen: Option<&str>, confirmed: Option<&str>) -> bool {
     let at =
         |stamp: Option<&str>| stamp.and_then(|s| time::OffsetDateTime::parse(s, &Rfc3339).ok());
     matches!((at(seen), at(confirmed)), (Some(seen), Some(confirmed)) if seen >= confirmed)
+}
+
+fn integer_at(row: &Row, index: usize) -> Result<u8> {
+    match row.get_value(index).map_err(super::engine)? {
+        Value::Integer(value) => u8::try_from(value)
+            .map_err(|_| Error::Engine(format!("column {index} is out of range: {value}"))),
+        other => Err(Error::Engine(format!(
+            "expected an integer in column {index}, found {other:?}"
+        ))),
+    }
 }
 
 fn text(row: &Row, index: usize) -> Result<String> {

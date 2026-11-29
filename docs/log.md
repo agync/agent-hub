@@ -6,6 +6,17 @@ software release notes and the repository changelog.
 
 ## 2026-11-29
 
+### Phones pair and connect over Wire v2
+
+* **Update**: [ADR 0041](/adr/0041-phones-pair-and-connect-through-tendril.md)
+  records that the hub serves Tendril's Wire v2 beside Wire v1: the same code,
+  one `iroh://v2` listener for each active phone, an `iroh://v2` hint beside the
+  stable relay hint, and the consequences (no fallback to Wire v1, a clock off
+  by more than five minutes, a rollback that strands Wire v2 phones).
+  [Phones](/operate/phones.md) says how to move a phone to Wire v2, what a clock
+  that is off does, and what to do when the hub is rolled back.
+  [REST API](/reference/rest-api.md) lists the `wire` of each device.
+
 ### The hub stops publishing to Pkarr
 
 * **Update**: [ADR 0041](/adr/0041-phones-pair-and-connect-through-tendril.md)

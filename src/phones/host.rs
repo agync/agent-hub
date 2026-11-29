@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::{Arc, Mutex as StdMutex, Weak};
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 use tendril_core::identity::EndpointIdentity;
@@ -14,18 +14,21 @@ use tendril_core::pairing::{
 };
 use tendril_core::roster::PeerState;
 use tendril_core::session::SessionCloseCode;
+use tendril_core::v2::V2PairOutcome;
 use tendril_runtime::announce::unix_ms;
 use tendril_runtime::providers::egress::{DestClass, classify_destination};
 use tendril_runtime::{
-    AddressSource, AdvertiseInputs, AdvertiseMode, ConcurrentSession, DEFAULT_PRE_AUTH_TIMEOUT,
-    DEFAULT_ROUTE_REFRESH_INTERVAL, DirectListener, HalfOpenGuard, InboundRouter, P2pListener,
-    P2pOptions, PathListener, PathStream, RosterAccess, RouteAnnouncer, RouteSetSink,
-    ServedListener, SessionDriver, StateStore, WakeConfigSpec, WakeTransportSettings,
-    drive_pair_responder_with_store, recv_routed,
+    AddressSource, AdvertiseInputs, AdvertiseMode, DEFAULT_PRE_AUTH_TIMEOUT,
+    DEFAULT_ROUTE_REFRESH_INTERVAL, DirectListener, HalfOpenGuard, InboundQueue, InboundRouter,
+    P2pListener, P2pOptions, P2pRelayMode, P2pV2RosterSync, PathListener, PathStream, RosterAccess,
+    RouteAnnouncer, ServedListener, SessionDriver, StateStore, V2ResponderState, V2SessionDriver,
+    WakeConfigSpec, WakeTransportSettings, drive_pair_responder_with_store,
+    drive_v2_pake_pair_responder_with_store, recv_routed, usable_v2_mailbox_map,
 };
 use tokio::sync::Mutex as AsyncMutex;
 use tokio::task::JoinSet;
 
+use super::bridge::{Session, WeakSession};
 use super::{Pairing, bridge, guard, qr};
 use crate::app::AppState;
 use crate::config::{self, PhoneRelay, Phones as Settings};
@@ -62,6 +65,15 @@ const CLOSE_WAIT: Duration = Duration::from_secs(2);
 /// How long a stopping host waits for its sessions to finish.
 const DRAIN_WAIT: Duration = Duration::from_secs(5);
 
+/// The longest the hub waits to bind the listeners of the phones that paired
+/// over Wire v2, so an unreachable relay cannot hold the operator's confirm.
+const V2_SYNC_WAIT: Duration = Duration::from_secs(10);
+
+/// How many idle checks pass between two tries to bring the `iroh://v2`
+/// listeners in step, so one that failed to bind is bound later (about a
+/// minute).
+const V2_RETRY_TICKS: u32 = 12;
+
 /// The largest wake configuration file the hub reads.
 const WAKE_FILE_MAX: u64 = 64 * 1024;
 
@@ -77,7 +89,18 @@ pub struct Host {
     announcer: Arc<RouteAnnouncer>,
     host_name: String,
     /// Live sessions per phone, closed when the phone is unpaired.
-    live: StdMutex<HashMap<String, Vec<Weak<ConcurrentSession>>>>,
+    live: StdMutex<HashMap<String, Vec<WeakSession>>>,
+    /// State shared by every Wire v2 pairing and session the host answers.
+    v2_state: V2ResponderState,
+    /// One `iroh://v2` listener per phone that paired over Wire v2, kept in
+    /// step with Tendril's roster.
+    v2_sync: P2pV2RosterSync,
+    /// The options those listeners bind with, none when the hub offers no
+    /// relay route.
+    v2_options: Option<P2pOptions>,
+    /// Held while the listeners are brought in step, so two changes of the
+    /// roster never apply out of order.
+    v2_turn: AsyncMutex<()>,
     /// The accept loops, the announcer's timer and the idle check.
     tasks: StdMutex<Vec<tokio::task::JoinHandle<()>>>,
     /// One task per pairing attempt and per session, drained on shutdown.
@@ -116,6 +139,7 @@ impl Host {
         router.spawn_listener(&handle, Box::new(direct));
         // The relay route is offered when it binds. A hub that cannot reach
         // it still serves phones on the LAN and a tailnet.
+        let mut v2_relay = None;
         if settings.relay == PhoneRelay::N0 {
             match P2pListener::bind_with_options(
                 relay_options(),
@@ -124,8 +148,15 @@ impl Host {
             .await
             {
                 Ok(p2p) => {
-                    served_endpoints.push(p2p.local_endpoint());
+                    let hints = iroh_hints(&p2p.local_endpoint());
+                    if hints.len() < 2 {
+                        tracing::warn!(
+                            "phones: the relay route has no home relay yet; the hub offers no iroh://v2 route"
+                        );
+                    }
+                    served_endpoints.extend(hints);
                     router.spawn_listener(&handle, Box::new(p2p));
+                    v2_relay = Some(P2pRelayMode::N0Public);
                 }
                 Err(err) => tracing::warn!(
                     error = %tendril_runtime::redact::redact_error(&err),
@@ -133,6 +164,10 @@ impl Host {
                 ),
             }
         }
+        let v2_options = state
+            .phones
+            .v2_options_override()
+            .or_else(|| v2_relay.map(v2_listener_options));
 
         let announcer = Arc::new(RouteAnnouncer::new(
             (*identity).clone(),
@@ -153,6 +188,20 @@ impl Host {
         }
         let timer = announcer.spawn(Some(DEFAULT_ROUTE_REFRESH_INTERVAL));
 
+        let v2_sync = {
+            let access = access.clone();
+            // The in-memory roster, which every change the hub makes publishes
+            // to: a read that never touches the disk cannot fail and stop a
+            // listener for good.
+            P2pV2RosterSync::new_with_roster_check(Arc::new(move |peer: &str| {
+                let roster = access
+                    .roster()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                usable_v2_mailbox_map(&roster).remove(peer)
+            }))
+        };
+        let v2_state = V2ResponderState::new().with_refusal_state(router.refusal_state().clone());
         let host = Arc::new(Self {
             db: state.db.clone(),
             store,
@@ -164,6 +213,10 @@ impl Host {
             announcer,
             host_name: state.host.clone(),
             live: StdMutex::new(HashMap::new()),
+            v2_state,
+            v2_sync,
+            v2_options,
+            v2_turn: AsyncMutex::new(()),
             tasks: StdMutex::new(vec![timer]),
             work: StdMutex::new(JoinSet::new()),
             wake,
@@ -179,38 +232,45 @@ impl Host {
 
         let app = guard::phone_router(state.clone());
         let (pair_queue, session_queue) = router.split_queues();
-        let pairs = {
-            let host = Arc::downgrade(&host);
-            let state = state.clone();
-            tokio::spawn(async move {
-                loop {
-                    let (stream, guard) = match recv_routed(&pair_queue, QUEUE_WAIT).await {
-                        Ok(Some(next)) => next,
-                        Ok(None) => break,
-                        Err(()) => continue,
-                    };
-                    let Some(host) = host.upgrade() else { break };
-                    let state = state.clone();
-                    let worker = Arc::clone(&host);
-                    host.track(async move { worker.pair(&state, stream, guard).await });
-                }
-            })
-        };
+        let (v2_pair_queue, v2_session_queue) = router.split_v2_queues();
+        let pairs = drain(
+            &host,
+            state,
+            pair_queue,
+            |host, state, stream, guard| async move { host.pair(&state, stream, guard).await },
+        );
+        let v2_pairs = drain(
+            &host,
+            state,
+            v2_pair_queue,
+            |host, state, stream, guard| async move { host.pair_v2(&state, stream, guard).await },
+        );
         let sessions = {
-            let host = Arc::downgrade(&host);
-            let state = state.clone();
-            tokio::spawn(async move {
-                loop {
-                    let (stream, guard) = match recv_routed(&session_queue, QUEUE_WAIT).await {
-                        Ok(Some(next)) => next,
-                        Ok(None) => break,
-                        Err(()) => continue,
-                    };
-                    let Some(host) = host.upgrade() else { break };
+            let app = app.clone();
+            drain(
+                &host,
+                state,
+                session_queue,
+                move |host, state, stream, guard| {
                     let app = app.clone();
-                    let state = state.clone();
-                    let worker = Arc::clone(&host);
-                    host.track(async move { worker.session(&state, app, stream, guard).await });
+                    async move { host.session(&state, app, stream, guard).await }
+                },
+            )
+        };
+        let v2_sessions = drain(
+            &host,
+            state,
+            v2_session_queue,
+            move |host, state, stream, guard| {
+                let app = app.clone();
+                async move { host.session_v2(&state, app, stream, guard).await }
+            },
+        );
+        let listeners = {
+            let host = Arc::downgrade(&host);
+            tokio::spawn(async move {
+                if let Some(host) = host.upgrade() {
+                    host.sync_v2().await;
                 }
             })
         };
@@ -220,10 +280,17 @@ impl Host {
             tokio::spawn(async move {
                 let mut every = tokio::time::interval(IDLE_CHECK);
                 every.tick().await;
+                let mut ticks = 0u32;
                 loop {
                     every.tick().await;
                     let Some(host) = host.upgrade() else { break };
                     host.close_pairing_when_no_code_is_live();
+                    // A listener that failed to bind is tried again, so a
+                    // relay that was down at start does not strand a phone.
+                    ticks = ticks.wrapping_add(1);
+                    if ticks.is_multiple_of(V2_RETRY_TICKS) {
+                        host.sync_v2().await;
+                    }
                     if host.is_idle() {
                         // The slot stops the host, which aborts this task:
                         // the stop runs on a task of its own.
@@ -235,7 +302,8 @@ impl Host {
                 }
             })
         };
-        host.tasks_mut().extend([pairs, sessions, idle]);
+        host.tasks_mut()
+            .extend([pairs, v2_pairs, sessions, v2_sessions, listeners, idle]);
         tracing::info!(
             listen = %settings.listen,
             relay = ?settings.relay,
@@ -294,7 +362,7 @@ impl Host {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .values()
                 .flatten()
-                .all(|session| session.strong_count() == 0)
+                .all(WeakSession::is_gone)
     }
 
     /// Stay up for [`NOTICE_LINGER`], to deliver a notice just recorded.
@@ -354,6 +422,7 @@ impl Host {
     /// cut, so nothing writes to the store after the hub checkpoints it.
     pub(super) async fn shutdown(&self) {
         self.router.close();
+        self.v2_sync.stop_all();
         for task in self.tasks_mut().drain(..) {
             task.abort();
         }
@@ -364,7 +433,7 @@ impl Host {
             .drain()
             .flat_map(|(_, sessions)| sessions)
             .collect();
-        for session in live.iter().filter_map(Weak::upgrade) {
+        for session in live.iter().filter_map(WeakSession::upgrade) {
             close(&session, SessionCloseCode::NORMAL, "the hub is stopping").await;
         }
         let mut work = std::mem::take(
@@ -448,7 +517,9 @@ impl Host {
                 ),
                 other => other,
             })?;
-        devices::activate(&self.db, device_id).await
+        devices::activate(&self.db, device_id).await?;
+        self.sync_v2().await;
+        Ok(())
     }
 
     /// Refuse a pending phone: the hub forgets it, and Tendril revokes its key
@@ -466,7 +537,9 @@ impl Host {
         self.update_roster(move |roster| roster.revoke_peer_at(&id, true, now))
             .await?;
         self.linger();
-        devices::forget_pending(&self.db, device_id).await
+        devices::forget_pending(&self.db, device_id).await?;
+        self.sync_v2().await;
+        Ok(())
     }
 
     /// Unpair a phone. The hub refuses its requests first, Tendril revokes
@@ -489,6 +562,7 @@ impl Host {
             ),
         }
         self.close_sessions(device_id).await;
+        self.sync_v2().await;
         Ok(())
     }
 
@@ -505,8 +579,71 @@ impl Host {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(device_id)
             .unwrap_or_default();
-        for session in sessions.iter().filter_map(Weak::upgrade) {
+        for session in sessions.iter().filter_map(WeakSession::upgrade) {
             close(&session, SessionCloseCode::REVOKED, UNPAIRED).await;
+        }
+    }
+
+    /// How many `iroh://v2` listeners run, one for each phone that paired over
+    /// Wire v2 and is active.
+    pub fn v2_listener_count(&self) -> usize {
+        self.v2_sync.active_listener_count()
+    }
+
+    /// Bring the `iroh://v2` listeners in step with Tendril's roster: one for
+    /// every active phone that holds Wire v2 secrets, none for a phone that
+    /// was refused, unpaired or never confirmed. A change of the roster calls
+    /// it, and the sync's own roster check stops a listener whose phone is no
+    /// longer usable between calls.
+    async fn sync_v2(&self) {
+        if self.v2_options.is_none() {
+            return;
+        }
+        if tokio::time::timeout(V2_SYNC_WAIT, self.sync_v2_now())
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                "phones: the iroh://v2 listeners took too long to start; phones away from home use the other routes",
+            );
+        }
+    }
+
+    async fn sync_v2_now(&self) {
+        let Some(options) = self.v2_options.clone() else {
+            return;
+        };
+        let _turn = self.v2_turn.lock().await;
+        let roster = {
+            let _held = self.store_lock.lock().await;
+            let access = self.access.clone();
+            tokio::task::spawn_blocking(move || access.load()).await
+        };
+        let desired = match roster {
+            Ok(Ok(roster)) => usable_v2_mailbox_map(&roster),
+            Ok(Err(err)) => {
+                tracing::warn!(
+                    error = %tendril_runtime::redact::redact_error(&err),
+                    "phones: could not read the roster for the iroh://v2 listeners",
+                );
+                return;
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "phones: the roster read for the iroh://v2 listeners failed");
+                return;
+            }
+        };
+        let handle = tokio::runtime::Handle::current();
+        match self
+            .v2_sync
+            .sync_with_desired(&desired, Some(options), &self.router, &handle)
+            .await
+        {
+            Ok(_) | Err(tendril_runtime::RuntimeError::Closed) => {}
+            Err(err) => tracing::warn!(
+                error = %tendril_runtime::redact::redact_error(&err),
+                "phones: the iroh://v2 listeners did not start; phones away from home use the other routes",
+            ),
         }
     }
 
@@ -568,40 +705,8 @@ impl Host {
                 kind,
                 ..
             } => {
-                let name = display_name(&name);
-                let kind = display_name(&kind);
-                // A phone that pairs again under a key Tendril already holds
-                // as active stays active there, so the hub's row keeps it too.
-                let still_active = self.store.load_roster().is_ok_and(|roster| {
-                    roster
-                        .get(&device_id)
-                        .is_some_and(|entry| entry.state == PeerState::Active)
-                });
-                if still_active {
-                    tracing::info!(
-                        device = %device_id,
-                        "phones: an active phone paired again; it stays active",
-                    );
-                    return;
-                }
-                match devices::record_pending(&state.db, &device_id, &name, &kind, &pairing_sas)
-                    .await
-                {
-                    Ok(()) => {
-                        tracing::info!(
-                            device = %device_id,
-                            "phones: a phone paired and waits for confirmation",
-                        );
-                        state.notify();
-                    }
-                    Err(err) => {
-                        tracing::warn!(
-                            device = %device_id,
-                            error = %err,
-                            "phones: could not record a paired phone",
-                        );
-                    }
-                }
+                self.record_paired(state, &device_id, &name, &kind, &pairing_sas, 1)
+                    .await;
             }
             PairOutcome::Rejected { error } => {
                 tracing::debug!(
@@ -613,8 +718,117 @@ impl Host {
         }
     }
 
-    /// Run one phone session: admitted by Tendril, then checked against the
-    /// hub's own row, then served as HTTP/2 until either side ends it.
+    /// Answer one Wire v2 pairing attempt with the same code and manager as
+    /// Wire v1. A phone that pairs is recorded pending, on wire 2.
+    async fn pair_v2(
+        &self,
+        state: &AppState,
+        mut stream: Box<dyn PathStream>,
+        guard: HalfOpenGuard,
+    ) {
+        let path_kind = path_kind(stream.as_ref());
+        let driven = drive_v2_pake_pair_responder_with_store(
+            stream.as_mut(),
+            &self.identity,
+            &self.pair_mgr,
+            &self.store,
+            &self.store_lock,
+            path_kind,
+            unix_ms() / 1000,
+            &self.v2_state,
+            Some(self.router.v2_pair_rate_limiter()),
+            Some(guard),
+            DEFAULT_PRE_AUTH_TIMEOUT,
+        )
+        .await;
+        self.close_pairing_when_no_code_is_live();
+        let outcome = match driven {
+            Ok(result) => result.outcome,
+            Err(err) => {
+                tracing::debug!(
+                    error = %tendril_runtime::redact::redact_error(&err),
+                    "phones: a Wire v2 pairing attempt failed",
+                );
+                return;
+            }
+        };
+        match outcome {
+            V2PairOutcome::ResponderPending {
+                device_id,
+                pairing_sas,
+                name,
+                kind,
+                ..
+            } => {
+                self.record_paired(state, &device_id, &name, &kind, &pairing_sas, 2)
+                    .await;
+                self.sync_v2().await;
+            }
+            V2PairOutcome::Rejected { error } => {
+                tracing::debug!(
+                    error = %tendril_runtime::redact::redact_text(&error),
+                    "phones: a Wire v2 pairing claim was refused",
+                );
+            }
+            V2PairOutcome::InitiatorPending { .. } => {}
+        }
+    }
+
+    /// Record a phone that paired on `wire`, pending the operator's confirm.
+    async fn record_paired(
+        &self,
+        state: &AppState,
+        device_id: &str,
+        name: &str,
+        kind: &str,
+        check_string: &str,
+        wire: u8,
+    ) {
+        let name = display_name(name);
+        let kind = display_name(kind);
+        // A phone that pairs again under a key Tendril already holds as
+        // active stays active there, so the hub's row keeps it too.
+        let still_active = self.store.load_roster().is_ok_and(|roster| {
+            roster
+                .get(device_id)
+                .is_some_and(|entry| entry.state == PeerState::Active)
+        });
+        if still_active {
+            tracing::info!(
+                device = %device_id,
+                "phones: an active phone paired again; it stays active",
+            );
+            if let Err(err) = devices::set_wire(&state.db, device_id, wire).await {
+                tracing::warn!(
+                    device = %device_id,
+                    error = %err,
+                    "phones: could not record the wire of a phone that paired again",
+                );
+            }
+            return;
+        }
+        match devices::record_pending(&state.db, device_id, &name, &kind, check_string, wire).await
+        {
+            Ok(()) => {
+                tracing::info!(
+                    device = %device_id,
+                    wire,
+                    "phones: a phone paired and waits for confirmation",
+                );
+                state.notify();
+            }
+            Err(err) => {
+                tracing::warn!(
+                    device = %device_id,
+                    error = %err,
+                    "phones: could not record a paired phone",
+                );
+            }
+        }
+    }
+
+    /// Run one Wire v1 phone session: admitted by Tendril, then checked against
+    /// the hub's own row, then served as HTTP/2 until either side ends it.
     async fn session(
         &self,
         state: &AppState,
@@ -659,8 +873,69 @@ impl Host {
         let Some(device_id) = driver.peer_device_id().map(str::to_string) else {
             return;
         };
-        let session = Arc::new(driver.into_concurrent());
+        let session = Session::V1(Arc::new(driver.into_concurrent()));
+        self.serve(state, app, session, device_id, roster).await;
+    }
 
+    /// Run one Wire v2 phone session. Tendril keeps the roster on disk for
+    /// Wire v2, so the hub reads it once the session is admitted.
+    async fn session_v2(
+        &self,
+        state: &AppState,
+        app: axum::Router,
+        stream: Box<dyn PathStream>,
+        guard: HalfOpenGuard,
+    ) {
+        let driver = match V2SessionDriver::accept_with_store(
+            stream,
+            &self.identity,
+            &self.store,
+            &self.store_lock,
+            unix_ms() / 1000,
+            &self.v2_state,
+            Some(self.router.v2_session_rate_limiter()),
+            Some(guard),
+            DEFAULT_PRE_AUTH_TIMEOUT,
+        )
+        .await
+        {
+            Ok(driver) => driver,
+            Err(err) => {
+                tracing::debug!(
+                    error = %tendril_runtime::redact::redact_error(&err),
+                    "phones: a Wire v2 session was refused",
+                );
+                return;
+            }
+        };
+        let device_id = driver.peer_device_id().to_string();
+        let roster = {
+            let _held = self.store_lock.lock().await;
+            match self.store.load_roster() {
+                Ok(roster) => roster,
+                Err(err) => {
+                    tracing::warn!(
+                        error = %tendril_runtime::redact::redact_error(&err),
+                        "phones: could not read the roster",
+                    );
+                    return;
+                }
+            }
+        };
+        let session = Session::V2(Arc::new(driver.into_concurrent()));
+        self.serve(state, app, session, device_id, roster).await;
+    }
+
+    /// Serve an admitted session of `device_id`: check the hub's own row,
+    /// hand over the route set, then bridge HTTP/2 until either side ends it.
+    async fn serve(
+        &self,
+        state: &AppState,
+        app: axum::Router,
+        session: Session,
+        device_id: String,
+        roster: tendril_core::roster::Roster,
+    ) {
         // Registered before the hub's own check, so an unpairing that lands
         // between the two still finds this session to close.
         self.live
@@ -668,7 +943,7 @@ impl Host {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .entry(device_id.clone())
             .or_default()
-            .push(Arc::downgrade(&session));
+            .push(session.downgrade());
         let row = match devices::get(&self.db, &device_id).await {
             Ok(row) => row.map(|device| device.state),
             Err(err) => {
@@ -696,10 +971,9 @@ impl Host {
             return;
         }
 
-        let sink: Arc<dyn RouteSetSink> = session.clone();
         if let Err(err) = self
             .announcer
-            .on_session_established(&sink, session.peer_route_seq(), unix_ms())
+            .on_session_established(&session.route_sink(), session.peer_route_seq(), unix_ms())
             .await
         {
             tracing::debug!(
@@ -731,10 +1005,14 @@ impl Host {
         tracing::info!(
             device = %device_id,
             provider = ?session.provider_id(),
+            wire = match session {
+                Session::V1(_) => 1,
+                Session::V2(_) => 2,
+            },
             "phones: a phone connected",
         );
         bridge::serve(
-            Arc::clone(&session),
+            session.clone(),
             Arc::new(StdMutex::new(roster)),
             app.layer(axum::Extension(guard::PhoneCaller {
                 device_id: device_id.clone(),
@@ -744,21 +1022,78 @@ impl Host {
         self.forget_session(&device_id, &session);
     }
 
-    fn forget_session(&self, device_id: &str, session: &Arc<ConcurrentSession>) {
+    fn forget_session(&self, device_id: &str, session: &Session) {
         let mut live = self
             .live
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(sessions) = live.get_mut(device_id) {
-            sessions.retain(|weak| {
-                weak.upgrade()
-                    .is_some_and(|other| !Arc::ptr_eq(&other, session))
-            });
+            sessions.retain(|weak| weak.upgrade().is_some_and(|other| !other.is(session)));
             if sessions.is_empty() {
                 live.remove(device_id);
             }
         }
     }
+}
+
+/// Take streams off `queue` for as long as the host lives, and run each on a
+/// task the host can drain.
+fn drain<F, Fut>(
+    host: &Arc<Host>,
+    state: &AppState,
+    queue: InboundQueue,
+    run: F,
+) -> tokio::task::JoinHandle<()>
+where
+    F: Fn(Arc<Host>, AppState, Box<dyn PathStream>, HalfOpenGuard) -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = ()> + Send + 'static,
+{
+    let host = Arc::downgrade(host);
+    let state = state.clone();
+    tokio::spawn(async move {
+        loop {
+            let (stream, guard) = match recv_routed(&queue, QUEUE_WAIT).await {
+                Ok(Some(next)) => next,
+                Ok(None) => break,
+                Err(()) => continue,
+            };
+            let Some(host) = host.upgrade() else { break };
+            let work = run(Arc::clone(&host), state.clone(), stream, guard);
+            host.track(work);
+        }
+    })
+}
+
+/// The hints the relay route adds to the signed pairing URI and the route set:
+/// the hub's stable `iroh://` endpoint, which phones that predate Wire v2 pair
+/// and reconnect through, and `iroh://v2` on the same home relay, which tells
+/// a phone that speaks Wire v2 the hub serves it and where its per-phone
+/// endpoints sit.
+fn iroh_hints(relay_endpoint: &str) -> Vec<String> {
+    let mut hints = vec![relay_endpoint.to_string()];
+    let relays: Vec<&str> = relay_endpoint
+        .split_once('?')
+        .map(|(_, query)| query)
+        .unwrap_or_default()
+        .split('&')
+        .filter_map(|pair| pair.strip_prefix("relay="))
+        .filter(|relay| !relay.is_empty())
+        .collect();
+    if !relays.is_empty() {
+        let query: Vec<String> = relays
+            .iter()
+            .map(|relay| format!("relay={relay}"))
+            .collect();
+        hints.push(format!("iroh://v2?{}", query.join("&")));
+    }
+    hints
+}
+
+/// The options a phone's `iroh://v2` listener binds with: Tendril's per-phone
+/// settings, with no Pkarr and no direct addresses in the hint, and port
+/// mapping as the relay listener has it.
+fn v2_listener_options(relay: P2pRelayMode) -> P2pOptions {
+    P2pOptions::for_v2_listener(relay).with_port_mapping(relay_options().port_mapping)
 }
 
 /// The options of the hub's relay listener: the public relays, and nothing
@@ -870,7 +1205,7 @@ fn core_error(err: &tendril_core::error::CoreError) -> Error {
 
 /// Send a close frame, for at most [`CLOSE_WAIT`], then shut the session: a
 /// phone that stopped reading cannot hold the hub.
-async fn close(session: &ConcurrentSession, code: u16, reason: &str) {
+async fn close(session: &Session, code: u16, reason: &str) {
     let _ = tokio::time::timeout(CLOSE_WAIT, session.send_close(code, reason)).await;
     session.shutdown();
 }
@@ -943,6 +1278,61 @@ mod tests {
         let options = relay_options();
         assert!(!options.publish_pkarr, "the hub's address is not published");
         assert!(!options.resolve_pkarr, "the hub looks nothing up");
+    }
+
+    #[test]
+    fn the_v2_hint_follows_the_home_relay_of_the_stable_one() {
+        let stable = "iroh://abc?relay=https://relay.example/";
+        assert_eq!(
+            iroh_hints(stable),
+            vec![
+                stable.to_string(),
+                "iroh://v2?relay=https://relay.example/".to_string()
+            ]
+        );
+        assert_eq!(
+            iroh_hints("iroh://abc"),
+            vec!["iroh://abc".to_string()],
+            "no relay, no v2 hint"
+        );
+    }
+
+    #[test]
+    fn the_v2_listeners_publish_nothing_and_map_ports_as_the_relay_listener_does() {
+        let options = v2_listener_options(P2pRelayMode::N0Public);
+        assert!(!options.publish_pkarr && !options.resolve_pkarr);
+        assert!(!options.advertise_direct_addrs);
+        assert_eq!(options.port_mapping, relay_options().port_mapping);
+    }
+
+    #[test]
+    fn the_signed_uri_carries_each_iroh_hint_once_and_keeps_the_direct_one() {
+        let identity = EndpointIdentity::generate().expect("identity");
+        let access = RosterAccess::memory(tendril_core::roster::Roster::new());
+        let mut served = vec!["direct:192.168.1.5:47319".to_string()];
+        served.extend(iroh_hints("iroh://abc?relay=https://relay.example/"));
+        let announcer = RouteAnnouncer::new(
+            identity,
+            access,
+            AdvertiseInputs {
+                mode: AdvertiseMode::Auto,
+                served_endpoints: served,
+                listeners: Vec::new(),
+                advertised_endpoints: Vec::new(),
+            },
+            AddressSource::platform_default(),
+        );
+        announcer.publish(unix_ms()).expect("publish");
+        let manager = StdMutex::new(PairingManager::new(PairingConfig::default()));
+        let issued = announcer
+            .issue_pairing_uri(&manager, "hub", IssueOptions::default(), unix_ms())
+            .expect("a pairing URI");
+        let hints = issued.parsed.endpoints;
+        let count = |prefix: &str| hints.iter().filter(|h| h.starts_with(prefix)).count();
+        assert_eq!(count("iroh://v2"), 1, "{hints:?}");
+        assert_eq!(count("iroh://abc"), 1, "{hints:?}");
+        assert_eq!(count("direct:"), 1, "{hints:?}");
+        assert!(hints.len() <= 6, "{hints:?}");
     }
 
     #[test]

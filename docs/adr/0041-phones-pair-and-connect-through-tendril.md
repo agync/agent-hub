@@ -55,12 +55,22 @@ added; and `HUB_PHONES_RELAY=off` keeps phones to the LAN and a tailnet. Add a
 phone says so in one line. If the relay cannot be reached, the host still
 serves phones directly.
 
+The relay route is two hints in the signed URI and the route set: the hub's
+stable `iroh://<id>?relay=<home>`, which phones that speak only Wire v1 pair and
+reconnect through, and `iroh://v2?relay=<home>`, on the same home relay, which
+tells a phone that speaks Wire v2 the hub serves it. The second adds about 70
+bytes to the QR code, and a set holds at most six hints and two for each kind
+of route, so the two fill the relay share. A phone that predates Wire v2 reads
+the second as a node named `v2` and fails that one dial; it still tries the
+other routes.
+
 The hub does not publish its address to Pkarr, the public name service the
 relay operator runs, and does not resolve through it. Phones reach the hub by
 the routes in the signed URI and in the route set Tendril sends them, through
 dialers that never look a record up, so a record would only tell anyone who
 asks which relay the hub's node id lives on and refresh from the hub's address.
-The node id and the home relay do not change.
+The node id does not change, and the home
+relay is the one the relay listener chose at start.
 
 ### Pairing
 
@@ -86,6 +96,41 @@ instead of reading a refusal. A session whose row the hub cannot read is
 closed normally too: a failed read says nothing about the phone, and an
 unpaired close would make the app forget its pairing. Tendril keeps the refused key as revoked, so
 a refused phone pairs again only under a new identity.
+
+### Wire v2 beside Wire v1
+
+The host serves Tendril's Wire v2 and Wire v1 side by side. Wire v2 hides the
+hub's host id and signing key from a scanner behind a password-authenticated
+handshake keyed by the pairing code, pads and jitters the session so its size
+and timing say less, derives a fresh phone-side identity for each dial, and
+seals a refusal under the session keys. The code is the same long three-group
+code, which the handshake relies on.
+
+A phone pairs on whichever wire its app speaks, with the same code and the
+same check string. The hub drains the Wire v2 pairing and session queues next
+to the Wire v1 ones, with one pairing manager, and one session type stands for
+both wires in the bridge, the live map and the close path. A refused or
+pending Wire v2 phone is told the same things a Wire v1 one is, sealed under
+the handshake, on the routes the hub serves for it: the direct listener, an
+overlay and, once it is confirmed, its `iroh://v2` listener.
+
+The devices table records the wire a phone paired on, and the devices list
+reports it as `wire` (1 or 2). A phone that pairs over Wire v2 holds Wire v2
+secrets and is never accepted over Wire v1 again, which Tendril enforces. A
+phone paired before Wire v2 stays on Wire v1 until it is unpaired and paired
+again. The hub adds no route that upgrades a phone in place, so it never mints
+a pairing code for a phone to claim over a session; a phone that pairs again
+over Wire v2 under the key Tendril holds as active stays active there, and the
+hub's row follows and records wire 2.
+
+Each active Wire v2 phone has an `iroh://v2` listener of its own on the public
+relay, whose identity changes every hour, so two endpoints run near the turn of
+the hour. The host brings them in step with Tendril's roster when it starts and
+after every confirm, refuse, unpair and Wire v2 pairing, and Tendril's own
+check stops a listener whose phone is no longer usable between those. They map
+ports on the router as the stable relay listener does, which is Tendril's
+default for a server, and publish nothing to Pkarr. A hub with no relay route
+runs none.
 
 ### One principal: the operator on a phone
 
@@ -213,6 +258,22 @@ until the Windows build of the p2p-iroh stack is verified.
   that comes back after the host stopped, or after the 30 days, still sees its
   connection fail and tells "unpaired" from "unreachable" by its own record
   and repeated failures.
+- A phone on Wire v2 does not fall back to Wire v1, on any route. Rolling the
+  hub back to a build without Wire v2 strands every phone that paired over it;
+  each pairs again.
+- A Wire v2 handshake carries a timestamp, and a phone whose clock differs from
+  the hub's by more than five minutes is answered as a decoy on every route,
+  the LAN included. The hub shows no reason; the phone's clock is the thing to
+  check.
+- A Wire v2 phone that is pending or refused has no `iroh://v2` listener, since
+  only confirmed phones do, and the linger after a refusal serves it on the
+  routes it does have. Away from home it is not told; it waits out its window.
+- A phone away from home that has Wire v2 reaches the hub only through its
+  `iroh://v2` route, since Wire v2 drops the stable route. If the relay is
+  down, it reaches the hub on the LAN or a tailnet only.
+- Until Wire v1 is dropped the stable node id stays known to anyone who holds a
+  pairing code, a route set or a Wire v1 phone, and the relay sees it. Dropping
+  Pkarr removes the public record, not that.
 - The path a phone connected over is Tendril's to report. The hub does not
   show it until Tendril exposes it.
 

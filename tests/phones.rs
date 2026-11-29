@@ -13,6 +13,7 @@ use std::time::Duration;
 use agent_hub::config::{PhoneRelay, Phones};
 use agent_hub::http::router;
 use agent_hub::phones::Slot;
+use agent_hub::phones::bridge::Session;
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::http::{get, json_body, post, problem_body, request};
@@ -27,10 +28,12 @@ use tendril_core::identity::EndpointIdentity;
 use tendril_core::pairing::{PairOutcome, PairingUri};
 use tendril_core::roster::{PeerState, Roster};
 use tendril_core::session::SessionCloseCode;
+use tendril_core::v2::V2PairOutcome;
 use tendril_runtime::providers::hints::{HintDialerConfig, HintDialers};
 use tendril_runtime::{
-    AttemptError, ConcurrentSession, ConnectOpts, ConnectResult, PairPolicyOptions, RosterAccess,
-    SessionDriver, SessionEvent, drive_pair_initiator_with_policy,
+    AttemptError, ConcurrentSession, ConnectOpts, ConnectResult, P2pBindAddrs, P2pOptions,
+    P2pRelayMode, PairPolicyOptions, RosterAccess, SessionDriver, SessionEvent, V2SessionDriver,
+    drive_pair_initiator_with_policy, drive_v2_pair_initiator_with_policy,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower::ServiceExt;
@@ -55,6 +58,15 @@ async fn hub_at(
     tag: &str,
     public_url: Option<&str>,
 ) -> (TestState, agent_hub::app::AppState, TempDir) {
+    hub_with(tag, public_url, PhoneRelay::Off).await
+}
+
+/// As [`hub_at`], offering the phone relay route as `relay` says.
+async fn hub_with(
+    tag: &str,
+    public_url: Option<&str>,
+    relay: PhoneRelay,
+) -> (TestState, agent_hub::app::AppState, TempDir) {
     assert_eq!(ADMIN_TOKEN, "token");
     let test = open_with(tag, |config| {
         config.public_url = public_url.map(str::to_string);
@@ -65,7 +77,7 @@ async fn hub_at(
     state.phones = Arc::new(Slot::new(Ok(Phones {
         enabled: true,
         listen: "127.0.0.1:0".parse().expect("address"),
-        relay: PhoneRelay::Off,
+        relay,
         wake_file: None,
         state_dir: tendril.path().join("tendril"),
     })));
@@ -199,6 +211,77 @@ impl Phone {
             .map(|connected| Arc::new(connected.session.into_concurrent()))
             .map_err(|err| err.to_string())
     }
+
+    /// As [`Phone::pair`], over Wire v2 with the same code.
+    async fn pair_v2(&mut self, pairing: &Value) -> String {
+        let uri = pairing["uri"].as_str().expect("uri");
+        let mut opts = PairPolicyOptions::new(
+            "Pixel 9",
+            "android",
+            pairing["code"].as_str().expect("code"),
+            dialers(),
+        );
+        opts.uri = Some(PairingUri::parse(uri).expect("a valid pairing URI"));
+        let result =
+            drive_v2_pair_initiator_with_policy(Arc::clone(&self.identity), &self.roster, opts)
+                .await
+                .expect("the phone pairs over Wire v2");
+        match result.drive.outcome {
+            V2PairOutcome::InitiatorPending {
+                host_id,
+                pairing_sas,
+                host_pin_verified,
+                ..
+            } => {
+                assert!(host_pin_verified, "the URI pins the hub");
+                self.host_id = Some(host_id);
+                pairing_sas
+            }
+            other => panic!("the hub did not take the Wire v2 claim: {other:?}"),
+        }
+    }
+
+    async fn try_connect_v2(&self) -> Result<ConnectResult<V2SessionDriver>, AttemptError> {
+        let host = self.host_id.as_deref().expect("paired");
+        V2SessionDriver::connect_with_policy_and_store(
+            Arc::clone(&self.identity),
+            host,
+            &self.roster,
+            ConnectOpts::new(dialers()),
+        )
+        .await
+    }
+
+    async fn connect_v2(&self) -> Result<Session, String> {
+        self.try_connect_v2()
+            .await
+            .map(|connected| Session::V2(Arc::new(connected.session.into_concurrent())))
+            .map_err(|err| err.to_string())
+    }
+
+    /// As [`Phone::refused_with`], over Wire v2.
+    async fn refused_with_v2(&self, kind: RefusalReason) {
+        let heard = match self.try_connect_v2().await {
+            Err(err) => err.error.refusal(),
+            Ok(connected) => {
+                let session = connected.session.into_concurrent();
+                let event = tokio::time::timeout(
+                    Duration::from_secs(10),
+                    session.next_event_locked_now(self.roster.roster()),
+                )
+                .await
+                .expect("the refusal arrives");
+                match event {
+                    Ok(Some(SessionEvent::Closed { code, .. })) => {
+                        RefusalReason::from_close_code(code)
+                    }
+                    Err(err) => err.refusal(),
+                    other => panic!("a refused phone got {other:?}"),
+                }
+            }
+        };
+        assert_eq!(heard, Some(kind));
+    }
 }
 
 /// The phone's HTTP/2 client over its session, as the contract spells it.
@@ -208,11 +291,12 @@ struct Client {
 }
 
 impl Client {
-    async fn over(session: Arc<ConcurrentSession>, roster: Arc<Mutex<Roster>>) -> Self {
+    async fn over(session: impl Into<Session>, roster: Arc<Mutex<Roster>>) -> Self {
+        let session = session.into();
         let (phone_side, pump_side) = tokio::io::duplex(64 * 1024);
         let (mut from_client, mut to_client) = tokio::io::split(pump_side);
         let (closed_tx, closed) = tokio::sync::watch::channel(None);
-        let reader = Arc::clone(&session);
+        let reader = session.clone();
         tokio::spawn(async move {
             loop {
                 match reader.next_event_locked_now(&roster).await {
@@ -234,7 +318,7 @@ impl Client {
             }
             let _ = to_client.shutdown().await;
         });
-        let writer = Arc::clone(&session);
+        let writer = session.clone();
         tokio::spawn(async move {
             let mut buf = vec![0u8; 16 * 1024];
             while let Ok(read) = from_client.read(&mut buf).await {
@@ -388,6 +472,10 @@ async fn a_phone_pairs_is_confirmed_reaches_the_api_and_is_unpaired() {
         "both sides show one check string"
     );
     assert_eq!(pending["name"], "Pixel 9");
+    assert_eq!(
+        pending["wire"], 1,
+        "a phone that pairs over Wire v1 is on wire 1"
+    );
 
     // Pending: Tendril refuses the handshake with an authenticated close, so
     // no session reaches the hub.
@@ -563,6 +651,7 @@ async fn a_session_racing_the_confirm_is_not_closed_as_unpaired() {
         row["name"].as_str().expect("name"),
         row["kind"].as_str().expect("kind"),
         &sas,
+        1,
     )
     .await
     .expect("put the row back to pending");
@@ -1182,7 +1271,7 @@ async fn a_clock_stepped_back_after_the_confirm_still_checks_in_once() {
     use agent_hub::store::devices;
     let test = open("phones-clock").await;
     let id = "dev_00000000000000aa";
-    devices::record_pending(&test.db, id, "Pixel 9", "android", "aaaa bbbb")
+    devices::record_pending(&test.db, id, "Pixel 9", "android", "aaaa bbbb", 1)
         .await
         .expect("pending");
     devices::activate(&test.db, id).await.expect("confirmed");
@@ -1692,5 +1781,235 @@ async fn every_code_is_the_long_kind() {
         assert_eq!(groups[0], "TND");
         assert!(groups[1..].iter().all(|group| group.len() == 4), "{code}");
     }
+    state.phones.shutdown().await;
+}
+
+/// Confirm a pending phone as the operator does.
+async fn confirm(state: &agent_hub::app::AppState, id: &str, check_string: &str) {
+    let confirmed = call(
+        state,
+        request(
+            "POST",
+            &format!("/api/v1/devices/{id}/confirm"),
+            Some(BEARER),
+            Some(json!({ "check_string": check_string })),
+        ),
+    )
+    .await;
+    assert_eq!(confirmed.status(), StatusCode::OK);
+}
+
+/// The routes a phone holds for its hub.
+fn held_routes(phone: &Phone) -> Vec<String> {
+    let roster = phone.roster.roster().lock().expect("phone roster");
+    roster
+        .get(phone.host_id.as_deref().expect("paired"))
+        .expect("the hub is in the phone's roster")
+        .routes
+        .iter()
+        .map(|route| route.hint.clone())
+        .collect()
+}
+
+/// A phone pairs over Wire v2 with the code the operator issued, and waits
+/// pending, held at Wire v2 on both sides.
+#[tokio::test]
+async fn a_phone_pairs_over_wire_v2_and_waits_pending() {
+    let (_test, state, _tendril) = hub("phones-v2-pair").await;
+    let pairing = issue(&state).await;
+    let mut phone = Phone::new(0x61);
+    let sas = phone.pair_v2(&pairing).await;
+    let id = phone.identity.device_id();
+
+    let row = paired(&state, &id).await;
+    assert_eq!(row["state"], "pending");
+    assert_eq!(row["check_string"], sas, "both sides show one check string");
+    assert_eq!(row["wire"], 2, "the devices list says which wire it is on");
+    let floor = phone
+        .roster
+        .roster()
+        .lock()
+        .expect("phone roster")
+        .get(phone.host_id.as_deref().expect("paired"))
+        .expect("the hub is in the phone's roster")
+        .min_wire_version;
+    assert_eq!(floor, 2, "the phone will not fall back to Wire v1");
+    state.phones.shutdown().await;
+}
+
+/// Once confirmed, a Wire v2 phone reaches the API as the operator does, and a
+/// Wire v1 connect with its key no longer works.
+#[tokio::test]
+async fn a_confirmed_v2_phone_reaches_the_api() {
+    let (_test, state, _tendril) = hub("phones-v2-api").await;
+    let pairing = issue(&state).await;
+    let mut phone = Phone::new(0x62);
+    let sas = phone.pair_v2(&pairing).await;
+    let id = phone.identity.device_id();
+    paired(&state, &id).await;
+    confirm(&state, &id, &sas).await;
+
+    let session = phone
+        .connect_v2()
+        .await
+        .expect("a confirmed phone connects");
+    let mut client = Client::over(session, Arc::clone(phone.roster.roster())).await;
+    let (status, me) = client.call("GET", "/api/v1/devices/me", None).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
+    assert_eq!(me["device_id"], id);
+    assert_eq!(me["state"], "active");
+    let (status, _) = client.call("GET", "/api/v1/home", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, problem) = client.call("GET", "/api/v1/devices", Some(BEARER)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(problem["details"]["reason"], "operator_only");
+
+    let listed = device(&state, &id).await.expect("listed");
+    assert_eq!(listed["state"], "active");
+    assert_eq!(listed["wire"], 2);
+    assert!(
+        phone.try_connect().await.is_err(),
+        "a phone on Wire v2 does not connect over Wire v1"
+    );
+    state.phones.shutdown().await;
+}
+
+/// A Wire v2 phone is told the same things a Wire v1 one is: pending while it
+/// waits, revoked once the operator refuses it.
+#[tokio::test]
+async fn a_pending_v2_phone_hears_pending_and_a_refused_one_hears_revoked() {
+    let (_test, state, _tendril) = hub("phones-v2-refusals").await;
+    let mut waiting = Phone::new(0x63);
+    waiting.pair_v2(&issue(&state).await).await;
+    let waiting_id = waiting.identity.device_id();
+    assert_eq!(paired(&state, &waiting_id).await["state"], "pending");
+    waiting.refused_with_v2(RefusalReason::Pending).await;
+
+    let mut refused = Phone::new(0x64);
+    refused.pair_v2(&issue(&state).await).await;
+    let refused_id = refused.identity.device_id();
+    paired(&state, &refused_id).await;
+    operator_posts(&state, "POST", &refused_id, "/refuse").await;
+    assert!(device(&state, &refused_id).await.is_none());
+    refused.refused_with_v2(RefusalReason::Revoked).await;
+    state.phones.shutdown().await;
+}
+
+/// Unpairing a Wire v2 phone closes its session with Tendril's revoked code and
+/// stops its `iroh://v2` listener. The listener binds with no relay, on
+/// loopback, so the test reaches no network.
+#[tokio::test]
+async fn unpairing_a_v2_phone_closes_its_session_and_its_listener() {
+    let (_test, state, _tendril) = hub("phones-v2-unpair").await;
+    state.phones.use_v2_listener_options(
+        P2pOptions::for_v2_listener(P2pRelayMode::Disabled)
+            .with_port_mapping(false)
+            .with_bind_addrs(P2pBindAddrs::Only {
+                v4: Some(std::net::SocketAddrV4::new(
+                    std::net::Ipv4Addr::LOCALHOST,
+                    0,
+                )),
+                v6: None,
+            }),
+    );
+    let pairing = issue(&state).await;
+    let mut phone = Phone::new(0x65);
+    let sas = phone.pair_v2(&pairing).await;
+    let id = phone.identity.device_id();
+    paired(&state, &id).await;
+    let host = state.phones.running().expect("the host is running");
+    assert_eq!(
+        host.v2_listener_count(),
+        0,
+        "a pending phone has no listener"
+    );
+
+    confirm(&state, &id, &sas).await;
+    assert_eq!(host.v2_listener_count(), 1, "a confirmed phone has one");
+    let session = phone
+        .connect_v2()
+        .await
+        .expect("a confirmed phone connects");
+    let mut client = Client::over(session, Arc::clone(phone.roster.roster())).await;
+    let (status, _) = client.call("GET", "/api/v1/devices/me", None).await;
+    assert_eq!(status, StatusCode::OK);
+
+    operator_posts(&state, "DELETE", &id, "").await;
+    assert_eq!(client.closed_with().await, SessionCloseCode::REVOKED);
+    assert_eq!(host.v2_listener_count(), 0, "an unpaired phone has none");
+    phone.refused_with_v2(RefusalReason::Revoked).await;
+    state.phones.shutdown().await;
+}
+
+/// The hub offers Tendril's public relay: the signed URI and the route set a
+/// phone receives carry the stable `iroh://` hint and one `iroh://v2` hint, and
+/// keep the direct one, within the six a set may hold.
+#[tokio::test]
+#[ignore = "binds the public relay route, which needs the network"]
+async fn the_pairing_uri_and_route_set_carry_both_iroh_routes() {
+    let (_test, state, _tendril) = hub_with("phones-v2-hints", None, PhoneRelay::N0).await;
+    let pairing = issue(&state).await;
+    let uri = PairingUri::parse(pairing["uri"].as_str().expect("uri")).expect("a pairing URI");
+    let kinds = |hints: &[String]| {
+        let v2 = hints.iter().filter(|h| h.starts_with("iroh://v2")).count();
+        let v1 = hints
+            .iter()
+            .filter(|h| h.starts_with("iroh://") && !h.starts_with("iroh://v2"))
+            .count();
+        let direct = hints.iter().filter(|h| h.starts_with("direct:")).count();
+        (v1, v2, direct)
+    };
+    let (v1, v2, direct) = kinds(&uri.endpoints);
+    assert_eq!((v1, v2), (1, 1), "{:?}", uri.endpoints);
+    assert!(direct >= 1, "the direct hint is kept: {:?}", uri.endpoints);
+    assert!(uri.endpoints.len() <= 6, "{:?}", uri.endpoints);
+
+    let mut phone = Phone::new(0x66);
+    let sas = phone.pair(&pairing).await;
+    let id = phone.identity.device_id();
+    paired(&state, &id).await;
+    confirm(&state, &id, &sas).await;
+    let session = phone.connect().await.expect("a confirmed phone connects");
+    let mut client = Client::over(session, Arc::clone(phone.roster.roster())).await;
+    let (status, _) = client.call("GET", "/api/v1/devices/me", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let (v1, v2, direct) = kinds(&held_routes(&phone));
+    assert_eq!((v1, v2), (1, 1), "{:?}", held_routes(&phone));
+    assert!(direct >= 1, "{:?}", held_routes(&phone));
+    state.phones.shutdown().await;
+}
+
+/// A phone that speaks only Wire v1 still pairs and connects, now that the
+/// route set it holds names an `iroh://v2` route it cannot use.
+#[tokio::test]
+#[ignore = "binds the public relay route, which needs the network"]
+async fn a_v1_phone_still_connects_with_the_v2_route_in_its_set() {
+    let (_test, state, _tendril) = hub_with("phones-v1-with-v2-hint", None, PhoneRelay::N0).await;
+    let pairing = issue(&state).await;
+    let mut phone = Phone::new(0x67);
+    let sas = phone.pair(&pairing).await;
+    let id = phone.identity.device_id();
+    paired(&state, &id).await;
+    confirm(&state, &id, &sas).await;
+    let first = phone.connect().await.expect("a confirmed phone connects");
+    let mut client = Client::over(first, Arc::clone(phone.roster.roster())).await;
+    let (status, _) = client.call("GET", "/api/v1/devices/me", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        held_routes(&phone)
+            .iter()
+            .any(|h| h.starts_with("iroh://v2")),
+        "the set holds the v2 route: {:?}",
+        held_routes(&phone)
+    );
+    drop(client);
+
+    let again = phone
+        .connect()
+        .await
+        .expect("it connects again with the set it holds");
+    let mut client = Client::over(again, Arc::clone(phone.roster.roster())).await;
+    let (status, me) = client.call("GET", "/api/v1/devices/me", None).await;
+    assert_eq!(status, StatusCode::OK, "{me}");
     state.phones.shutdown().await;
 }

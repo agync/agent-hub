@@ -194,6 +194,11 @@ pub const MIGRATIONS: &[Migration] = &[
         ddl: V32,
         data: None,
     },
+    Migration {
+        version: 33,
+        ddl: V33,
+        data: None,
+    },
 ];
 
 /// The highest migration version this binary knows how to produce.
@@ -1093,4 +1098,14 @@ CREATE TABLE follow_up_deliveries(
 const V32: &str = r#"
 ALTER TABLE events ADD COLUMN parent_id TEXT;
 CREATE INDEX IF NOT EXISTS events_parent ON events(parent_id);
+"#;
+
+/// Version 33: the wire each phone paired on.
+///
+/// A phone paired before Wire v2 is on wire 1, which is what every existing
+/// row is. A phone that pairs over Wire v2 is on wire 2 and never connects
+/// over wire 1 again, so the operator can tell which phones still hold the
+/// older pairing.
+const V33: &str = r#"
+ALTER TABLE devices ADD COLUMN wire INTEGER NOT NULL DEFAULT 1;
 "#;
