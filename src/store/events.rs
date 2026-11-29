@@ -498,6 +498,23 @@ async fn append_in_tx_capped(
         None => None,
     };
 
+    // An agent's message on an ask family is held to a run. What the human
+    // writes is never refused, and an answer or a follow-up is not refused
+    // either: it settles an ask rather than talking on it.
+    let owners = writer.author.kind() == crate::author::AuthorKind::Human
+        && writer.origin.as_column().is_none();
+    let settles = event.kind == "answer" || event.kind == "follow_up";
+    if !owners && !settles {
+        let family = match (&parent_id, &event.thread_id) {
+            (Some(root), _) => Some(root.clone()),
+            (None, Some(thread)) => family_of(tx, &event.project_id, thread).await?,
+            (None, None) => None,
+        };
+        if let Some(root) = family {
+            enforce_agent_run(tx, &root).await?;
+        }
+    }
+
     // Checked before any row is written, so a refused write leaves nothing
     // behind and the count and the insert share one transaction.
     if needs_action && let Some(caps) = caps {
@@ -594,6 +611,7 @@ async fn append_in_tx_capped(
 pub(crate) struct AskLink {
     pub kind: String,
     pub project_id: String,
+    pub summary: String,
     /// The first ask of the family, when this one is a linked ask.
     pub parent_id: Option<String>,
     /// The thread the event sits on: its own id for a question.
@@ -609,7 +627,7 @@ impl AskLink {
 pub(crate) async fn ask_link(conn: &Connection, id: &str) -> Result<Option<AskLink>> {
     let mut rows = conn
         .query(
-            "SELECT kind, project_id, parent_id, thread_id FROM events WHERE id = ?1",
+            "SELECT kind, project_id, summary, parent_id, thread_id FROM events WHERE id = ?1",
             vec![Value::Text(id.to_string())],
         )
         .await
@@ -618,8 +636,9 @@ pub(crate) async fn ask_link(conn: &Connection, id: &str) -> Result<Option<AskLi
         Some(row) => Ok(Some(AskLink {
             kind: required_text(&row, 0)?,
             project_id: required_text(&row, 1)?,
-            parent_id: text_at(&row, 2)?,
-            thread_id: text_at(&row, 3)?,
+            summary: required_text(&row, 2)?,
+            parent_id: text_at(&row, 3)?,
+            thread_id: text_at(&row, 4)?,
         })),
         None => Ok(None),
     }
@@ -672,6 +691,78 @@ async fn resolve_parent(conn: &Connection, event: &NewEvent, parent: &str) -> Re
         )));
     }
     first_ask(conn, parent, link).await
+}
+
+/// The first ask of the family `thread` belongs to, when `thread` is a
+/// question or an approval in the project.
+async fn family_of(conn: &Connection, project_id: &str, thread: &str) -> Result<Option<String>> {
+    match ask_link(conn, thread).await? {
+        Some(link) if link.project_id == project_id && link.is_ask() => {
+            Ok(Some(first_ask(conn, thread, link).await?))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The ids of an ask family as a compound select over `?1`, the first ask:
+/// the ask, its linked asks, and every event on either's thread, including
+/// the decision on an approval that sits inside the first ask's thread. Each
+/// arm is one indexed read.
+pub(crate) fn family_select(columns: &str) -> String {
+    format!(
+        "SELECT {columns} FROM events e WHERE e.id = ?1
+         UNION SELECT {columns} FROM events e WHERE e.parent_id = ?1
+         UNION SELECT {columns} FROM events e WHERE e.thread_id = ?1
+         UNION SELECT {columns} FROM events e JOIN events l ON e.thread_id = l.id
+               WHERE l.parent_id = ?1
+         UNION SELECT {columns} FROM events e JOIN events l ON e.thread_id = l.id
+               WHERE l.thread_id = ?1 AND l.id <> ?1"
+    )
+}
+
+/// Refuse an agent's message on the family of `root` when the newest
+/// [`limits::AGENT_RUN_MAX`] messages there are all agents'.
+///
+/// Anything the human wrote ends a run: an answer, a decision or a
+/// follow-up. An answer from another agent is not the owner's word and counts
+/// as an agent message. What the hub recorded at a deadline is neither, and
+/// is passed over. Runs inside the writer's immediate
+/// transaction, as the inbox caps do, so two writers cannot both take the
+/// last place.
+async fn enforce_agent_run(conn: &Connection, root: &str) -> Result<()> {
+    let sql = format!(
+        "{} ORDER BY 1 DESC",
+        family_select("e.id, e.author_kind, e.origin")
+    );
+    let mut rows = conn
+        .query(&sql, vec![Value::Text(root.to_string())])
+        .await
+        .map_err(engine)?;
+    let mut run = 0;
+    while let Some(row) = rows.next().await.map_err(engine)? {
+        if text_at(&row, 2)?.is_some() {
+            continue;
+        }
+        if text_at(&row, 1)?.as_deref() == Some("human") {
+            break;
+        }
+        run += 1;
+        if run == limits::AGENT_RUN_MAX {
+            break;
+        }
+    }
+    drop(rows);
+    if run < limits::AGENT_RUN_MAX {
+        return Ok(());
+    }
+    let ask = ask_link(conn, root)
+        .await?
+        .map(|link| format!("\"{}\"", link.summary))
+        .unwrap_or_else(|| "an earlier ask".to_string());
+    Err(Error::RateLimited(format!(
+        "{run} agent messages in a row on {ask}; wait for the owner to write, \
+         or post on the feed without thread_id or parent_id"
+    )))
 }
 
 /// How far the human has read one project's feed.
