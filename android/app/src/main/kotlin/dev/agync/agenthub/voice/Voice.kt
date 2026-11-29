@@ -78,6 +78,9 @@ interface WalkHost {
 
   fun answer(ask: Ask, option: AnswerOption)
 
+  /** A pile answered with one choice, from a tap on its Send. */
+  fun answerPile(asks: List<Ask>, label: String)
+
   fun decide(ask: Ask, approve: Boolean, note: String?)
 
   fun later(ask: Ask)
@@ -162,6 +165,7 @@ class WalkController(
       WalkEffect.StopListening -> listener?.stop()
       WalkEffect.CancelListening -> stopListening()
       is WalkEffect.Answer -> host.answer(e.ask, e.option)
+      is WalkEffect.AnswerPile -> host.answerPile(e.asks, e.label)
       is WalkEffect.Decide -> host.decide(e.ask, e.approve, e.note)
       is WalkEffect.Later -> host.later(e.ask)
       is WalkEffect.Skip -> host.skip(e.ask)

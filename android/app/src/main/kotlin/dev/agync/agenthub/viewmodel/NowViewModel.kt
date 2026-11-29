@@ -8,6 +8,7 @@ import dev.agync.agenthub.data.SendResult
 import dev.agync.agenthub.data.SeenMark
 import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.Ask
+import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.DigestBuilder
 import dev.agync.agenthub.model.DigestHold
 import dev.agync.agenthub.model.DigestView
@@ -163,7 +164,7 @@ class NowViewModel(
         snoozes = state.snoozes,
         steady = arranged.view,
         offer = FocusRun.offer(arranged.view),
-        run = focus?.let { RunView.of(it, arranged.view, state.held, waitingIds(state)) },
+        run = focus?.let { RunView.of(it, arranged.view, state.held, waitingIds(state), now) },
         digest = digest.view,
         digestNow = DigestBuilder.arrange(null, state).view,
       )
@@ -184,16 +185,22 @@ class NowViewModel(
   init {
     viewModelScope.launch { repo.holds.collect { h -> _events.tryEmit(NowEvent.Held(h.decision.askId, "Sent to ${h.decision.agent}: ${h.label}")) } }
     viewModelScope.launch {
+      // The sentences of a pile's answers that met one result, so one message names them all and none is lost to the next.
+      val together = HashMap<String, MutableList<String>>()
       repo.released.collect { r ->
         val decision = r.decision.kind != dev.agync.agenthub.data.DecisionKind.Answer
-        val what = if (decision) "decision" else "answer"
+        val named = r.group?.let { g -> together.getOrPut("$g|${r.result::class}") { mutableListOf() }.also { it += "“${r.decision.sentence}”" } }
+        val many = named != null && named.size > 1
+        // One answer of a pile that did not go says which, since the others went.
+        val what = if (named != null) "answer to ${named.last()}" else if (decision) "decision" else "answer"
+        val list = named?.joinToString(", ").orEmpty()
         val event =
           when (r.result) {
             SendResult.Sent -> null
-            SendResult.Queued -> NowEvent.Queued("Your $what waits on this phone")
-            is SendResult.Refused -> NowEvent.Refused("Your $what was not sent")
-            is SendResult.Rejected -> NowEvent.Refused("The hub did not accept your $what")
-            SendResult.Failed -> NowEvent.Refused("The hub could not take your $what. Try again.")
+            SendResult.Queued -> NowEvent.Queued(if (many) "${named.size} of your answers wait on this phone" else "Your $what waits on this phone")
+            is SendResult.Refused -> NowEvent.Refused(if (many) "${named.size} answers were not sent: $list" else "Your $what was not sent")
+            is SendResult.Rejected -> NowEvent.Refused(if (many) "The hub did not accept ${named.size} answers: $list" else "The hub did not accept your $what")
+            SendResult.Failed -> NowEvent.Refused(if (many) "The hub could not take ${named.size} answers: $list. Try again." else "The hub could not take your $what. Try again.")
             SendResult.NotAllowed -> NowEvent.Refused("Approve this one from the web app. The hub does not let a phone do it.")
           }
         if (event != null) {
@@ -288,8 +295,12 @@ class NowViewModel(
   /** Holds an approval's decision as [answer] holds an answer. */
   fun decide(ask: Ask, approve: Boolean, note: String? = null): Boolean = repo.holdDecision(ask, approve, note?.trim()?.takeIf { it.isNotEmpty() })
 
-  /** Undo: takes back an answer still held on this phone. In a run, its ask comes back on screen. */
-  fun undo(askId: String): Boolean = repo.undoHold(askId).also { taken -> if (taken) run.update { it?.undo(askId) } }
+  /** Undo: takes back an answer still held on this phone, and the whole pile it was held with. In a run, the asks come back on screen. */
+  fun undo(askId: String): Boolean {
+    val taken = repo.undoHeld(askId)
+    if (taken.isNotEmpty()) run.update { it?.undo(taken) }
+    return taken.isNotEmpty()
+  }
 
   /** Starts a run from the offer: the quick ones, or every ask it can take. */
   fun startRun(quick: Boolean) {
@@ -310,7 +321,7 @@ class NowViewModel(
   /** Walk mode's "undo": takes back the newest answer of the run still held on the phone. */
   fun undoLatest(): Boolean {
     val inRun = run.value?.asks?.mapTo(HashSet()) { it.id } ?: return false
-    val newest = repo.state.value.held.values.filter { it.decision.askId in inRun }.maxByOrNull { it.untilEpochMilli } ?: return false
+    val newest = RunView.newestHeld(repo.state.value.held, inRun) ?: return false
     return undo(newest.decision.askId)
   }
 
@@ -321,6 +332,20 @@ class NowViewModel(
 
   fun runAnswer(ask: Ask, text: String) {
     if (answer(ask, text)) run.update { it?.answered(ask.id, AnswerOptions.of(listOf(text)).first().label, waiting()) }
+  }
+
+  /**
+   * Answers the asks of a pile with one choice, [label], each with its own text for it. Only questions of the run
+   * go: an approval is never answered this way. One hold covers them all. False, with nothing held, when any of them
+   * cannot take it.
+   */
+  fun runAnswerPile(asks: List<Ask>, label: String): Boolean {
+    val inRun = run.value?.asks?.mapTo(HashSet()) { it.id } ?: return false
+    if (asks.isEmpty() || asks.any { it.kind != AskKind.Question || it.id !in inRun }) return false
+    val answers = asks.map { ask -> ask to (AnswerOptions.of(ask.answers).firstOrNull { it.label == label }?.value ?: return false) }
+    if (!repo.holdAnswers(answers, label)) return false
+    run.update { it?.answeredTogether(asks.map { a -> a.id }, label, waiting()) }
+    return true
   }
 
   fun runDecide(ask: Ask, approve: Boolean, note: String?) {

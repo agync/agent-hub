@@ -60,6 +60,9 @@ sealed interface WalkEffect {
 
   data class Answer(val ask: Ask, val option: AnswerOption) : WalkEffect
 
+  /** A pile answered with one choice, by a tap. Nothing a person says ever makes this effect. */
+  data class AnswerPile(val asks: List<Ask>, val label: String) : WalkEffect
+
   data class Decide(val ask: Ask, val approve: Boolean, val note: String?) : WalkEffect
 
   data class Later(val ask: Ask) : WalkEffect
@@ -204,8 +207,11 @@ class WalkMachine(
     return listOf(WalkEffect.StartRun)
   }
 
-  /** The run put [ask] on screen. An ask that does not read well aloud is read as its title and why, then handed back. */
-  fun shown(ask: Ask, confidential: Boolean, last: Boolean = false): List<WalkEffect> {
+  /**
+   * The run put [ask] on screen. An ask that does not read well aloud is read as its title and why, then handed back.
+   * [pile], when the ask is in one, adds a line saying the others can be answered with a tap on screen.
+   */
+  fun shown(ask: Ask, confidential: Boolean, last: Boolean = false, pile: Pile? = null): List<WalkEffect> {
     // Once walk mode has ended, an answer taken back from its end screen does not start it reading again.
     if (state.phase is WalkPhase.Empty || state.phase is WalkPhase.Ended) return emptyList()
     this.last = last
@@ -217,7 +223,7 @@ class WalkMachine(
       set(state.copy(handedBack = state.handedBack + (ask to reason), notice = "The last ask needs a screen: $reason. It waits on Now.", picked = null))
       return stop + (if (speakable()) listOf(WalkEffect.Speak(said, flush = false)) else emptyList()) + WalkEffect.Skip(ask)
     }
-    val phrases = Readout.phrases(ask, state.mode, confidential, zone, now())
+    val phrases = Readout.phrases(ask, state.mode, confidential, zone, now()) + listOfNotNull(pile?.takeIf { !confidential }?.let { Phrase(Readout.pile(it), offer = true) })
     val keep = handedBack
     handedBack = false
     set(
@@ -362,6 +368,19 @@ class WalkMachine(
     val ask = state.ask ?: return emptyList()
     set(state.copy(phase = WalkPhase.Reading(null), picked = null, notice = null))
     return listOf(WalkEffect.StopSpeaking, WalkEffect.CancelListening) + say(sentLine(Heard(Said.Choose(option)))) + WalkEffect.Answer(ask, option)
+  }
+
+  /**
+   * A tap on a pile's Send, with the [asks] left ticked. [ends] says the pile leaves the run nothing, so the mic is about to go off. This is the only way a pile goes: no word said, "send"
+   * included, answers more than the ask on screen.
+   */
+  fun pileTapped(asks: List<Ask>, label: String, ends: Boolean = last): List<WalkEffect> {
+    if (asks.isEmpty()) return emptyList()
+    set(state.copy(phase = WalkPhase.Reading(null), picked = null, notice = null))
+    val n = asks.size
+    val what = if (state.confidential) "" else ", $label"
+    val undo = if (ends) "Undo is on screen." else "Say undo to take ${if (n == 1) "it" else "them"} back."
+    return listOf(WalkEffect.StopSpeaking, WalkEffect.CancelListening) + say("Sent $n ${if (n == 1) "answer" else "answers"}$what. $undo") + WalkEffect.AnswerPile(asks, label)
   }
 
   fun tappedDecision(approve: Boolean, note: String? = null): List<WalkEffect> {

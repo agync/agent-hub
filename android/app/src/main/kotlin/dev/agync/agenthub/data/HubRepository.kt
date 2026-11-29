@@ -68,7 +68,7 @@ data class SeenMark(val project: String, val eventId: String, val at: Instant)
 data class SeenHold(val mark: SeenMark, val previous: Instant?, val previousMarkedAt: Instant?, val markedAt: Instant, val previousOwed: String? = null)
 
 /** A held answer that has left the phone, and what the hub made of it. */
-data class Released(val decision: QueuedDecision, val label: String, val result: SendResult)
+data class Released(val decision: QueuedDecision, val label: String, val result: SendResult, val group: String? = null)
 
 /**
  * One paired hub: its cache, what waits to be sent, this phone's snoozes, and the connection.
@@ -249,20 +249,53 @@ class HubRepository(
     return true
   }
 
-  /** Takes back a held answer before it leaves the phone. False when there is none, or it has already gone. */
-  fun undoHold(askId: String): Boolean {
+  /**
+   * Holds one answer to each ask of a pile, [label] being what the person chose, in a single window. They are held,
+   * sent and taken back together. False, with nothing held, when [answers] is empty or any of its asks is already held
+   * or on its way: no ask is answered twice from here.
+   */
+  fun holdAnswers(answers: List<Pair<Ask, String>>, label: String): Boolean {
+    if (answers.isEmpty()) return false
+    val at = clock.instant().toEpochMilli()
+    val group = "pile-$at-${answers.first().first.id}"
+    val held = answers.map { (ask, text) -> HeldDecision(decisionFor(ask, DecisionKind.Answer, text = text).copy(queuedAtEpochMilli = at), label, at + holdWindow.toMillis(), group) }
     synchronized(holdLock) {
-      if (askId !in _state.value.held) return false
-      _state.update { s -> s.copy(held = s.held - askId, sent = s.sent - askId) }
-      timers.remove(askId)?.cancel()
+      if (held.any { it.decision.askId in _state.value.held || it.decision.askId in inflight }) return false
+      _state.update { s -> s.copy(held = s.held + held.associateBy { it.decision.askId }, sent = s.sent + held.associate { it.decision.askId to Sent(label, it.decision.queuedAt) }) }
+      val timer =
+        scope.launch {
+          delay(holdWindow.toMillis())
+          releaseGroup(group)
+        }
+      held.forEach { timers[it.decision.askId] = timer }
     }
     persistHeld()
+    held.forEach { _holds.tryEmit(it) }
     return true
+  }
+
+  /** Takes back a held answer before it leaves the phone, and every answer held with it in a pile. False when there is none, or it has already gone. */
+  fun undoHold(askId: String): Boolean = undoHeld(askId).isNotEmpty()
+
+  /** As [undoHold], and says which asks came back: the ask itself, or every ask of its pile. Empty when there is nothing to take back. */
+  fun undoHeld(askId: String): List<String> {
+    val taken =
+      synchronized(holdLock) {
+        val h = _state.value.held[askId] ?: return emptyList()
+        val ids = if (h.group == null) listOf(askId) else _state.value.held.filterValues { it.group == h.group }.keys.toList()
+        _state.update { s -> s.copy(held = s.held - ids.toSet(), sent = s.sent - ids.toSet()) }
+        ids.forEach { timers.remove(it)?.cancel() }
+        ids
+      }
+    persistHeld()
+    return taken
   }
 
   /** Sends every held answer now, as when the app leaves the screen: an answer is never left waiting on a stopped app. */
   fun flushHeld() {
-    _state.value.held.keys.toList().forEach { release(it) }
+    val held = _state.value.held.values.toList()
+    held.mapNotNull { it.group }.toSet().forEach(::releaseGroup)
+    held.filter { it.group == null }.forEach { release(it.decision.askId) }
     _state.value.seenHeld.toList().forEach { (project, hold) -> releaseSeen(project, hold) }
   }
 
@@ -280,6 +313,22 @@ class HubRepository(
     scope.launch { deliverHeld(h) }
   }
 
+  /** Claims every answer still held in [group] in one step, so no undo can land between two of them. */
+  private fun releaseGroup(group: String) {
+    val claimed =
+      synchronized(holdLock) {
+        val members = _state.value.held.filterValues { it.group == group }
+        if (members.isEmpty()) return
+        _state.update { s -> s.copy(held = s.held - members.keys) }
+        members.forEach { (id, h) ->
+          timers.remove(id)?.cancel()
+          inflight[id] = h
+        }
+        members.values.toList()
+      }
+    claimed.forEach { h -> scope.launch { deliverHeld(h) } }
+  }
+
   /** Sends what was held. It stays in the store until the hub has answered, so a process that dies meanwhile sends it on its next start. */
   private suspend fun deliverHeld(h: HeldDecision) {
     val q = h.decision
@@ -287,7 +336,7 @@ class HubRepository(
     synchronized(holdLock) { inflight.remove(q.askId) }
     persistHeld()
     if (r != SendResult.Sent && r != SendResult.Queued) _state.update { s -> s.copy(sent = s.sent - q.askId) }
-    _released.tryEmit(Released(q, h.label, r))
+    _released.tryEmit(Released(q, h.label, r, h.group))
   }
 
   /**

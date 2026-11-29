@@ -29,6 +29,8 @@ data class FocusRun(
   val index: Int = 0,
   val outcomes: Map<String, RunOutcome> = emptyMap(),
   val done: Boolean = false,
+  /** The asks each pile answered together, so the done screen can count decisions as well as asks. */
+  val piled: List<Set<String>> = emptyList(),
 ) {
   /** Settles on the first ask from [index] that has no outcome and still waits. Past the last one the run is done. */
   fun settle(waiting: Set<String>): FocusRun {
@@ -50,15 +52,27 @@ data class FocusRun(
 
   fun skip(askId: String, waiting: Set<String>): FocusRun = moveOn(askId, RunOutcome.Skipped, waiting)
 
+  /**
+   * A pile answered with one choice. Each ask in it is answered, and the run settles on the first ask with nothing
+   * said, so an ask between two in the pile is not passed over.
+   */
+  fun answeredTogether(ids: Collection<String>, label: String, waiting: Set<String>): FocusRun {
+    val inRun = ids.filter { id -> asks.any { it.id == id } }
+    if (inRun.isEmpty()) return this
+    return copy(outcomes = outcomes + inRun.associateWith { RunOutcome.Answered(label) }, piled = piled + listOf(inRun.toSet()), done = false).settle(waiting)
+  }
+
   /** Undo on an answer: the ask comes back on screen with nothing sent. */
-  fun undo(askId: String): FocusRun {
-    val at = asks.indexOfFirst { it.id == askId }
-    if (at < 0) return this
-    return copy(outcomes = outcomes - askId, index = at, done = false)
+  fun undo(askId: String): FocusRun = undo(listOf(askId))
+
+  /** Undo on a pile: every ask in it comes back, and the first of them is on screen. */
+  fun undo(ids: Collection<String>): FocusRun {
+    val at = ids.map { id -> asks.indexOfFirst { it.id == id } }.filter { it >= 0 }.minOrNull() ?: return this
+    return copy(outcomes = outcomes - ids.toSet(), piled = piled.map { it - ids.toSet() }.filter { it.isNotEmpty() }, index = at, done = false)
   }
 
   /** Drops an answer the hub did not take, so the done screen does not claim it. */
-  fun forget(askId: String): FocusRun = copy(outcomes = outcomes - askId)
+  fun forget(askId: String): FocusRun = copy(outcomes = outcomes - askId, piled = piled.map { it - askId }.filter { it.isNotEmpty() })
 
   /** Ending early is one tap and lands on the done screen. */
   fun end(): FocusRun = copy(done = true)
@@ -100,8 +114,10 @@ data class FocusRun(
   }
 }
 
-/** The undo bar under a run: the last answer still held on the phone. */
-data class UndoBar(val askId: String, val message: String)
+/** The undo bar under a run: the last answer still held on the phone, or the pile held with it. */
+data class UndoBar(val askId: String, val message: String, val count: Int = 1) {
+  val actionLabel: String get() = if (count > 1) "Undo all" else "Undo"
+}
 
 /** The planned stop: what was answered, what can wait, and whether to keep going. */
 data class RunDone(
@@ -111,20 +127,34 @@ data class RunDone(
   val newAsks: Int,
   /** "Nothing left is due today.", or how many are. */
   val dueLine: String,
+  /** What the person decided: a pile answered together is one decision. */
+  val decisions: Int = answered.size,
 ) {
-  val headline: String get() = if (answered.isEmpty()) "Nothing answered. You can stop here." else "${answered.size} done. You can stop here."
+  val headline: String
+    get() =
+      when {
+        answered.isEmpty() -> "Nothing answered. You can stop here."
+        decisions < answered.size -> "${answered.size} done in $decisions ${if (decisions == 1) "decision" else "decisions"}. You can stop here."
+        else -> "${answered.size} done. You can stop here."
+      }
 }
 
-/** What the run screen shows: the ask on screen, or the done screen, and the undo bar when an answer is held. */
-data class RunView(val run: FocusRun, val current: Ask?, val position: String, val undo: UndoBar?, val done: RunDone?) {
+/**
+ * What the run screen shows: the ask on screen, or the done screen, and the undo bar when an answer is held. [pile] is
+ * the offer to answer the ask on screen together with others in the run, or null.
+ */
+data class RunView(val run: FocusRun, val current: Ask?, val position: String, val undo: UndoBar?, val done: RunDone?, val pile: Pile? = null) {
   companion object {
-    fun of(raw: FocusRun, steady: SteadyView, held: Map<String, HeldDecision>, waiting: Set<String>): RunView {
+    fun of(raw: FocusRun, steady: SteadyView, held: Map<String, HeldDecision>, waiting: Set<String>, now: Instant = Instant.now()): RunView {
       val run = raw.settle(waiting)
       val inRun = run.asks.mapTo(HashSet()) { it.id }
-      val undo =
-        held.values.filter { it.decision.askId in inRun }.maxByOrNull { it.untilEpochMilli }
-          ?.let { UndoBar(it.decision.askId, "Sent to ${it.decision.agent}: ${it.label}") }
-      if (!run.done) return RunView(run, run.asks[run.index], run.position(), undo, null)
+      val newest = newestHeld(held, inRun)
+      val undo = newest?.let { undoBar(it, held, inRun) }
+      if (!run.done) {
+        val current = run.asks[run.index]
+        val candidates = run.asks.filterIndexed { i, a -> i >= run.index && a.id !in run.outcomes && a.id in waiting }
+        return RunView(run, current, run.position(), undo, null, Piles.offer(current, candidates, now))
+      }
       val answered = run.asks.mapNotNull { a -> (run.outcomes[a.id] as? RunOutcome.Answered)?.let { a to it.label } }
       val left = steady.rows.filter { it.state is RowState.Open || it.state is RowState.Later }.map { it.ask }
       val due = steady.rows.count { it.state is RowState.Open && it.group == SteadyGroup.DueToday }
@@ -135,7 +165,22 @@ data class RunView(val run: FocusRun, val current: Ask?, val position: String, v
           due == 1 -> "1 left is due today."
           else -> "$due left are due today."
         }
-      return RunView(run, null, "Run done", undo, RunDone(answered, left, FocusRun.offer(steady), steady.fresh.size, dueLine))
+      val answeredIds = answered.mapTo(HashSet()) { it.first.id }
+      val piles = run.piled.map { g -> g.count { it in answeredIds } }.filter { it > 0 }
+      val decisions = answered.size - piles.sum() + piles.size
+      return RunView(run, null, "Run done", undo, RunDone(answered, left, FocusRun.offer(steady), steady.fresh.size, dueLine, decisions))
+    }
+
+    /** The answer the run held last: the latest to go, and of two that go together, the one held after. */
+    fun newestHeld(held: Map<String, HeldDecision>, inRun: Set<String>): HeldDecision? =
+      held.values.withIndex().filter { it.value.decision.askId in inRun }.maxWithOrNull(compareBy({ it.value.untilEpochMilli }, { it.index }))?.value
+
+    private fun undoBar(newest: HeldDecision, held: Map<String, HeldDecision>, inRun: Set<String>): UndoBar {
+      val d = newest.decision
+      val group = newest.group
+      val together = if (group == null) 1 else held.values.count { it.group == group && it.decision.askId in inRun }
+      if (together < 2) return UndoBar(d.askId, "Sent to ${d.agent}: ${newest.label}")
+      return UndoBar(d.askId, "Sent to ${d.agent}: $together answers, ${newest.label}", together)
     }
   }
 }

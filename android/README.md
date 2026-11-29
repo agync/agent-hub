@@ -38,6 +38,15 @@ logic is `model/SteadyList.kt` and is unit tested without a screen.
 screen, with the agent's pick ready to send from the dock, and a done screen that says you can stop.
 The run is `model/FocusRun.kt`.
 
+Inside a run, questions from one agent with the same project, session, options and recommended
+option are offered as a pile: "Answer N together" opens a sheet that lists every ask with a tick,
+and one choice is held for each tick. A pile is an offer only. Approvals never pile, a pile is at
+most five asks, and one with an ask due within the hour is not offered. `model/Piles.kt` decides
+what piles, and is unit tested without a screen. The answers of a pile are held, taken back and
+sent as a group by `HubRepository.holdAnswers` and `undoHeld`; each still goes to its own ask
+with its own idempotency key. In walk mode the offer is a line and a big button, and a pile is
+never sent by voice alone.
+
 Every answer and approval decision waits on the phone for `HubRepository.HOLD` (5 seconds) with an
 Undo, then sends. The hold lives in `HubRepository`, on a coroutine scope that outlives the screens
 and holds no wakelock. It is written to the phone's store as it starts, sent at once when the app

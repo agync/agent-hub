@@ -99,7 +99,8 @@ enum class SpeakerReads(val key: String, val label: String, val detail: String) 
 enum class ReadMode { Everything, Titles, Captions }
 
 /** A phrase read aloud and shown as a caption. [title] is the ask's own sentence, drawn larger. */
-data class Phrase(val text: String, val title: Boolean = false)
+/** One thing said aloud. [offer] marks the line that offers a pile: the screen shows that offer as a card, not as a caption. */
+data class Phrase(val text: String, val title: Boolean = false, val offer: Boolean = false)
 
 /** What walk mode reads for an ask, as phrases, and when an ask is handed back to the screen. */
 object Readout {
@@ -135,6 +136,14 @@ object Readout {
     }
     out += Phrase(options(ask))
     return out
+  }
+
+  /** The line that offers a pile: how many more share the answers, and that answering them together is a tap. */
+  fun pile(pile: Pile): String {
+    val more = pile.size - 1
+    val all = if (pile.size == 2) "both" else "all ${numbers.getOrElse(pile.size - 1) { pile.size.toString() }.lowercase()}"
+    val others = numbers.getOrElse(more - 1) { more.toString() }
+    return "$others more from ${spoken(pile.agent)} ${if (more == 1) "has" else "have"} the same answers. To answer $all together, tap Answer ${pile.size} together."
   }
 
   /** "One: main, recommended. Two: release 1.21 with backports." An approval says its two words. */

@@ -30,6 +30,8 @@ class WalkControllerTest {
 
     override fun answer(ask: Ask, option: AnswerOption) { calls += "answer ${option.label}" }
 
+    override fun answerPile(asks: List<Ask>, label: String) { calls += "pile ${asks.size} $label" }
+
     override fun decide(ask: Ask, approve: Boolean, note: String?) { calls += "decide $approve" }
 
     override fun later(ask: Ask) { calls += "later" }
@@ -76,6 +78,14 @@ class WalkControllerTest {
     kit.listener!!.say("send")
     assertEquals("answer main", host.calls.last())
     assertTrue(kit.said.toString(), "Sent, main. Say undo to take it back." in kit.said)
+  }
+
+  @Test fun `a tap on a pile reaches the run once, and the confirmation is spoken`() {
+    val (c, kit, host) = rig()
+    c.reading(kit)
+    c.on { pileTapped(listOf(ask, ask.copy(id = "Q2")), "main") }
+    assertEquals(listOf("pile 2 main"), host.calls.filter { it.startsWith("pile") })
+    assertTrue(kit.said.toString(), "Sent 2 answers, main. Say undo to take them back." in kit.said)
   }
 
   @Test fun `the mic is closed as soon as it has heard`() {

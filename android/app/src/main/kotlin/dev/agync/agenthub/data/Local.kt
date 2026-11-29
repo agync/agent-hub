@@ -67,9 +67,12 @@ data class QueuedDecision(
     }
 }
 
-/** An answer or decision held on this phone until [untilEpochMilli], then sent. [label] is what the person chose, as shown. */
+/**
+ * An answer or decision held on this phone until [untilEpochMilli], then sent. [label] is what the person chose, as
+ * shown. [group] is shared by the answers of one pile, which are held, sent and taken back together.
+ */
 @Serializable
-data class HeldDecision(val decision: QueuedDecision, val label: String, val untilEpochMilli: Long)
+data class HeldDecision(val decision: QueuedDecision, val label: String, val untilEpochMilli: Long, val group: String? = null)
 
 /** Device-local snoozes: per phone, never sent to the hub. */
 @Serializable

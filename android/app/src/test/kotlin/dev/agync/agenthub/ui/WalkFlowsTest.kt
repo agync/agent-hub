@@ -19,7 +19,10 @@ import dev.agync.agenthub.data.HubClient
 import dev.agync.agenthub.data.HubClientFactory
 import dev.agync.agenthub.data.MemoryStore
 import dev.agync.agenthub.data.SeededHub
+import dev.agync.agenthub.model.Ask
+import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.AskStatus
+import dev.agync.agenthub.model.Receipts
 import dev.agync.agenthub.model.AudioSample
 import dev.agync.agenthub.model.MicKind
 import dev.agync.agenthub.nav.Navigator
@@ -85,20 +88,20 @@ class WalkFlowsTest {
 
   private fun tap(text: String) = compose.onNode(hasText(text, substring = true) and hasClickAction()).performClick()
 
-  private fun open(app: WalkApp) {
+  private fun open(app: WalkApp, needs: Int = 4) {
     compose.setContent { AppRoot(app.container, app.platform, app.navigator) }
-    compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription("Now, 4 need you")).fetchSemanticsNodes().isNotEmpty() }
+    compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription("Now, $needs need you")).fetchSemanticsNodes().isNotEmpty() }
     compose.onNodeWithContentDescription("Walk mode: read the asks aloud and answer by voice").performClick()
     compose.waitUntil(5_000) { compose.onAllNodes(hasTestTag("Walk")).fetchSemanticsNodes().isNotEmpty() }
   }
 
   /** Allows the mic, passes the check and starts reading. */
-  private fun startReading(app: WalkApp) {
-    open(app)
+  private fun startReading(app: WalkApp, asks: Int = 3, needs: Int = 4) {
+    open(app, needs)
     tap("Allow the microphone")
     waitFor("Good for voice")
-    tap("Read 3 asks")
-    waitFor("Reading 1 of 3")
+    tap("Read $asks asks")
+    waitFor("Reading 1 of $asks")
   }
 
   private fun talk() = compose.onNodeWithContentDescription("Answer by voice. Hold to talk.").performClick()
@@ -309,6 +312,81 @@ class WalkFlowsTest {
     compose.onNodeWithContentDescription("Use pickup").performClick()
     compose.onNodeWithContentDescription("End walk mode").performClick()
     waitFor("Walk mode ended")
+    compose.assertEveryControlIsNamedAndBigEnough()
+  }
+
+  /** Three docs-writer questions with the same answers join the run, which then reads five asks. */
+  private fun postPile(app: WalkApp) {
+    listOf("P1" to 30L, "P2" to 20L, "P3" to 10L).forEach { (id, minutes) ->
+      app.hub.post(
+        Ask(
+          id, AskKind.Question, "docs-writer", "Publish $id now?", project = "docs-site", tool = "claude", askedAt = Fixtures.now.minusSeconds(minutes * 60),
+          answers = listOf("Publish (recommended)", "Hold", "Later"), receipts = Receipts(session = "docs-writer-s"),
+        ),
+      )
+    }
+  }
+
+  /** Reads and answers the two asks ahead of the pile, by tap, so the pile's first ask is on screen. */
+  private fun walkToPile(app: WalkApp) {
+    postPile(app)
+    startReading(app, asks = 5, needs = 7)
+    compose.onNodeWithContentDescription("Approve feat-invoices: Run the migration on staging").performClick()
+    waitFor("Reading 2 of 5")
+    compose.onNodeWithContentDescription("Answer docs-sweep: Reference").performClick()
+    waitFor("Reading 3 of 5")
+  }
+
+  @Test fun `an ask in a pile is read with one line saying a tap answers them, and shows one big button`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1))
+    walkToPile(app)
+    waitFor("Can answer together")
+    assertTrue(app.kit.said.toString(), "Two more from docs-writer have the same answers. To answer all three together, tap Answer 3 together." in app.kit.said)
+    compose.onNodeWithContentDescription("Answer 3 questions from docs-writer together").assertExists()
+  }
+
+  @Test fun `no spoken word sends a pile, and send answers the ask on screen alone`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1))
+    walkToPile(app)
+    talk()
+    app.kit.listener!!.say("answer all three together")
+    waitFor("HEARD AS")
+    assertTrue("nothing went by voice alone", app.repo.state.value.held.keys.none { it.startsWith("P") })
+    compose.onNodeWithContentDescription("Cancel, nothing is sent").performClick()
+    talk()
+    app.kit.listener!!.say("send")
+    waitFor("Reading 4 of 5")
+    assertEquals("only the ask on screen was sent", setOf("7HQ2KD", "DS5REF", "P1"), app.repo.state.value.held.keys)
+    assertTrue(app.repo.state.value.held.getValue("P1").group == null)
+  }
+
+  @Test fun `a tap sends the pile, it is confirmed aloud, and saying undo takes every answer back`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1))
+    walkToPile(app)
+    compose.onNodeWithContentDescription("Answer 3 questions from docs-writer together").performClick()
+    waitFor("docs-site · 3 questions")
+    compose.onNode(hasContentDescription("Send to 3 of 3 asks from docs-writer: Publish, recommended")).performClick()
+    waitFor("5 answered in 3 decisions. You can stop here.")
+    assertEquals(setOf("7HQ2KD", "DS5REF", "P1", "P2", "P3"), app.repo.state.value.held.keys)
+    assertTrue(app.kit.said.toString(), "Sent 3 answers, Publish. Undo is on screen." in app.kit.said || "Sent 3 answers, Publish. Say undo to take them back." in app.kit.said)
+    compose.onNode(hasText("Undo all") and hasClickAction()).performClick()
+    compose.waitUntil(5_000) { app.repo.state.value.held.keys == setOf("7HQ2KD", "DS5REF") }
+    listOf("P1", "P2", "P3").forEach { assertEquals(AskStatus.Waiting, runBlocking { app.hub.ask(it) }.status) }
+  }
+
+  @Test fun `a confidential pile is offered on screen and never spoken`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1), confidential = setOf("docs-site"))
+    walkToPile(app)
+    waitFor("Can answer together")
+    assertTrue(app.kit.said.toString(), app.kit.said.none { "together" in it || "docs-writer" in it })
+  }
+
+  @Test fun `in walk mode the pile offer and its sheet are named and at least 48 by 48`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1))
+    walkToPile(app)
+    compose.assertEveryControlIsNamedAndBigEnough()
+    compose.onNodeWithContentDescription("Answer 3 questions from docs-writer together").performClick()
+    waitFor("docs-site · 3 questions")
     compose.assertEveryControlIsNamedAndBigEnough()
   }
 }
