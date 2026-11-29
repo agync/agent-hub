@@ -393,7 +393,11 @@ A wake is also limited to one per 300 seconds per session, read from
 `last_wake_ms` in the local state: with a previous wake less than 300 seconds
 ago, nothing wakes. A blocked item is not lost and not drained. The watcher does
 not remember it: its cursor moves past the item, it does not wake when the
-cooldown ends, and the next prompt delivers it.
+cooldown ends, and the next prompt delivers it. A batch that holds a
+`follow_up` item, the human correcting an answer or a decision, is not held by
+the cooldown: a correction that waits five minutes may land after the step it
+was meant to stop. It still wakes only when `HUB_WAKE` allows the batch, so
+`never` wakes nothing.
 
 A watcher exits `0` at once, before it reads stdin or takes a lock, when Claude
 Code is running headless. `claude -p` and the Agent SDKs set
@@ -417,7 +421,7 @@ wanted.
    absolute deadline: no peek is held past it, and a watcher with
    less than one whole second of wait left exits `0`.
 3. If the batch holds a wake-eligible item (per `HUB_WAKE`, `direct` and the
-   cooldown) and at least 5 seconds remain, drain with `notify_wait(0, session S)`,
+   cooldown, which a `follow_up` item skips) and at least 5 seconds remain, drain with `notify_wait(0, session S)`,
    print every drained item as a notice line with direct items first, record
    `last_wake_ms`, and exit `2`. With less than 5 seconds left nothing is
    drained and the watcher exits `0`, so the items wait for the next prompt.

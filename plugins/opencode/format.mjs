@@ -2,6 +2,10 @@
 // <agent-hub> block. Lengths count Unicode scalar values.
 
 export const WAKE_COOLDOWN_SECONDS = 300;
+// A follow-up is a correction that may stop a step the agent is about to take,
+// so a batch that carries one does not wait out the cooldown.
+export const FOLLOW_UP_KIND = "follow_up";
+export const urgent = (items) => items.some((item) => item.kind === FOLLOW_UP_KIND);
 export const BLOCK_CAP = 2500;
 const TITLE_MAX = 120;
 const LINE_MAX = 240;
@@ -49,7 +53,7 @@ export function notices({ hub_wake, now, last_wake_at, items, hub_url }) {
   const mode = wakeMode(hub_wake);
   const eligible =
     mode === "all" ? items.length > 0 : mode === "direct" ? items.some((item) => item.direct) : false;
-  const cooled = last_wake_at == null || now - last_wake_at >= WAKE_COOLDOWN_SECONDS;
+  const cooled = last_wake_at == null || now - last_wake_at >= WAKE_COOLDOWN_SECONDS || urgent(items);
   const wake = eligible && cooled;
   const ordered = [...items.filter((i) => i.direct), ...items.filter((i) => !i.direct)];
   return { lines, wake, watch_lines: wake ? ordered.map((item) => noticeLine(item, hub_url)) : [] };

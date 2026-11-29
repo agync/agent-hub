@@ -51,7 +51,7 @@ The only option is `url`. It names a hub only when nothing else does, so a proje
 | member | `HUB_MEMBER`, else `member` in `.agent-hub.toml`, else `[client] member`, else the only member a credential names for the url. Several members and no choice is a block line, not a guess |
 | token | `HUB_TOKEN` when `HUB_URL` is the url chosen, else the `[[credential]]` for the url and member. A pairing the project file asks for must be under `[trust]` in `config.toml`, or no token is sent |
 | `HUB_PROJECT`, `HUB_SESSION` | pin the project and session name. Without them the project comes from `.agent-hub.toml` or the repository, and the session from the branch, the linked worktree's directory name, or `opencode-<date>` |
-| `HUB_WAKE` | `direct` (default), `all` or `never`: which items may wake an idle session; one wake per 300 seconds, counted when the wake prompt goes through and held in memory if the state directory cannot be written |
+| `HUB_WAKE` | `direct` (default), `all` or `never`: which items may wake an idle session; one wake per 300 seconds, except for a batch that carries a follow-up, counted when the wake prompt goes through and held in memory if the state directory cannot be written |
 
 `config.toml` is read from `$HUB_CONFIG`, else `$XDG_CONFIG_HOME/agent-hub/` or `~/.config/agent-hub/`, then `~/.agent-hub/`, then `/etc/agent-hub/`. With no url the plugin does nothing. The plugin writes `config.toml` only when an enrolment hands it a pending token or the operator renames the member on approval.
 

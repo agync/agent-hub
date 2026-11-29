@@ -781,6 +781,24 @@ describe("the plugin against a fake hub", () => {
     expect(hook.system[0].text).toContain("evt_1");
   });
 
+  it("skips the cooldown on an idle flush that carries a follow-up", async () => {
+    const ctx = await boot();
+    ctx.emit(created("ses_root"));
+    await until(() => ctx.entries.length === 1);
+    ctx.emit(event("session.execution.started", "ses_root"));
+    await new Promise((r) => setTimeout(r, 30));
+    const base = fake.count("notify_wait");
+    fake.pending.push({ ...item("evt_1", true), kind: "follow_up" });
+    await until(() => fake.count("notify_wait") > base);
+    await new Promise((r) => setTimeout(r, 30));
+    const file = join(scratch, "state", "agent-hub", "hooks", "opencode", "ses_root.json");
+    const state = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(file, JSON.stringify({ ...state, last_wake_at: Math.floor(Date.now() / 1000) }));
+    ctx.emit(event("session.idle", "ses_root"));
+    await until(() => ctx.prompts.length === 1);
+    expect(ctx.prompts[0].text).toContain("[follow_up]");
+  });
+
   it("keeps items reported while starting when the start fails, and delivers them once", async () => {
     const ctx = await boot();
     fake.trailerFor.whoami = [item("evt_t", false)];

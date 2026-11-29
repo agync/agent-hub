@@ -177,7 +177,7 @@ The full rules are in the [hook CLI contract](/reference/hook-cli.md).
 | The block says no project matched | the repository name is not a project id. Write the id into `.agent-hub.toml`, or set `HUB_PROJECT` |
 | No block and no notices at all | no hub URL resolved, or the token was refused. Run `agent-hub call whoami` in the same shell; exit 78 means no hub is named and 77 means the token was refused |
 | A watcher outlives the session | it stops when the session's state is gone, at most 60 seconds after `SessionEnd`, or at its 3300 second limit. A second one for the session exits at once, so it does not pile up |
-| An idle agent is never woken | the item is not `direct` and `HUB_WAKE` is not `all`, a wake already happened in the last 5 minutes, or the harness is Antigravity, which has no wake |
+| An idle agent is never woken | the item is not `direct` and `HUB_WAKE` is not `all`, a wake already happened in the last 5 minutes (a follow-up skips that limit), or the harness is Antigravity, which has no wake |
 | The block says to call `enrol`, or that approval is pending | the machine has no token, or the human has not approved it yet. Approval covers every agent on the machine |
 | Nothing happens after an Antigravity install | restart Antigravity, and check that the plugin's launcher is executable |
 

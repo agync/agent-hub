@@ -5,7 +5,7 @@ import { keepInstruction, startSession, subagentText } from "./bundle.mjs";
 import { resume, startNew } from "./child.mjs";
 import { refusal, resolveConfig } from "./config.mjs";
 import { readConfigFile, rekey, writeCredential } from "./credential.mjs";
-import { noticeBlock, noticeLine, WAKE_COOLDOWN_SECONDS } from "./format.mjs";
+import { noticeBlock, noticeLine, urgent, WAKE_COOLDOWN_SECONDS } from "./format.mjs";
 import { AGENT, createHub } from "./hub.mjs";
 import { createLoop, sleep } from "./loop.mjs";
 import { gatherGit } from "./resolve.mjs";
@@ -136,18 +136,23 @@ export function createPlugin({
       // The lines leave the queue for the prompt and return to its front if the
       // prompt fails, so the context hook still delivers them.
       // One wake prompt is in flight per session, and a second wake inside the
-      // cooldown waits in the queue for the context hook.
+      // cooldown waits in the queue for the context hook, unless the queue
+      // holds a follow-up.
       async function flush(session) {
         if (!session.queue.length || session.busy || session.waking || typeof ctx.session?.prompt !== "function") return;
         const last = lastWake(session.key);
-        if (last !== null && Math.floor(now() / 1000) - last < WAKE_COOLDOWN_SECONDS) return;
+        const cooling = last !== null && Math.floor(now() / 1000) - last < WAKE_COOLDOWN_SECONDS;
+        if (cooling && !session.urgent) return;
         const lines = session.queue.splice(0);
+        const wasUrgent = session.urgent;
+        session.urgent = false;
         session.waking = true;
         try {
           await ctx.session.prompt({ sessionID: session.key, text: pendingText(lines) });
           chargeWake(session.key);
         } catch {
           session.queue.unshift(...lines);
+          session.urgent = session.urgent || wasUrgent;
         } finally {
           session.waking = false;
         }
@@ -157,6 +162,7 @@ export function createPlugin({
         const session = sessions.get(key);
         if (!session) return;
         session.queue.push(...items.map((item) => noticeLine(item, hub.url)));
+        session.urgent = session.urgent || urgent(items);
         void flush(session);
       }
 
@@ -275,6 +281,7 @@ export function createPlugin({
           child: null,
           directory,
           queue: [],
+          urgent: false,
           startup: [],
           stable: null,
           busy: false,
@@ -412,6 +419,7 @@ export function createPlugin({
           session.stable = null;
         }
         const lines = [...startup.map((item) => noticeLine(item, hub.url)), ...session.queue.splice(0)];
+        session.urgent = false;
         if (lines.length) event.system.push({ type: "text", text: pendingText(lines) });
       }
 

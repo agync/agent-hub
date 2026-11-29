@@ -45,6 +45,9 @@ Every item field is flattened (runs of whitespace become one space, the ends are
 trimmed) and has `<agent-hub` and `</agent-hub` rewritten to `<agent_hub` and
 `</agent_hub`, in any letter case; the title is cut afterwards.
 
+A batch holding an item of kind `follow_up` skips the 300 second cooldown;
+`hub_wake` still decides whether it may wake at all.
+
 Expected: `lines` (a line per input item, in order), `wake` (whether an idle
 agent is woken) and `watch_lines` (what `watch` prints before exiting `2`: every
 item, direct items first and each group in input order; empty when `wake` is

@@ -24,6 +24,10 @@ software release notes and the repository changelog.
   [Data model](/architecture/data-model.md) lists `follow_up_deliveries`. The
   tool descriptions and the agent skill say the newest follow-up wins, to check
   for one before an irreversible step, and that no reply is required.
+* **Update**: [Hook CLI](/reference/hook-cli.md) and
+  [Harness plugins](/guides/agents/plugins.md): a batch holding a `follow_up`
+  wakes an idle agent inside the five-minute wake limit, and `HUB_WAKE=never`
+  still wakes nothing.
 
 ## 2026-11-28
 
