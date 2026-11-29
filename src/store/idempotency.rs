@@ -12,6 +12,7 @@ use crate::error::{Error, Result};
 /// The operations an idempotency key belongs to.
 pub const OP_DECISION: &str = "decision";
 pub const OP_ANSWER: &str = "answer";
+pub const OP_FOLLOW_UP: &str = "follow_up";
 pub const OP_ARTIFACT_PUBLISH: &str = "artifact:publish";
 pub const OP_ARTIFACT_UPDATE: &str = "artifact:update";
 pub const OP_COMMENT: &str = "comment";
@@ -132,6 +133,31 @@ pub async fn record_answer(
         None,
         None,
         Some(question_id),
+        created_at,
+    )
+    .await
+}
+
+/// Record a follow-up key against the follow-up it produced and the ask it
+/// steers.
+pub async fn record_follow_up(
+    conn: &Connection,
+    project_id: &str,
+    key: &str,
+    event_id: &str,
+    ask_id: &str,
+    created_at: &str,
+) -> Result<()> {
+    record_row(
+        conn,
+        project_id,
+        OP_FOLLOW_UP,
+        key,
+        Some(event_id),
+        None,
+        None,
+        None,
+        Some(ask_id),
         created_at,
     )
     .await

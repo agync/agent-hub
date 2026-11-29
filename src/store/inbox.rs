@@ -229,6 +229,28 @@ pub async fn list_visible(
     .items)
 }
 
+/// One inbox entry as the human sees it, however long ago it was resolved.
+/// `None` when the event never entered the inbox.
+pub async fn get(db: &Database, event_id: &str) -> Result<Option<InboxItem>> {
+    let ids = [event_id.to_string()];
+    let page = list_as(
+        db,
+        None,
+        None,
+        None,
+        None,
+        1,
+        None,
+        Listing {
+            collapse_read: false,
+            scope: Some(AskedIn::Ids(&ids)),
+            ascending: false,
+        },
+    )
+    .await?;
+    Ok(page.items.into_iter().next())
+}
+
 /// The same listing as an agent may see it.
 ///
 /// Whether the human has read something is the human's business, so the read

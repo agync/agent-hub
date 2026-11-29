@@ -67,3 +67,5 @@ consequences, and is not edited after the fact except to mark it superseded.
   presets and content levels (extends 0026)
 * [0041](0041-phones-pair-and-connect-through-tendril.md) - Phones pair and
   connect through Tendril
+* [0042](0042-follow-ups-steer-an-answered-ask.md) - Follow-ups steer an
+  answered ask

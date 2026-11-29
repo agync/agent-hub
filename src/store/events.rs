@@ -9,8 +9,20 @@ use crate::store::search::{SearchDoc, index_doc};
 
 /// The closed set of event kinds.
 pub const KINDS: &[&str] = &[
-    "signal", "finished", "question", "answer", "approval", "artifact", "session", "system",
-    "idea", "anchor", "score", "comment", "page",
+    "signal",
+    "finished",
+    "question",
+    "answer",
+    "approval",
+    "artifact",
+    "session",
+    "system",
+    "idea",
+    "anchor",
+    "score",
+    "comment",
+    "page",
+    "follow_up",
 ];
 
 /// The kinds written for agents and left out of the human's feed. A comment
@@ -422,14 +434,20 @@ async fn append_in_tx_capped(
         }
     }
 
-    // A question roots its own thread, whichever tool wrote it. An answer must
-    // name the question or the approval it replies to, and an approval may sit
-    // inside a thread. Anything else names a root, so a thread is read by one
-    // id and never forks under one of its own replies.
-    if event.kind == "answer" && event.thread_id.is_none() {
-        return Err(Error::InvalidArgument(
-            "an answer must name the question it replies to".to_string(),
-        ));
+    // A question roots its own thread, whichever tool wrote it. An answer or a
+    // follow-up must name the question or the approval it replies to, and an
+    // approval may sit inside a thread. Anything else names a root, so a thread
+    // is read by one id and never forks under one of its own replies.
+    let names_its_ask = event.kind == "answer" || event.kind == "follow_up";
+    if names_its_ask && event.thread_id.is_none() {
+        let what = if event.kind == "answer" {
+            "an answer"
+        } else {
+            "a follow-up"
+        };
+        return Err(Error::InvalidArgument(format!(
+            "{what} must name the question it replies to"
+        )));
     }
     if event.kind != "question"
         && let Some(tid) = &event.thread_id
@@ -438,7 +456,7 @@ async fn append_in_tx_capped(
             Some(root) if root.project_id == event.project_id => root,
             _ => return Err(Error::NotFound(format!("event {tid} not found"))),
         };
-        if event.kind != "answer"
+        if !names_its_ask
             && let Some(thread) = root.thread_id.as_deref()
             && thread != root.id
         {

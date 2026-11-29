@@ -454,6 +454,218 @@ pub async fn decide_reporting(
     })
 }
 
+/// Follow up on an answered question or a decided approval: a later message
+/// from the human that corrects or narrows the answer, appended to the ask's
+/// own thread. Returns the follow-up's event id.
+///
+/// A follow-up is not a second answer. It never enters the inbox, cannot be
+/// answered, and leaves the recorded answer or decision as it was. An ask may
+/// carry many, and the newest wins where they disagree.
+///
+/// The ask must be resolved: an open ask is answered, not followed up. An
+/// enrolment approval is refused, since its decision admitted or refused a
+/// machine and nothing reads a follow-up on it. An ask asked in a session that
+/// has since been pruned is refused too, because nothing would read it. The
+/// body is trimmed, must not be blank, and is held to
+/// [`crate::limits::DECISION_NOTE_CHARS_MAX`] characters. The project's event
+/// ceiling applies, as it does to an answer.
+pub async fn follow_up(
+    db: &Database,
+    events_per_project: i64,
+    actor: &crate::author::Writer,
+    ask_id: &str,
+    body: &str,
+    idempotency_key: Option<&str>,
+) -> Result<String> {
+    let body = body.trim();
+    if body.is_empty() {
+        return Err(Error::InvalidArgument(
+            "a follow-up needs a body".to_string(),
+        ));
+    }
+    crate::limits::check_follow_up(body)?;
+
+    let tx = super::begin_write(db).await?;
+    let ask = events::get_in_tx(&tx, ask_id)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("ask {ask_id} not found")))?;
+    if ask.kind != "question" && ask.kind != "approval" {
+        return Err(Error::InvalidArgument(format!(
+            "event {ask_id} is a {} and cannot be followed up",
+            ask.kind
+        )));
+    }
+
+    if let Some(key) = idempotency_key
+        && let Some(entry) = crate::store::idempotency::lookup_entry(
+            &tx,
+            &ask.project_id,
+            crate::store::idempotency::OP_FOLLOW_UP,
+            key,
+        )
+        .await?
+        && let Some(event_id) = entry.event_id
+    {
+        if entry.target_id.as_deref() != Some(ask_id) {
+            return Err(Error::InvalidArgument(
+                "idempotency key was used for a different ask".to_string(),
+            ));
+        }
+        return Ok(event_id);
+    }
+
+    let is_enrolment = ask
+        .payload
+        .as_ref()
+        .and_then(|payload| payload.get("action"))
+        .and_then(serde_json::Value::as_str)
+        == Some("enrol_request");
+    if is_enrolment {
+        return Err(Error::InvalidArgument(format!(
+            "approval {ask_id} decided an enrolment and cannot be followed up"
+        )));
+    }
+    match inbox::status_in_tx(&tx, ask_id).await?.as_deref() {
+        Some("resolved") => {}
+        Some(_) => {
+            return Err(Error::Conflict(format!(
+                "{} {ask_id} is still open; answer it instead",
+                ask.kind
+            )));
+        }
+        None => {
+            return Err(Error::NotFound(format!(
+                "{} {ask_id} is not tracked in the inbox",
+                ask.kind
+            )));
+        }
+    }
+    if let Some(session_id) = ask_session_in_tx(&tx, ask_id).await?
+        && !session_kept_in_tx(&tx, &session_id).await?
+    {
+        return Err(Error::Conflict(format!(
+            "the session {ask_id} was asked in was pruned; nothing would read this"
+        )));
+    }
+
+    let answer = first_answer_in_tx(&tx, ask_id).await?;
+    let quoted = answer
+        .as_ref()
+        .and_then(|answer| answer.payload.as_ref())
+        .and_then(|payload| payload.get("body"))
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_string);
+    let payload = serde_json::json!({
+        "body": body,
+        "answer_event_id": answer.as_ref().map(|answer| answer.id.clone()),
+        "quote": { "ask": ask.summary, "answer": quoted },
+    });
+    let summary: String = format!("follow-up on \"{}\": {body}", quoted_ask(&ask.summary))
+        .chars()
+        .take(crate::limits::EVENT_SUMMARY_CHARS_MAX)
+        .collect();
+    let id = events::append_in_tx(
+        &tx,
+        events_per_project,
+        actor,
+        None,
+        NewEvent {
+            project_id: ask.project_id.clone(),
+            kind: "follow_up".to_string(),
+            summary,
+            payload: Some(payload),
+            needs_action: false,
+            thread_id: Some(ask_id.to_string()),
+            session_id: None,
+        },
+    )
+    .await?;
+
+    if let Some(key) = idempotency_key {
+        crate::store::idempotency::record_follow_up(
+            &tx,
+            &ask.project_id,
+            key,
+            &id,
+            ask_id,
+            &crate::store::now_rfc3339(),
+        )
+        .await?;
+    }
+    tx.commit().await.map_err(crate::store::engine)?;
+    Ok(id)
+}
+
+/// The most characters of an ask a follow-up line quotes. A line is often cut
+/// at 120 characters, so the quote is kept short enough for the human's words
+/// that follow it to survive the cut.
+const QUOTED_ASK_CHARS: usize = 60;
+
+/// An ask's summary as a follow-up line quotes it: whole when it is short,
+/// otherwise cut and ending in `...`.
+pub fn quoted_ask(summary: &str) -> String {
+    if summary.chars().count() <= QUOTED_ASK_CHARS {
+        return summary.to_string();
+    }
+    let mut cut: String = summary.chars().take(QUOTED_ASK_CHARS - 3).collect();
+    cut.push_str("...");
+    cut
+}
+
+/// The session an ask was asked in, when it was asked in one.
+async fn ask_session_in_tx(conn: &turso::Connection, ask_id: &str) -> Result<Option<String>> {
+    let mut rows = conn
+        .query(
+            "SELECT session_id FROM events WHERE id = ?1",
+            vec![turso::Value::Text(ask_id.to_string())],
+        )
+        .await
+        .map_err(crate::store::engine)?;
+    match rows.next().await.map_err(crate::store::engine)? {
+        Some(row) => match row.get_value(0).map_err(crate::store::engine)? {
+            turso::Value::Text(id) if !id.is_empty() => Ok(Some(id)),
+            _ => Ok(None),
+        },
+        None => Ok(None),
+    }
+}
+
+/// Whether a session row is still kept: live, idle or ended, but not pruned.
+/// A prune inside its undo window counts as pruned.
+async fn session_kept_in_tx(conn: &turso::Connection, session_id: &str) -> Result<bool> {
+    let mut rows = conn
+        .query(
+            "SELECT 1 FROM sessions WHERE id = ?1 AND deleted_at IS NULL",
+            vec![turso::Value::Text(session_id.to_string())],
+        )
+        .await
+        .map_err(crate::store::engine)?;
+    Ok(rows.next().await.map_err(crate::store::engine)?.is_some())
+}
+
+/// The first answer or decision recorded on an ask's thread.
+async fn first_answer_in_tx(
+    conn: &turso::Connection,
+    ask_id: &str,
+) -> Result<Option<events::Event>> {
+    let mut rows = conn
+        .query(
+            "SELECT id FROM events WHERE kind = 'answer' AND thread_id = ?1 ORDER BY id ASC LIMIT 1",
+            vec![turso::Value::Text(ask_id.to_string())],
+        )
+        .await
+        .map_err(crate::store::engine)?;
+    let id = match rows.next().await.map_err(crate::store::engine)? {
+        Some(row) => match row.get_value(0).map_err(crate::store::engine)? {
+            turso::Value::Text(id) => id,
+            _ => return Ok(None),
+        },
+        None => return Ok(None),
+    };
+    drop(rows);
+    events::get_in_tx(conn, &id).await
+}
+
 /// The actor recorded on a resolution the hub made because a deadline passed.
 /// It is reserved, so no agent can be enrolled under it and sign as the hub.
 pub const HUB_ACTOR: &str = "hub";
