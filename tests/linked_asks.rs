@@ -463,3 +463,29 @@ async fn a_parent_no_longer_held_reads_without_a_summary() {
     assert_eq!(parent.event_id, first);
     assert_eq!(parent.summary, None);
 }
+
+#[tokio::test]
+async fn a_third_agent_message_on_an_ask_is_refused_as_rate_limited() {
+    let mut hub = hub("linked-run").await;
+    let first = hub.ask("Cut 1.4 today?", None).await;
+    hub.answer(&first, "Cut it").await;
+    let reply = |summary: &str| {
+        json!({
+            "project_id": PROJECT,
+            "kind": "signal",
+            "summary": summary,
+            "thread_id": first,
+        })
+    };
+    hub.agent
+        .ok("signal_append", reply("holding, #88 lands about 2h"))
+        .await;
+    hub.ask("Cut without #89?", Some(&first)).await;
+
+    assert_eq!(
+        hub.agent
+            .refused("signal_append", reply("still holding"))
+            .await,
+        "rate_limited"
+    );
+}

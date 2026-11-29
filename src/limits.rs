@@ -94,6 +94,12 @@ pub const QUESTION_OPTIONS_MAX: usize = 6;
 /// not a paragraph.
 pub const QUESTION_OPTION_CHARS_MAX: usize = 80;
 
+/// Most agent messages in a row on one ask family: the ask, its thread, its
+/// linked asks and their threads. An answer, a decision or a follow-up resets
+/// the run. Two allows a status line and then a linked ask; more starts to
+/// read as chat, which the mailbox rules out.
+pub const AGENT_RUN_MAX: usize = 2;
+
 /// The shortest deadline an agent may put on a question or an approval, in
 /// seconds. Shorter than this and the human has no real chance to see it.
 pub const DEADLINE_SECS_MIN: u64 = 60;
