@@ -15,7 +15,7 @@ Kotlin and Jetpack Compose app. `DESIGN.md` has the Android rules it is held to.
 | `make android/device DEVICE=serial` | Installs the debug build (package `dev.agync.agenthub.debug`, never colliding with a release install) and launches it. `HUB_TRANSPORT=tendril` tries a real hub |
 | `make android/emu` | Boots the existing emulator and installs the debug build; refuses an x86_64 image, since the app is arm64 only |
 | `make android/smoke DEVICE=serial` | Runs the instrumented test that loads Tendril's native library and creates an endpoint, on a device |
-| `make android/test-hub HUB_BIN=path TENDRIL_DIR=path` | Builds the host Tendril library from `TENDRIL_DIR`, then runs the transport against a real hub binary and a real Tendril initiator: pair, confirm, `/devices/me`, `/home`, approve, unpair |
+| `make android/test-hub HUB_BIN=path TENDRIL_DIR=path` | Builds the host Tendril library from `TENDRIL_DIR`, then runs the transport against a real hub binary and a real Tendril initiator: pair, confirm, `/devices/me`, `/home`, approve, unpair, over Wire v2 for a typed code and Wire v1 for a scanned one. `AGENT_HUB_TEST_RELAY=n0` (needs the network) gives the hub's code the `iroh://v2` hint so a scanned code pairs over Wire v2; `AGENT_HUB_V1_ONLY=1` with a hub from before Wire v2 runs the typed-code fallback instead |
 | `make android/release` | Signed release APK, with `ANDROID_KEYSTORE_PROPERTIES=path/to/keystore.properties` |
 | `make android/apk VERSION=x.y.z` | Unsigned release APK with that version, as the release workflow builds it before signing |
 

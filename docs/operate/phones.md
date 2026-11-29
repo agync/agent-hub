@@ -50,6 +50,16 @@ from anyone who scans the network and keeps a phone's traffic harder to
 recognise. A phone that paired before Wire v2 stays on Wire v1 and keeps
 working; to move it, unpair it and pair it again.
 
+The app picks the wire when it pairs and remembers it for that hub. A scanned
+code that names the hub's Wire v2 route pairs over Wire v2; the hub names it
+when it has a home relay, so a hub with `HUB_PHONES_RELAY=off` shows codes that
+pair over Wire v1. A typed code names nothing, so the app tries Wire v2 first.
+It tries Wire v1 only when the connection is refused, closed on its first bytes,
+or the Wire v2 handshake goes unanswered for ten seconds, which is what a hub
+from before Wire v2 does; a code the hub turned down, and any failure the app
+does not recognise, end the pairing without a second try. A phone moves to Wire
+v2 only by pairing again.
+
 The screen follows the hub while it is open: it moves from the code to the
 check string when the phone arrives, and on to "paired" when the phone checks
 in, with no reload. While a phone waits, the tab's title starts with "(1)".

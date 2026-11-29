@@ -17,6 +17,8 @@ data class PairedHub(
   val unpaired: Boolean = false,
   /** The hub has answered as active at least once, so a session that ends with nothing back reads as an unpairing. */
   val wasActive: Boolean = false,
+  /** The Tendril wire this hub was paired over (1 or 2). A wire 1 hub stays on wire 1 until it is unpaired and paired again. */
+  val wire: Int = 1,
 )
 
 enum class DecisionKind { Answer, Approve, Decline, Admit, TurnAway, Resolve, Clear }

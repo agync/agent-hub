@@ -76,4 +76,33 @@ class RegistryTest {
     c.registry.add(hub)
     assertTrue("a repository outlived its hub", first !== c.repository(hub))
   }
+
+  @Test fun `a hub saved before wires existed is a wire 1 hub`() {
+    val store = MemoryStore()
+    store.put("registry", """{"hubs":[{"id":"seeded-hub","name":"home hub","deviceName":"pixel-phone","stateDir":"dir-1","wasActive":true}],"currentId":"seeded-hub"}""")
+    val reg = HubRegistry(store).state.value
+    assertEquals(1, reg.hubs.single().wire)
+    assertTrue("the rest of the saved hub is kept", reg.hubs.single().wasActive)
+  }
+
+  @Test fun `the wire a hub was paired over is kept across a restart`() {
+    val store = MemoryStore()
+    HubRegistry(store).add(hub.copy(wire = 2))
+    HubRegistry(store).state.value.hubs.single().let { assertEquals(2, it.wire) }
+  }
+
+  @Test fun `pairing a wire 1 hub again over Wire v2 replaces its wire`() {
+    val store = MemoryStore()
+    val reg = HubRegistry(store)
+    reg.add(hub)
+    reg.add(hub.copy(stateDir = "dir-2", wire = 2))
+    assertEquals(2, HubRegistry(store).state.value.hubs.single().wire)
+  }
+
+  @Test fun `marking a hub active keeps its wire`() {
+    val reg = HubRegistry(MemoryStore())
+    reg.add(hub.copy(wire = 2))
+    reg.markActive(hub.id)
+    assertEquals(2, reg.state.value.hubs.single().wire)
+  }
 }

@@ -84,4 +84,24 @@ class PipeSocketTest {
     socket.close()
     assertEquals(listOf(EndReason.RefusedRevoked), reported.toList())
   }
+
+  @Test fun `a session refused at the handshake is reported as the refusal it was`() {
+    for ((reason, expected) in listOf("pending" to EndReason.RefusedPending, "revoked" to EndReason.RefusedRevoked)) {
+      val seen = java.util.concurrent.LinkedBlockingQueue<EndReason>()
+      val watch = object : SessionWatch { override fun ended(reason: EndReason, sawData: Boolean) { seen.put(reason) } }
+      val socket = PipeSocket({ throw TendrilRefusedException(reason, 4001, "refused by peer ($reason)") }, watch)
+      try { socket.connect(InetSocketAddress.createUnresolved("hub", 80)) } catch (_: IOException) {}
+      assertEquals(reason, expected, seen.poll(5, TimeUnit.SECONDS))
+    }
+  }
+
+  @Test fun `a session that fails to open for another reason reports nothing`() {
+    val seen = java.util.concurrent.LinkedBlockingQueue<EndReason>()
+    val watch = object : SessionWatch { override fun ended(reason: EndReason, sawData: Boolean) { seen.put(reason) } }
+    for (e in listOf(TendrilRefusedException("other", 0, "refused"), IllegalStateException("tendril ffi error (-6): transport stream closed"))) {
+      val socket = PipeSocket({ throw e }, watch)
+      try { socket.connect(InetSocketAddress.createUnresolved("hub", 80)) } catch (_: IOException) {}
+    }
+    assertEquals(null, seen.poll(300, TimeUnit.MILLISECONDS))
+  }
 }
