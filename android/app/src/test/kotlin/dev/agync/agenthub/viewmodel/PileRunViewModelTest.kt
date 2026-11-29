@@ -12,7 +12,9 @@ import dev.agync.agenthub.model.AskStatus
 import dev.agync.agenthub.model.Receipts
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -24,14 +26,15 @@ import org.junit.Rule
 import org.junit.Test
 
 /** A pile offered inside a focus run: answered together, held together, and undone together. */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class PileRunViewModelTest {
   @get:Rule val main = MainDispatcherRule()
 
   private val store = ViewModelStore()
   private var made = 0
 
-  private fun vm(rig: Fixtures.Rig): NowViewModel =
-    ViewModelProvider.create(store, viewModelFactory { initializer { NowViewModel(rig.repo, Fixtures.fmt(), rig.clock) } })["pile-${made++}", NowViewModel::class]
+  private fun TestScope.vm(rig: Fixtures.Rig): NowViewModel =
+    ViewModelProvider.create(store, viewModelFactory { initializer { NowViewModel(rig.repo, Fixtures.fmt(), rig.clock, StandardTestDispatcher(testScheduler)) } })["pile-${made++}", NowViewModel::class]
 
   @After fun clear() = store.clear()
 
@@ -47,13 +50,13 @@ class PileRunViewModelTest {
       answers = listOf("Publish (recommended)", "Hold", "Later"), receipts = Receipts(session = "docs-writer-s"),
     )
 
-  /** The held answers are sent on the repository's own scope, off the test's clock. */
-  private fun waitFor(p: () -> Boolean) {
-    repeat(500) { if (!p()) Thread.sleep(10) }
-    assertTrue("the hub never heard it", p())
+  /** Sends what is held and lets the sends finish: the repository holds and sends on the test's scheduler. */
+  private fun TestScope.flush(rig: Fixtures.Rig) {
+    rig.repo.flushHeld()
+    runCurrent()
   }
 
-  private fun Fixtures.Rig.hubAsk(id: String) = kotlinx.coroutines.runBlocking { seeded.ask(id) }
+  private suspend fun Fixtures.Rig.hubAsk(id: String) = seeded.ask(id)
 
   private val earlier = setOf("7HQ2KD", "DS5REF")
 
@@ -61,7 +64,7 @@ class PileRunViewModelTest {
 
   /** The seeded hub, with three same-shaped questions from docs-writer among the run's five. */
   private suspend fun TestScope.inRun(): Triple<Fixtures.Rig, NowViewModel, NowUi> {
-    val rig = Fixtures.rig()
+    val rig = Fixtures.rig(backgroundScope)
     listOf(docs("P1", 30), docs("P2", 20), docs("P3", 10)).forEach(rig.seeded::post)
     val v = vm(rig)
     watch(v)
@@ -94,20 +97,24 @@ class PileRunViewModelTest {
     assertEquals("nothing has left the phone", AskStatus.Waiting, rig.hubAsk("P1").status)
     assertEquals("Sent to docs-writer: 3 answers, Publish", after.run!!.undo!!.message)
     assertEquals("5 done in 3 decisions. You can stop here.", after.run.done!!.headline)
-    rig.repo.flushHeld()
-    listOf("P1", "P2", "P3").forEach { id -> waitFor { rig.hubAsk(id).status == AskStatus.Answered }; assertEquals("answered docs-writer: Publish (recommended)", rig.hubAsk(id).decidedWith) }
+    flush(rig)
+    listOf("P1", "P2", "P3").forEach { id ->
+      assertEquals(AskStatus.Answered, rig.hubAsk(id).status)
+      assertEquals("answered docs-writer: Publish (recommended)", rig.hubAsk(id).decidedWith)
+    }
   }
 
   @Test fun `undo on the bar takes the whole pile back, and the pile is offered again`() = runTest {
     val (rig, v, ui) = inRun()
     v.runAnswerPile(ui.run!!.pile!!.asks, "Publish")
-    val held = v.until { it.run?.undo != null }
+    // The bar already offers the earlier answer's undo; it is the pile's once the run has been built again.
+    val held = v.until { it.run?.undo?.askId in setOf("P1", "P2", "P3") }
     assertTrue(v.undo(held.run!!.undo!!.askId))
     val back = v.until { it.run?.current?.id == "P1" }
     assertEquals("the two answers given before the pile are still held", "DS5REF", back.run!!.undo!!.askId)
     assertEquals(listOf("P1", "P2", "P3"), back.run.pile!!.asks.map { it.id })
     assertTrue(rig.heldNow().isEmpty())
-    rig.repo.flushHeld()
+    flush(rig)
     listOf("P1", "P2", "P3").forEach { id -> assertEquals(AskStatus.Waiting, rig.hubAsk(id).status) }
   }
 
@@ -151,9 +158,9 @@ class PileRunViewModelTest {
     backgroundScope.launch(kotlinx.coroutines.Dispatchers.Unconfined) { v.events.collect { events += it } }
     rig.seeded.rejectAsks += "P2"
     v.runAnswerPile(ui.run!!.pile!!.asks, "Publish")
-    rig.repo.flushHeld()
-    waitFor { rig.hubAsk("P1").status == AskStatus.Answered && rig.hubAsk("P3").status == AskStatus.Answered }
-    waitFor { events.any { it is NowEvent.Refused } }
+    flush(rig)
+    assertEquals(AskStatus.Answered, rig.hubAsk("P1").status)
+    assertEquals(AskStatus.Answered, rig.hubAsk("P3").status)
     assertEquals(AskStatus.Waiting, rig.hubAsk("P2").status)
     assertEquals(listOf(NowEvent.Refused("The hub did not accept your answer to “Publish P2 now?”")), events.filterIsInstance<NowEvent.Refused>())
   }
@@ -164,8 +171,7 @@ class PileRunViewModelTest {
     backgroundScope.launch(kotlinx.coroutines.Dispatchers.Unconfined) { v.events.collect { events += it } }
     rig.seeded.rejectAsks += setOf("P1", "P2")
     v.runAnswerPile(ui.run!!.pile!!.asks, "Publish")
-    rig.repo.flushHeld()
-    waitFor { events.filterIsInstance<NowEvent.Refused>().any { "2 answers" in it.what } }
+    flush(rig)
     val message = events.filterIsInstance<NowEvent.Refused>().last().what
     assertTrue(message, message.startsWith("The hub did not accept 2 answers: ") && "“Publish P1 now?”" in message && "“Publish P2 now?”" in message)
   }
