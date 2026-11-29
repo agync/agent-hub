@@ -42,6 +42,14 @@ Phones are not available on Windows hubs yet.
 
 Until you confirm, the phone gets nothing from the hub.
 
+The hub serves Tendril's Wire v2 beside Wire v1. A phone whose app speaks Wire
+v2 pairs over it with the same code and the same check string, and the devices
+list of the [REST API](/reference/rest-api.md) says which wire each phone is on,
+1 or 2. Wire v2 hides the hub's key
+from anyone who scans the network and keeps a phone's traffic harder to
+recognise. A phone that paired before Wire v2 stays on Wire v1 and keeps
+working; to move it, unpair it and pair it again.
+
 The screen follows the hub while it is open: it moves from the code to the
 check string when the phone arrives, and on to "paired" when the phone checks
 in, with no reload. While a phone waits, the tab's title starts with "(1)".
@@ -62,6 +70,16 @@ the phone's end-to-end encrypted session and sees no content, only that two
 keys talk, and nothing reaches it before a phone is added. The hub publishes
 nothing about itself to the public name service that goes with the relay
 (Pkarr). Set `HUB_PHONES_RELAY=off` to keep phones to the LAN and a tailnet.
+
+A phone on Wire v2 never falls back to Wire v1, and its handshake carries the
+phone's clock: a phone whose clock is more than five minutes off the hub's gets
+no answer on any route, the LAN included. If a phone on Wire v2 cannot reach the
+hub and nothing else is wrong, check its date and time. For each confirmed phone on Wire v2 the hub also runs a listener on the
+public relay, whose address changes every hour; it asks the router to map a port
+as the relay listener does, and stops when the phone is unpaired. A phone on
+Wire v2 that is still waiting for your confirmation, or that you refused, has no
+such listener, so it hears "not confirmed yet" or "refused" on the LAN or a
+tailnet but not through the relay.
 
 In a container, the phone listener is `0.0.0.0:47319` and the image, the
 compose file and the Quadlet unit publish port 47319. Publish it to the
@@ -105,6 +123,12 @@ data directory). Restore a backup on the node that made it, with `tendril/`
 left in place, and phones keep working. Restore it anywhere else and the hub
 has a new key no phone knows: unpair every phone in **Settings > Phones** and
 pair each again.
+
+## Roll the hub back
+
+A phone that paired over Wire v2 cannot connect to a hub that does not serve
+it. If you move the hub back to a release before Wire v2, unpair those phones
+and pair them again; phones on Wire v1 are not affected.
 
 ## Turn phones off
 

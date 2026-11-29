@@ -56,6 +56,10 @@ pub struct Slot {
     /// Held while the host starts or stops, so the two never interleave.
     #[cfg(all(feature = "phones", unix))]
     turn: tokio::sync::Mutex<()>,
+    /// Options for the `iroh://v2` listeners that replace the public relay's,
+    /// so a test binds them with no network.
+    #[cfg(all(feature = "phones", unix))]
+    v2_options: std::sync::Mutex<Option<tendril_runtime::P2pOptions>>,
 }
 
 impl Slot {
@@ -68,7 +72,29 @@ impl Slot {
             current: std::sync::Mutex::new(None),
             #[cfg(all(feature = "phones", unix))]
             turn: tokio::sync::Mutex::new(()),
+            #[cfg(all(feature = "phones", unix))]
+            v2_options: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Bind the next host's `iroh://v2` listeners with `options` instead of
+    /// the public relay's, whatever the relay setting says. For tests that
+    /// must reach no network.
+    #[doc(hidden)]
+    #[cfg(all(feature = "phones", unix))]
+    pub fn use_v2_listener_options(&self, options: tendril_runtime::P2pOptions) {
+        *self
+            .v2_options
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(options);
+    }
+
+    #[cfg(all(feature = "phones", unix))]
+    pub(crate) fn v2_options_override(&self) -> Option<tendril_runtime::P2pOptions> {
+        self.v2_options
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     /// Whether phones may pair on this hub: configured on, and built in.
