@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "agent-hub"
-version = "1.23.0"
+version = "1.24.0"
 dependencies = [
  "agentfs-sdk",
  "axum",

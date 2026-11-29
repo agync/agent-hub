@@ -4,6 +4,34 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.24.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.23.0...agent-hub-v1.24.0) (2026-11-29)
+
+
+### Features
+
+* **android:** answer in a focus run, with a 5 second undo ([27a4e94](https://github.com/agync/agent-hub/commit/27a4e9451725a49e03fa6b95d9db7f8f168d3a2f))
+* **android:** follow up on an answered ask, and read its thread ([1bcbd24](https://github.com/agync/agent-hub/commit/1bcbd24ef64bc218541471d2155f62ea30d004d3))
+* **android:** make Now a steady list with a quick sheet ([c00ecf0](https://github.com/agync/agent-hub/commit/c00ecf0ebca8b1bc9398cf670119d296792c6349))
+* **android:** offer a pile of similar questions inside a run ([18b2643](https://github.com/agync/agent-hub/commit/18b2643310a6bc298aab6273bcdb5b5886377c81))
+* **android:** read a focus run aloud in walk mode ([6696eb3](https://github.com/agync/agent-hub/commit/6696eb30f8872ed043875f11c037e0f00db16bb1))
+* **android:** read, share, save and comment on artifacts from the phone ([7144e2c](https://github.com/agync/agent-hub/commit/7144e2c84615ca0b5331cfcd404971904a754e50))
+* **android:** turn Since you looked into a digest, seen per project ([b65dcf6](https://github.com/agync/agent-hub/commit/b65dcf6c188238824daa5ad3d0f68e59a1ea4bbc))
+* **hub:** follow up on an answered ask ([05d2aa5](https://github.com/agync/agent-hub/commit/05d2aa5e4d907f2c82de1c2c33dc2290d07a2186))
+* **hub:** hold agents to two messages in a row on an ask ([0a11c4f](https://github.com/agync/agent-hub/commit/0a11c4f1a717eed1103d7409b6b6699fcbfc5147))
+* **hub:** link an ask to the earlier ask it follows from ([88e8f75](https://github.com/agync/agent-hub/commit/88e8f75240017259ddcdbdb4e2a878cd9e6629ac))
+* **hub:** read an ask's whole thread ([05f6675](https://github.com/agync/agent-hub/commit/05f66756911cccb449ae84148c2580d7d36cc7bd))
+* **mcp:** deliver follow-ups on the ask ([6483948](https://github.com/agync/agent-hub/commit/6483948ba391a8a5e833ad2e8de20a0e76420cc6))
+* **mcp:** tell agents when to reply and when to link an ask ([241ca0d](https://github.com/agync/agent-hub/commit/241ca0da3e0d77cab09e3a2dd6aeb3290d265751))
+* **phones:** let a phone comment on an artifact ([87ca657](https://github.com/agync/agent-hub/commit/87ca657092f81dfe00759b985f17fc4c369e8a66))
+* **plugins:** wake for a follow-up ([1ceb028](https://github.com/agync/agent-hub/commit/1ceb028d278a77a296e8294880cb01d8066f24cf))
+* **web:** follow up on an answered ask, and read its thread ([84fefcd](https://github.com/agync/agent-hub/commit/84fefcd3ca90825459ab414f75fa19e978290918))
+
+
+### Bug Fixes
+
+* **android:** end Now's view models before each test's main dispatcher goes ([446b7b2](https://github.com/agync/agent-hub/commit/446b7b2bf3529851da690c0b9c1cc54bedc792fa))
+* **web:** give an HTML artifact the stage width ([3f14239](https://github.com/agync/agent-hub/commit/3f14239ceea7d7c695d2b3720b5849418ec3bb68))
+
 ## [1.23.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.22.0...agent-hub-v1.23.0) (2026-11-28)
 
 
