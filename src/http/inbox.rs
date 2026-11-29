@@ -1,5 +1,5 @@
-//! The home summary, the inbox listing, answering a question, and following
-//! up on an answer.
+//! The home summary, the inbox listing, answering a question, following up
+//! on an answer, and reading an ask's thread.
 
 use axum::Json;
 use axum::extract::State;
@@ -273,6 +273,32 @@ pub async fn item(
         .ok_or_else(|| {
             Problem::from_error(&Error::NotFound(format!(
                 "event {event_id} has no inbox entry"
+            )))
+        })
+}
+
+/// `GET /api/v1/inbox/{event_id}/thread`
+///
+/// A valid bearer token is required. The whole family of an ask: the first
+/// ask, its answer or decision, follow-ups, agent replies and linked asks
+/// with their own answers, oldest first, each with who and when. A linked
+/// ask's id returns the same family. An event that is not a question or an
+/// approval is a 404.
+pub async fn thread(
+    State(state): State<AppState>,
+    ProblemPath(event_id): ProblemPath<String>,
+    headers: HeaderMap,
+) -> std::result::Result<Json<inbox_store::Thread>, Problem> {
+    crate::http::auth::admin(&state, bearer_token(&headers).as_deref())?;
+
+    state.settle_before_read().await;
+    inbox_store::thread(&state.db, &event_id)
+        .await
+        .map_err(|err| Problem::from_error(&err))?
+        .map(Json)
+        .ok_or_else(|| {
+            Problem::from_error(&Error::NotFound(format!(
+                "event {event_id} is not a question or an approval"
             )))
         })
 }
