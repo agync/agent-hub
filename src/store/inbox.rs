@@ -37,6 +37,16 @@ pub struct InboxItem {
     /// disagree.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub follow_ups: Vec<FollowUp>,
+    /// The newest nudge the human sent on this ask, with the agent's reply to
+    /// it once there is one. Derived from the ask's thread; absent when the
+    /// human never nudged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nudge: Option<Nudge>,
+    /// Who an open ask waits on: `agent` while its newest nudge has no reply,
+    /// otherwise `human`. Absent on a resolved ask and on anything that is
+    /// not an ask.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub waiting_on: Option<&'static str>,
     /// The earlier ask this one follows from, when it is a linked ask.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<Parent>,
@@ -95,6 +105,14 @@ pub struct Answer {
     /// recorded the closure, so `actor` is the hub and `body` is null.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub expired: bool,
+    /// True when the asking agent withdrew the ask instead of the human
+    /// answering it. `actor` is the agent, `body` is null and `reason` says
+    /// why. An approval it withdrew carries this and no decision.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub withdrawn: bool,
+    /// Why the agent withdrew the ask, when it did.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
     /// Who answered.
     pub author: crate::author::AuthorView,
     /// `hub` when the deadline closed it, null for a call.
@@ -120,6 +138,77 @@ pub struct FollowUp {
     pub author: crate::author::AuthorView,
 }
 
+/// A nudge on an open ask, as its inbox entry shows it: the human asked the
+/// agent whether the ask still matters, or for more context, and left the ask
+/// open.
+#[derive(Debug, Clone, Serialize)]
+pub struct Nudge {
+    /// The `nudge` event on the ask's thread.
+    pub event_id: String,
+    /// `relevance` or `context`.
+    pub ask: String,
+    /// What the human added, when they added anything.
+    pub note: Option<String>,
+    pub at: String,
+    /// Who sent it.
+    pub actor: String,
+    /// When an agent's attention cursor first passed it. Best effort; it does
+    /// not say the agent read or obeyed it.
+    pub delivered_at: Option<String>,
+    /// The agent's reply, once it has one.
+    pub reply: Option<NudgeReply>,
+}
+
+/// An agent's reply to a nudge.
+#[derive(Debug, Clone, Serialize)]
+pub struct NudgeReply {
+    /// `context` or `relevant`.
+    pub respond: String,
+    pub body: Option<String>,
+    pub at: String,
+    /// The reply's own event on the ask's thread.
+    pub event_id: String,
+}
+
+/// The `respond` of an agent's reply to a nudge, read from an event of the
+/// ask's thread. A withdraw is not one: it is an answer and resolves the ask.
+fn respond_of(kind: &str, payload: Option<&serde_json::Value>) -> Option<String> {
+    if kind != "signal" {
+        return None;
+    }
+    let respond = payload?.get("respond")?.as_str()?;
+    matches!(respond, "context" | "relevant").then(|| respond.to_string())
+}
+
+/// The id of the nudge on an ask that no reply has answered yet, read inside
+/// the caller's transaction so the check and the write it guards cannot race.
+pub(crate) async fn open_nudge_in_tx(conn: &Connection, ask_id: &str) -> Result<Option<String>> {
+    let mut rows = conn
+        .query(
+            "SELECT id, kind, payload FROM events
+             WHERE thread_id = ?1 AND kind IN ('nudge', 'signal') ORDER BY id ASC",
+            vec![Value::Text(ask_id.to_string())],
+        )
+        .await
+        .map_err(engine)?;
+    let mut open = None;
+    while let Some(row) = rows.next().await.map_err(engine)? {
+        let kind = required_text(&row, 1)?;
+        if kind == "nudge" {
+            open = Some(required_text(&row, 0)?);
+            continue;
+        }
+        let payload: Option<serde_json::Value> = match text_at(&row, 2)? {
+            Some(json) => serde_json::from_str(&json).ok(),
+            None => None,
+        };
+        if respond_of(&kind, payload.as_ref()).is_some() {
+            open = None;
+        }
+    }
+    Ok(open)
+}
+
 /// The ask a linked ask follows from, as its inbox entry shows it.
 #[derive(Debug, Clone, Serialize)]
 pub struct Parent {
@@ -142,7 +231,8 @@ pub struct Thread {
 pub struct ThreadEntry {
     pub event_id: String,
     pub kind: String,
-    /// `ask`, `linked_ask`, `answer`, `decision`, `follow_up` or `reply`.
+    /// `ask`, `linked_ask`, `answer`, `decision`, `follow_up`, `nudge` or
+    /// `reply`.
     pub role: &'static str,
     /// The ask of the family this entry belongs to: an ask's own id, or the
     /// ask whose thread the entry sits on.
@@ -151,9 +241,13 @@ pub struct ThreadEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<String>,
     pub summary: String,
-    /// The words: an answer's or a follow-up's body, a decision's line.
+    /// The words: an answer's or a follow-up's body, a decision's line, a
+    /// nudge's note.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub body: Option<String>,
+    /// `context` or `relevant`, on an agent's reply to a nudge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub respond: Option<String>,
     /// `approved` or `declined`, on a decision.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub decision: Option<String>,
@@ -634,6 +728,7 @@ async fn list_as(
     attach_decisions(&conn, &mut items).await?;
     attach_answers(&conn, &mut items).await?;
     attach_follow_ups(&conn, &mut items).await?;
+    attach_nudges(&conn, &mut items).await?;
     attach_parents(&conn, &mut items).await?;
     // The follow-ups are a second read. One that committed after the page
     // was selected would move its item's cursor key past items the page never
@@ -758,15 +853,19 @@ pub async fn thread(db: &Database, event_id: &str) -> Result<Option<Thread>> {
             "answer"
         } else if kind == "follow_up" {
             "follow_up"
+        } else if kind == "nudge" {
+            "nudge"
         } else {
             "reply"
         };
         let is_ask = role == "ask" || role == "linked_ask";
+        let words = if role == "nudge" { "note" } else { "body" };
         entries.push(ThreadEntry {
             ask_id: if is_ask { id.clone() } else { on_ask },
+            respond: respond_of(&kind, payload.as_ref()),
             body: payload
                 .as_ref()
-                .and_then(|payload| payload.get("body"))
+                .and_then(|payload| payload.get(words))
                 .and_then(serde_json::Value::as_str)
                 .map(str::to_string),
             decision: if role == "decision" { decided } else { None },
@@ -873,7 +972,9 @@ async fn attach_decisions(conn: &Connection, items: &mut [InboxItem]) -> Result<
 async fn attach_answers(conn: &Connection, items: &mut [InboxItem]) -> Result<()> {
     let answered: Vec<&str> = items
         .iter()
-        .filter(|item| item.kind == "question" && item.status == "resolved")
+        .filter(|item| {
+            (item.kind == "question" || item.kind == "approval") && item.status == "resolved"
+        })
         .map(|item| item.event_id.as_str())
         .collect();
     if answered.is_empty() {
@@ -903,35 +1004,51 @@ async fn attach_answers(conn: &Connection, items: &mut [InboxItem]) -> Result<()
             None => continue,
         };
         let expired = payload.get("expired").and_then(serde_json::Value::as_bool) == Some(true);
+        let withdrawn = payload
+            .get("withdrawn")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
         let body = payload
             .get("body")
             .and_then(|value| value.as_str())
             .map(str::to_string);
-        if body.is_none() && !expired {
+        if body.is_none() && !expired && !withdrawn {
             continue;
         }
         found.push((
             required_text(&row, 0)?,
             required_text(&row, 1)?,
             Answer {
-                body: if expired { None } else { body },
+                body: if expired || withdrawn { None } else { body },
                 actor: required_text(&row, 3)?,
                 event_id: required_text(&row, 2)?,
                 answered_at: required_text(&row, 5)?,
                 expired,
+                withdrawn,
+                reason: if withdrawn {
+                    payload
+                        .get("reason")
+                        .and_then(|value| value.as_str())
+                        .map(str::to_string)
+                } else {
+                    None
+                },
                 author: crate::store::events::author_at(&row, 6, 3)?.view(None),
                 origin: text_at(&row, 10)?,
             },
         ));
     }
     for item in items.iter_mut() {
-        if item.kind != "question" || item.status != "resolved" {
+        if item.status != "resolved" || (item.kind != "question" && item.kind != "approval") {
             continue;
         }
+        // An approval's outcome is its decision; only a withdraw is an answer
+        // on one.
         item.answer = found
             .iter()
             .find(|(thread, project, _)| *thread == item.event_id && *project == item.project_id)
-            .map(|(_, _, answer)| answer.clone());
+            .map(|(_, _, answer)| answer.clone())
+            .filter(|answer| item.kind == "question" || answer.withdrawn);
     }
     Ok(())
 }
@@ -999,6 +1116,111 @@ async fn attach_follow_ups(conn: &Connection, items: &mut [InboxItem]) -> Result
             .filter(|(thread, project, _)| *thread == item.event_id && *project == item.project_id)
             .map(|(_, _, follow_up)| follow_up.clone())
             .collect();
+    }
+    Ok(())
+}
+
+/// Give each ask on a page its newest nudge and, for an open one, who it waits
+/// on, in one read for the page.
+///
+/// Nothing is stored for either: an open ask waits on the agent when its newest
+/// nudge has no reply after it, and on the human otherwise. A nudge and a
+/// reply are looked up by the ids of entries already listed, and one held by
+/// another project is not the entry's own, so a listing shows nothing its
+/// confinement did not already allow.
+async fn attach_nudges(conn: &Connection, items: &mut [InboxItem]) -> Result<()> {
+    let asks: Vec<&str> = items
+        .iter()
+        .filter(|item| item.kind == "question" || item.kind == "approval")
+        .map(|item| item.event_id.as_str())
+        .collect();
+    if asks.is_empty() {
+        return Ok(());
+    }
+    let holes: Vec<String> = (1..=asks.len()).map(|at| format!("?{at}")).collect();
+    let mut rows = conn
+        .query(
+            &format!(
+                "SELECT e.thread_id, e.project_id, e.id, e.kind, e.actor, e.payload,
+                        e.created_at, d.delivered_at
+                 FROM events e LEFT JOIN follow_up_deliveries d ON d.event_id = e.id
+                 WHERE e.kind IN ('nudge', 'signal') AND e.thread_id IN ({}) ORDER BY e.id ASC",
+                holes.join(", ")
+            ),
+            asks.iter()
+                .map(|id| Value::Text(id.to_string()))
+                .collect::<Vec<_>>(),
+        )
+        .await
+        .map_err(engine)?;
+    let mut found: std::collections::HashMap<(String, String), Nudge> =
+        std::collections::HashMap::new();
+    while let Some(row) = rows.next().await.map_err(engine)? {
+        let kind = required_text(&row, 3)?;
+        let payload: Option<serde_json::Value> = match text_at(&row, 5)? {
+            Some(json) => Some(
+                serde_json::from_str(&json)
+                    .map_err(|err| Error::Engine(format!("stored payload is not JSON: {err}")))?,
+            ),
+            None => None,
+        };
+        let key = (required_text(&row, 0)?, required_text(&row, 1)?);
+        if kind == "nudge" {
+            let Some(ask) = payload
+                .as_ref()
+                .and_then(|payload| payload.get("ask"))
+                .and_then(serde_json::Value::as_str)
+            else {
+                continue;
+            };
+            found.insert(
+                key,
+                Nudge {
+                    event_id: required_text(&row, 2)?,
+                    ask: ask.to_string(),
+                    note: payload
+                        .as_ref()
+                        .and_then(|payload| payload.get("note"))
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string),
+                    at: required_text(&row, 6)?,
+                    actor: required_text(&row, 4)?,
+                    delivered_at: text_at(&row, 7)?,
+                    reply: None,
+                },
+            );
+        } else if let Some(respond) = respond_of(&kind, payload.as_ref())
+            && let Some(nudge) = found.get_mut(&key)
+            && nudge.reply.is_none()
+        {
+            nudge.reply = Some(NudgeReply {
+                respond,
+                body: payload
+                    .as_ref()
+                    .and_then(|payload| payload.get("body"))
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string),
+                at: required_text(&row, 6)?,
+                event_id: required_text(&row, 2)?,
+            });
+        }
+    }
+    for item in items.iter_mut() {
+        if item.kind != "question" && item.kind != "approval" {
+            continue;
+        }
+        item.nudge = found
+            .get(&(item.event_id.clone(), item.project_id.clone()))
+            .cloned();
+        item.waiting_on = if item.status == "action" || item.status == "waiting" {
+            let asked = item
+                .nudge
+                .as_ref()
+                .is_some_and(|nudge| nudge.reply.is_none());
+            Some(if asked { "agent" } else { "human" })
+        } else {
+            None
+        };
     }
     Ok(())
 }
@@ -1088,6 +1310,7 @@ pub async fn open_items(db: &Database, limit: i64) -> Result<Vec<InboxItem>> {
         items.push(item_from_row(&row)?);
     }
     drop(rows);
+    attach_nudges(&conn, &mut items).await?;
     attach_parents(&conn, &mut items).await?;
     name_projects(&conn, &mut items).await?;
     Ok(items)
@@ -1559,6 +1782,8 @@ fn item_from_row(row: &Row) -> Result<InboxItem> {
         decision: None,
         answer: None,
         follow_ups: Vec::new(),
+        nudge: None,
+        waiting_on: None,
         parent: None,
         project_display_name: None,
         expires_at: text_at(row, 9)?,

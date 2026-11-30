@@ -13,6 +13,8 @@ use crate::error::{Error, Result};
 pub const OP_DECISION: &str = "decision";
 pub const OP_ANSWER: &str = "answer";
 pub const OP_FOLLOW_UP: &str = "follow_up";
+pub const OP_NUDGE: &str = "nudge";
+pub const OP_RESPOND: &str = "respond";
 pub const OP_ARTIFACT_PUBLISH: &str = "artifact:publish";
 pub const OP_ARTIFACT_UPDATE: &str = "artifact:update";
 pub const OP_COMMENT: &str = "comment";
@@ -152,6 +154,54 @@ pub async fn record_follow_up(
         conn,
         project_id,
         OP_FOLLOW_UP,
+        key,
+        Some(event_id),
+        None,
+        None,
+        None,
+        Some(ask_id),
+        created_at,
+    )
+    .await
+}
+
+/// Record a nudge key against the nudge it produced and the ask it was sent on.
+pub async fn record_nudge(
+    conn: &Connection,
+    project_id: &str,
+    key: &str,
+    event_id: &str,
+    ask_id: &str,
+    created_at: &str,
+) -> Result<()> {
+    record_row(
+        conn,
+        project_id,
+        OP_NUDGE,
+        key,
+        Some(event_id),
+        None,
+        None,
+        None,
+        Some(ask_id),
+        created_at,
+    )
+    .await
+}
+
+/// Record a reply key against the event it produced and the ask it replied to.
+pub async fn record_respond(
+    conn: &Connection,
+    project_id: &str,
+    key: &str,
+    event_id: &str,
+    ask_id: &str,
+    created_at: &str,
+) -> Result<()> {
+    record_row(
+        conn,
+        project_id,
+        OP_RESPOND,
         key,
         Some(event_id),
         None,

@@ -1,10 +1,10 @@
 //! The home summary, the inbox listing, answering a question, following up
-//! on an answer, and reading an ask's thread.
+//! on an answer, nudging an open ask, and reading an ask's thread.
 
 use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::app::AppState;
@@ -334,6 +334,55 @@ pub async fn follow_up(
 
     state.notify();
     Ok(Json(AnswerResult { event_id }))
+}
+
+/// The body for a nudge on an open ask.
+#[derive(Debug, Deserialize)]
+pub struct NudgeBody {
+    /// What the human asks the agent: `relevance` or `context`.
+    pub ask: String,
+    /// Optional words for the agent, at most 2000 characters.
+    #[serde(default)]
+    pub note: Option<String>,
+    /// Optional idempotency key, so a retried nudge returns the original.
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+/// `POST /api/v1/inbox/{event_id}/nudge`
+///
+/// A valid bearer token is required. Appends a nudge to an open question or
+/// approval, recorded under the token's principal, and answers 201 with its
+/// `event_id`. The ask stays open and the human may still answer it. An
+/// enrolment approval, an unknown `ask`, a note over 2000 characters and an
+/// event that is not a question or an approval are a 400; an unknown or
+/// untracked id is a 404. A resolved ask, one with a nudge no reply has
+/// answered, one asked in a pruned session and one past its deadline are a 409.
+pub async fn nudge(
+    State(state): State<AppState>,
+    ProblemPath(event_id): ProblemPath<String>,
+    headers: HeaderMap,
+    body: std::result::Result<Json<NudgeBody>, JsonRejection>,
+) -> std::result::Result<(StatusCode, Json<AnswerResult>), Problem> {
+    let principal = crate::http::auth::admin(&state, bearer_token(&headers).as_deref())?;
+
+    let payload = json_body(body, "nudge body must be JSON with an ask field")?;
+
+    state.settle_before_read().await;
+    let event_id = question_store::nudge(
+        &state.db,
+        state.config.events_per_project.per_project,
+        &principal.writer(None),
+        &event_id,
+        &payload.ask,
+        payload.note.as_deref(),
+        payload.idempotency_key.as_deref(),
+    )
+    .await
+    .map_err(|err| Problem::from_error(&err))?;
+
+    state.notify();
+    Ok((StatusCode::CREATED, Json(AnswerResult { event_id })))
 }
 
 /// The body for a decision on an approval.

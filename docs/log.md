@@ -6,6 +6,16 @@ software release notes and the repository changelog.
 
 ## 2026-11-30
 
+### The hub accepts a nudge on an open ask
+
+* **Update**: [REST API](/reference/rest-api.md) lists
+  `POST /api/v1/inbox/:id/nudge`, the `nudge` and `waiting_on` fields of an
+  inbox entry, `withdrawn` on an answer and the `nudge` role of a thread entry.
+  [Data model](/architecture/data-model.md) and [MCP tools](/reference/mcp-tools.md)
+  count the new `nudge` kind.
+  [ADR 0043](/adr/0043-nudges-ask-an-agent-without-answering.md) records the
+  event kind, the derived state and the agent's reply.
+
 ### A phone can unpair itself
 
 * **Update**: [REST API](/reference/rest-api.md) lists `DELETE /api/v1/devices/me`,
