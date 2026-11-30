@@ -9,6 +9,9 @@ sealed interface RunOutcome {
 
   data class Later(val until: Instant) : RunOutcome
 
+  /** The person asked the agent about it instead (a nudge): the ask stays open and leaves the run like Later. */
+  data class Asked(val ask: NudgeAsk) : RunOutcome
+
   /** Passed over without an answer, as walk mode's "next" does. It stays on Now. */
   data object Skipped : RunOutcome
 }
@@ -43,6 +46,9 @@ data class FocusRun(
   fun answered(askId: String, label: String, waiting: Set<String>): FocusRun = moveOn(askId, RunOutcome.Answered(label), waiting)
 
   fun later(askId: String, until: Instant, waiting: Set<String>): FocusRun = moveOn(askId, RunOutcome.Later(until), waiting)
+
+  /** A nudge held for the ask: the run moves on as it does for Later. Undo brings the ask back. */
+  fun asked(askId: String, ask: NudgeAsk, waiting: Set<String>): FocusRun = moveOn(askId, RunOutcome.Asked(ask), waiting)
 
   private fun moveOn(askId: String, outcome: RunOutcome, waiting: Set<String>): FocusRun {
     val at = asks.indexOfFirst { it.id == askId }
@@ -125,6 +131,9 @@ data class FollowTarget(val ask: Ask, val label: String, val at: Instant)
 /** The bar that takes the undo bar's place once nothing is held: the last answer sent, with Follow up. */
 data class FollowBar(val target: FollowTarget, val message: String)
 
+/** An ask the run asked the agent about, and where that stands now, in words. */
+data class AskedLine(val ask: Ask, val line: String)
+
 /** The planned stop: what was answered, what can wait, and whether to keep going. */
 data class RunDone(
   val answered: List<Pair<Ask, String>>,
@@ -135,6 +144,8 @@ data class RunDone(
   val dueLine: String,
   /** What the person decided: a pile answered together is one decision. */
   val decisions: Int = answered.size,
+  /** The asks the run put to the agent instead of answering. */
+  val asked: List<AskedLine> = emptyList(),
 ) {
   val headline: String
     get() =
@@ -158,7 +169,7 @@ data class RunView(
     /** [sent] is what this phone sent per ask, and [unsent] the asks whose answer still waits in the outbox: neither can be followed up yet. */
     fun of(
       raw: FocusRun, steady: SteadyView, held: Map<String, HeldDecision>, waiting: Set<String>, now: Instant = Instant.now(),
-      sent: Map<String, Sent> = emptyMap(), unsent: Set<String> = emptySet(),
+      sent: Map<String, Sent> = emptyMap(), unsent: Set<String> = emptySet(), latest: Map<String, Ask> = emptyMap(),
     ): RunView {
       val run = raw.settle(waiting)
       val inRun = run.asks.mapTo(HashSet()) { it.id }
@@ -173,7 +184,8 @@ data class RunView(
       // The last answer sent, with Follow up, takes the undo bar's place once nothing is held. The done screen lists every one.
       val follow = if (undo != null) null else run.outcomes.keys.lastOrNull { it in targets }?.let { id -> targets.getValue(id).let { t -> FollowBar(t, "Sent to ${t.ask.agent}: ${t.label}") } }
       if (!run.done) {
-        val current = run.asks[run.index]
+        // The ask as the hub has it now: an agent's reply may have added to it since the run began.
+        val current = run.asks[run.index].let { latest[it.id] ?: it }
         val candidates = run.asks.filterIndexed { i, a -> i >= run.index && a.id !in run.outcomes && a.id in waiting }
         return RunView(run, current, run.position(), undo, null, Piles.offer(current, candidates, now), follow, targets)
       }
@@ -190,7 +202,23 @@ data class RunView(
       val answeredIds = answered.mapTo(HashSet()) { it.first.id }
       val piles = run.piled.map { g -> g.count { it in answeredIds } }.filter { it > 0 }
       val decisions = answered.size - piles.sum() + piles.size
-      return RunView(run, null, "Run done", undo, RunDone(answered, left, FocusRun.offer(steady), steady.fresh.size, dueLine, decisions), follow = follow, targets = targets)
+      return RunView(run, null, "Run done", undo, RunDone(answered, left, FocusRun.offer(steady), steady.fresh.size, dueLine, decisions, asked(run, latest, held)), follow = follow, targets = targets)
+    }
+
+    private fun asked(run: FocusRun, latest: Map<String, Ask>, held: Map<String, HeldDecision>): List<AskedLine> =
+      run.asks.mapNotNull { a ->
+        val o = run.outcomes[a.id] as? RunOutcome.Asked ?: return@mapNotNull null
+        val now = latest[a.id] ?: a
+        AskedLine(now, askedLine(now, o.ask, a.id in held))
+      }
+
+    /** Where an ask the run put to the agent stands: still waiting for it, replied, withdrawn or answered some other way. */
+    private fun askedLine(ask: Ask, kind: NudgeAsk, held: Boolean): String {
+      if (ask.status == AskStatus.Withdrawn) return "Withdrawn by ${ask.decidedBy ?: ask.agent}" + ask.decidedWith?.let { ": $it" }.orEmpty()
+      if (!ask.waiting) return "answered, no longer waits"
+      val reply = ask.reply
+      if (reply != null && !held) return "${NudgeWords.replied(ask.agent, reply)} · back in Needs you"
+      return (if (kind == NudgeAsk.Context) "asked for more" else "asked if it still matters") + " · waits on Now when it replies"
     }
 
     /** The answer the run held last: the latest to go, and of two that go together, the one held after. */
@@ -199,6 +227,7 @@ data class RunView(
 
     private fun undoBar(newest: HeldDecision, held: Map<String, HeldDecision>, inRun: Set<String>): UndoBar {
       val d = newest.decision
+      d.kind.nudge?.let { return UndoBar(d.askId, NudgeWords.held(d.agent, it, d.sentence)) }
       val group = newest.group
       val together = if (group == null) 1 else held.values.count { it.group == group && it.decision.askId in inRun }
       if (together < 2) return UndoBar(d.askId, "Sent to ${d.agent}: ${newest.label}")

@@ -30,8 +30,9 @@ object NowBuilder {
     val queuedIds = state.outbox.filter { !it.refused }.map { it.askId }.toSet() + state.held.keys + state.sent.keys
     val waiting = snap?.asks.orEmpty().filter { it.waiting }.sortedByDescending { it.askedAt }
     val snoozed = { a: Ask -> state.snoozes[a.id]?.isAfter(now) == true }
-    val needs = waiting.filter { it.id !in queuedIds && !snoozed(it) }
-    val wait = waiting.filter { it.id !in queuedIds && snoozed(it) }
+    // An ask the agent was nudged about does not need the person until it replies, and is not forgotten: it waits under Can wait.
+    val needs = waiting.filter { it.id !in queuedIds && !snoozed(it) && !it.waitingOnAgent }
+    val wait = waiting.filter { it.id !in queuedIds && (snoozed(it) || it.waitingOnAgent) }
     val toSend =
       state.outbox.filter { !it.refused }.sortedByDescending { it.queuedAtEpochMilli }
         .map { q -> QueuedRow(snap?.asks?.firstOrNull { it.id == q.askId }, q) }

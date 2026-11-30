@@ -2,6 +2,11 @@ package dev.agync.agenthub.data
 
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskStatus
+import dev.agync.agenthub.model.Nudge
+import dev.agync.agenthub.model.NudgeAsk
+import dev.agync.agenthub.model.NudgeWords
+import dev.agync.agenthub.model.PendingNudge
+import dev.agync.agenthub.model.WaitingOn
 import dev.agync.agenthub.model.Sent
 import java.time.Clock
 import java.time.Duration
@@ -63,6 +68,8 @@ data class HubState(
   val sent: Map<String, Sent> = emptyMap(),
   /** Follow-ups written while the hub could not be reached, oldest first. They send when it is back. */
   val followUps: List<QueuedFollowUp> = emptyList(),
+  /** Nudges written while the hub could not be reached, oldest first. They send when it is back. */
+  val nudges: List<QueuedNudge> = emptyList(),
 )
 
 /** A project's digest marked seen up to its newest update, [eventId] at [at]. */
@@ -102,6 +109,7 @@ class HubRepository(
   private val heldKey = "held." + hub.id
   private val seenStoreKey = "seenp." + hub.id
   private val followUpKey = "followups." + hub.id
+  private val nudgeKey = "nudges." + hub.id
 
   // Guards the held map, its timers and what is on its way, so an answer is claimed for sending exactly once.
   private val holdLock = Any()
@@ -128,6 +136,7 @@ class HubRepository(
           connection = if (hub.unpaired) Connection.Unpaired else Connection.Connecting,
           outbox = loadOutbox(),
           followUps = loadFollowUps(),
+          nudges = loadNudges(),
           snoozes = loadSnoozes(),
           seenAt = store.get(seenKey)?.toLongOrNull()?.let(Instant::ofEpochMilli),
           seenCursors = seen.cursorEpochMilli.mapValues { Instant.ofEpochMilli(it.value) },
@@ -154,7 +163,7 @@ class HubRepository(
     val left = loadHeld()
     if (left.isNotEmpty()) {
       synchronized(holdLock) { left.forEach { inflight[it.decision.askId] = it } }
-      _state.update { s -> s.copy(sent = s.sent + left.associate { it.decision.askId to Sent(it.label, it.decision.queuedAt) }) }
+      _state.update { s -> s.copy(sent = s.sent + left.associate { it.decision.askId to Sent(it.label, it.decision.queuedAt, it.decision.kind.nudge != null) }) }
       left.forEach { h -> scope.launch { deliverHeld(h) } }
     }
   }
@@ -166,7 +175,7 @@ class HubRepository(
     // A hub that revoked this phone is not asked again: the person pairs again.
     if (hub.unpaired) return
     try {
-      val snapshot = client.now()
+      val snapshot = overlay(client.now())
       checkVersion(snapshot.info.version)
       val info = snapshot.info
       if (!hub.wasActive && !activeReported) {
@@ -182,12 +191,13 @@ class HubRepository(
         if (it.connection == Connection.Online && it.lastVia == via && it.snapshot?.sameContentAs(snapshot) == true) it
         else it.copy(connection = Connection.Online, snapshot = snapshot, lastVia = via)
       }
-      if (flushOutbox()) {
+      val flushed = flushOutbox()
+      flushFollowUps()
+      if (flushNudges() || flushed) {
         // What waited has gone through, so what the hub holds has moved on.
-        val after = client.now()
+        val after = overlay(client.now())
         _state.update { if (it.snapshot?.sameContentAs(after) == true) it else it.copy(snapshot = after) }
       }
-      flushFollowUps()
       pushOwed()
     } catch (e: HubException) {
       settle(e)
@@ -249,7 +259,7 @@ class HubRepository(
     val h = HeldDecision(q, label, q.queuedAtEpochMilli + holdWindow.toMillis())
     synchronized(holdLock) {
       if (q.askId in _state.value.held || q.askId in inflight) return false
-      _state.update { s -> s.copy(held = s.held + (q.askId to h), sent = s.sent + (q.askId to Sent(label, q.queuedAt))) }
+      _state.update { s -> s.copy(held = s.held + (q.askId to h), sent = s.sent + (q.askId to Sent(label, q.queuedAt, q.kind.nudge != null))) }
       timers[q.askId] =
         scope.launch {
           delay(holdWindow.toMillis())
@@ -344,12 +354,143 @@ class HubRepository(
   /** Sends what was held. It stays in the store until the hub has answered, so a process that dies meanwhile sends it on its next start. */
   private suspend fun deliverHeld(h: HeldDecision) {
     val q = h.decision
+    if (q.kind.nudge != null) return deliverNudge(h)
     val r = send(q.copy(queuedAtEpochMilli = clock.instant().toEpochMilli())) { deliver(q) }
     synchronized(holdLock) { inflight.remove(q.askId) }
     persistHeld()
     if (r != SendResult.Sent && r != SendResult.Queued) _state.update { s -> s.copy(sent = s.sent - q.askId) }
     _released.tryEmit(Released(q, h.label, r, h.group))
   }
+
+  /**
+   * Holds a nudge on this phone for the hold window with an Undo, then sends it, as [holdAnswer] holds an answer. False
+   * when the ask cannot take one (the hub does not say who it waits on, an agent already has a nudge, or it is not a
+   * question or an approval) or an answer or nudge is already held for it.
+   */
+  fun holdNudge(ask: Ask, kind: NudgeAsk, note: String?): Boolean {
+    if (!ask.canNudge) return false
+    val text = note?.trim()?.takeIf { it.isNotEmpty() }?.take(NudgeWords.MAX)
+    return hold(decisionFor(ask, DecisionKind.of(kind), text = text), NudgeWords.label(kind))
+  }
+
+  /** Sends what was held as a nudge. It is told by [Released] like an answer, and never lands in the answers' outbox. */
+  private suspend fun deliverNudge(h: HeldDecision) {
+    val q = h.decision
+    val r = sendNudge(q)
+    synchronized(holdLock) { inflight.remove(q.askId) }
+    persistHeld()
+    // A nudge is not an answer: the ask is not "sent", it waits on the agent, or it is back on the person if the hub said no.
+    _state.update { s -> s.copy(sent = s.sent - q.askId) }
+    _released.tryEmit(Released(q, h.label, r, h.group))
+  }
+
+  private suspend fun sendNudge(q: QueuedDecision): SendResult {
+    val kind = q.kind.nudge ?: return SendResult.Failed
+    val key = NudgeWords.key(q.askId, kind, q.text, q.queuedAtEpochMilli)
+    // A send that was started is finished or queued even when the screen that asked for it goes away.
+    return withContext(NonCancellable) {
+      mutex.withLock {
+        try {
+          val id = client.nudge(q.askId, kind, q.text, key)
+          patchNudge(q.askId, Nudge(id.ifEmpty { key }, kind, q.text, clock.instant()))
+          refreshLocked()
+          SendResult.Sent
+        } catch (e: HubException.Unreachable) {
+          replaceNudge(QueuedNudge(q.askId, key, kind, q.text, q.agent, q.sentence, q.queuedAtEpochMilli))
+          patchNudge(q.askId, Nudge(key, kind, q.text, clock.instant(), queued = true))
+          settle(e)
+          SendResult.Queued
+        } catch (e: HubException.NotAllowed) {
+          SendResult.NotAllowed
+        } catch (e: HubException.Rejected) {
+          SendResult.Rejected(e.status, e.detail)
+        } catch (e: HubException.ServerError) {
+          SendResult.Failed
+        } catch (e: HubException) {
+          settle(e)
+          SendResult.Failed
+        }
+      }
+    }
+  }
+
+  /** The ask as it reads once its nudge is sent or waiting to be: on the agent, with the nudge. The next refresh puts the hub's own copy over it. */
+  private fun patchNudge(askId: String, nudge: Nudge) {
+    _state.update { s -> s.copy(snapshot = s.snapshot?.let { snap -> snap.copy(asks = snap.asks.map { a -> if (a.id == askId) a.copy(waitingOn = WaitingOn.Agent, nudge = nudge) else a }) }) }
+  }
+
+  /** The hub's Now with each nudge that waits on this phone laid over its ask, so the ask reads as asked until the nudge goes. */
+  private fun overlay(snapshot: NowSnapshot): NowSnapshot {
+    val waiting = _state.value.nudges.filter { it.refusal == null }.associateBy { it.askId }
+    if (waiting.isEmpty()) return snapshot
+    return snapshot.copy(
+      asks = snapshot.asks.map { a ->
+        val q = waiting[a.id]
+        if (q != null && a.waitingOn == WaitingOn.Human) a.copy(waitingOn = WaitingOn.Agent, nudge = Nudge(q.key, q.ask, q.note, q.queuedAt, queued = true)) else a
+      },
+    )
+  }
+
+  private suspend fun flushNudges(): Boolean {
+    var changed = false
+    for (q in _state.value.nudges.filter { it.refusal == null }) {
+      // Cancelled while an earlier one was sending: it does not go.
+      if (_state.value.nudges.none { it.key == q.key }) continue
+      try {
+        client.nudge(q.askId, q.ask, q.note, q.key)
+        removeNudge(q.key)
+        changed = true
+      } catch (e: HubException.Rejected) {
+        // The hub will never take it, such as an ask answered meanwhile: the text stays, with why, to copy.
+        replaceNudge(q.copy(refusal = NudgeWords.refused(e.status, e.detail, q.agent)), onlyIfKept = true)
+        changed = true
+      } catch (e: HubException.NotAllowed) {
+        replaceNudge(q.copy(refusal = "The hub does not let a phone do this."), onlyIfKept = true)
+        changed = true
+      } catch (e: HubException.ServerError) {
+        // Left for the next refresh, and the rest still go.
+      } catch (e: HubException.Unreachable) {
+        return changed
+      } catch (e: HubException) {
+        settle(e)
+        return changed
+      }
+    }
+    return changed
+  }
+
+  /** Nudges for an ask that wait on this phone, or were turned down by the hub, oldest first. */
+  fun pendingNudges(askId: String): List<PendingNudge> = _state.value.nudges.filter { it.askId == askId }.map { PendingNudge(it.key, it.ask, it.note, it.queuedAt, it.refusal) }
+
+  /** Drops a nudge that has not been sent, or that the hub refused. The ask reads as waiting on you again. */
+  fun dropNudge(key: String) {
+    removeNudge(key)
+    _state.update { s ->
+      s.copy(
+        snapshot = s.snapshot?.let { snap ->
+          snap.copy(asks = snap.asks.map { a -> if (a.nudge?.queued == true && a.nudge.eventId == key) a.copy(waitingOn = WaitingOn.Human, nudge = null) else a })
+        },
+      )
+    }
+  }
+
+  private fun replaceNudge(q: QueuedNudge, onlyIfKept: Boolean = false) {
+    _state.update { s ->
+      val kept = s.nudges.any { it.key == q.key }
+      if (!kept && onlyIfKept) s else s.copy(nudges = if (kept) s.nudges.map { if (it.key == q.key) q else it } else s.nudges + q)
+    }
+    persistNudges()
+  }
+
+  private fun removeNudge(key: String) {
+    _state.update { s -> s.copy(nudges = s.nudges.filter { it.key != key }) }
+    persistNudges()
+  }
+
+  private fun loadNudges(): List<QueuedNudge> =
+    store.get(nudgeKey)?.let { runCatching { StoreJson.decodeFromString(ListSerializer(QueuedNudge.serializer()), it) }.getOrNull() }.orEmpty()
+
+  private fun persistNudges() = store.put(nudgeKey, StoreJson.encodeToString(ListSerializer(QueuedNudge.serializer()), _state.value.nudges))
 
   /**
    * Stops this repository's timers, as when its hub is paired again or forgotten. What it held stays in the store, so
@@ -556,6 +697,7 @@ class HubRepository(
       DecisionKind.TurnAway -> client.admit(q.askId, false, q.name.orEmpty(), q.grants)
       DecisionKind.Resolve -> client.resolveIdea(q.askId)
       DecisionKind.Clear -> client.clearIdea(q.askId)
+      DecisionKind.NudgeRelevance, DecisionKind.NudgeContext -> error("a nudge is sent by deliverNudge, never from the answers' outbox")
     }
 
   fun queuedFor(askId: String): QueuedDecision? = _state.value.outbox.firstOrNull { it.askId == askId }

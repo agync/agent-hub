@@ -21,10 +21,13 @@ sealed interface RowState {
 
   /** The answer waits in this phone's outbox until the hub is back. */
   data object Queued : RowState
+
+  /** The person asked the agent about this ask and it has not replied. The row keeps its place until the list is put together again. */
+  data class Asked(val nudge: Nudge) : RowState
 }
 
 /** What this phone sent for an ask, as the person reads it back. */
-data class Sent(val label: String, val at: Instant)
+data class Sent(val label: String, val at: Instant, val nudge: Boolean = false)
 
 data class SteadyRow(val ask: Ask, val group: SteadyGroup, val state: RowState)
 
@@ -39,7 +42,8 @@ data class SteadyHold(val held: List<Held>)
  */
 data class SteadyView(val rows: List<SteadyRow> = emptyList(), val fresh: List<Ask> = emptyList()) {
   val open: Int get() = rows.count { it.state is RowState.Open }
-  val answered: Int get() = rows.count { it.state is RowState.Answered || it.state is RowState.Holding }
+  val answered: Int
+    get() = rows.count { (it.state is RowState.Answered && it.state.sent?.nudge != true) || (it.state is RowState.Holding && !it.state.sent.nudge) }
 
   fun visible(expanded: Boolean): List<SteadyRow> = if (expanded) rows else rows.take(SteadyList.SHOWN)
 }
@@ -81,7 +85,7 @@ object SteadyList {
     val snoozed = { a: Ask -> state.snoozes[a.id]?.isAfter(now) == true }
     val onItsWay = { a: Ask -> a.id in sent && a.id !in state.held && a.id !in queued }
     // An answer this phone holds or keeps waiting to send has not reached the hub, so its row stays through a new order.
-    val needs = waiting.filter { !snoozed(it) && !onItsWay(it) }
+    val needs = waiting.filter { !snoozed(it) && !onItsWay(it) && !it.waitingOnAgent }
     val kept = hold ?: SteadyHold(order(needs, now, zone))
     val live = waiting.associateBy { it.id }
     val rows =
@@ -92,6 +96,7 @@ object SteadyList {
             h.ask.id in state.held -> state.held.getValue(h.ask.id).let { RowState.Holding(sent[h.ask.id] ?: Sent(it.label, it.decision.queuedAt)) }
             h.ask.id in queued -> RowState.Queued
             ask != null && onItsWay(ask) -> RowState.Answered(sent[ask.id])
+            ask != null && ask.waitingOnAgent && ask.nudge != null -> RowState.Asked(ask.nudge)
             ask != null && snoozed(ask) -> RowState.Later(state.snoozes.getValue(ask.id))
             ask != null -> RowState.Open
             else -> RowState.Answered(sent[h.ask.id])

@@ -9,7 +9,7 @@ data class FollowUp(val id: String, val body: String, val at: Instant, val deliv
 data class AskParent(val id: String, val summary: String?)
 
 /** What an entry on an ask's thread is, as the hub names it. */
-enum class ThreadRole { Ask, LinkedAsk, Answer, Decision, FollowUp, Reply }
+enum class ThreadRole { Ask, LinkedAsk, Answer, Decision, FollowUp, Reply, Nudge }
 
 /**
  * One entry on an ask's thread. [askId] is the ask the entry belongs to: its own id for an ask, otherwise the ask
@@ -25,6 +25,10 @@ data class ThreadEntry(
   val at: Instant,
   val deliveredAt: Instant? = null,
   val open: Boolean = false,
+  /** On an agent's reply to a nudge: how it answered. */
+  val respond: Respond? = null,
+  /** On a nudge: what it asked. */
+  val nudgeAsk: NudgeAsk? = null,
 )
 
 /**
@@ -54,6 +58,8 @@ data class ThreadRow(
   val accent: Boolean = false,
   /** A follow-up that has not been sent: the key that names it, so it can be copied or dropped. */
   val pendingKey: String? = null,
+  /** What a copy glyph on the row copies, when that is not the row's own text: a nudge's note without the words round it. */
+  val copyText: String? = null,
 )
 
 object ThreadRows {
@@ -63,6 +69,7 @@ object ThreadRows {
       ThreadRole.Answer, ThreadRole.Decision -> "↳"
       ThreadRole.FollowUp -> "↷"
       ThreadRole.Reply -> "·"
+      ThreadRole.Nudge -> "→"
     }
 
   /**
@@ -70,13 +77,13 @@ object ThreadRows {
    * has no row of its own; a linked ask and everything on its thread is set in. Follow-ups still waiting on this phone
    * come last, since they were written last.
    */
-  fun of(viewed: String, thread: AskThread, pending: List<PendingFollowUp>, fmt: Fmt, session: SessionNote?): List<ThreadRow> {
+  fun of(viewed: String, thread: AskThread, pending: List<PendingFollowUp>, fmt: Fmt, session: SessionNote?, pendingNudges: List<PendingNudge> = emptyList()): List<ThreadRow> {
     val hub =
       (if (thread.fromHub) thread.entries.sortedBy { it.id } else thread.entries).filter { e -> !(e.askId == viewed && (e.role == ThreadRole.Ask || e.role == ThreadRole.LinkedAsk)) }.map { e ->
         ThreadRow(
           e.id, mark(e.role), e.who, e.byYou, text(e), fmt.time(e.at),
           status = when {
-            e.role == ThreadRole.FollowUp -> FollowUps.delivery(e.deliveredAt, fmt, session)
+            e.role == ThreadRole.FollowUp || e.role == ThreadRole.Nudge -> FollowUps.delivery(e.deliveredAt, fmt, session)
             e.role == ThreadRole.LinkedAsk && e.open -> "Waiting on you"
             else -> null
           },
@@ -88,6 +95,11 @@ object ThreadRows {
       ThreadRow(
         "pending-${p.key}", mark(ThreadRole.FollowUp), "You", true, p.body, fmt.time(p.at),
         status = p.refusal?.let { "Not sent: $it" } ?: FollowUps.WAITING, pendingKey = p.key,
+      )
+    } + pendingNudges.map { p ->
+      ThreadRow(
+        "pending-${p.key}", mark(ThreadRole.Nudge), "You", true, asked(p.ask, p.note), fmt.time(p.at),
+        status = p.refusal?.let { "Not sent: $it" } ?: FollowUps.WAITING, pendingKey = p.key, copyText = p.note.orEmpty(),
       )
     }
   }
@@ -105,8 +117,18 @@ object ThreadRows {
     return AskThread(ask.id, answer + ups, fromHub = false)
   }
 
+  private fun asked(ask: NudgeAsk?, note: String?): String =
+    (if (ask == NudgeAsk.Context) "asked for more" else "asked if it still matters") + note?.trim()?.takeIf { it.isNotEmpty() }?.let { ": $it" }.orEmpty()
+
   private fun text(e: ThreadEntry): String =
     when (e.role) {
+      ThreadRole.Nudge -> asked(e.nudgeAsk, e.text)
+      ThreadRole.Reply ->
+        when (e.respond) {
+          Respond.Context -> "added context" + e.text.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
+          Respond.Relevant -> "says it still matters" + e.text.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
+          null -> e.text
+        }
       ThreadRole.Ask -> "asked: ${e.text}"
       ThreadRole.LinkedAsk -> "asks: ${e.text}"
       // An answer is read as it was chosen, without the agent's mark on it.

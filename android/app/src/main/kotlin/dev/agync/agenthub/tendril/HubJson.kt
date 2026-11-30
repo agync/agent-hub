@@ -16,6 +16,11 @@ import dev.agync.agenthub.model.EventKind
 import dev.agync.agenthub.model.FeedEvent
 import dev.agync.agenthub.model.FollowUp
 import dev.agync.agenthub.model.Member
+import dev.agync.agenthub.model.Nudge
+import dev.agync.agenthub.model.NudgeAsk
+import dev.agync.agenthub.model.NudgeReply
+import dev.agync.agenthub.model.Respond
+import dev.agync.agenthub.model.WaitingOn
 import dev.agync.agenthub.model.Participant
 import dev.agync.agenthub.model.ProjectSummary
 import dev.agync.agenthub.model.Receipts
@@ -84,6 +89,7 @@ internal object HubJson {
         waiting -> AskStatus.Waiting
         kind == AskKind.Idea -> if (item.str("status") == "cleared") AskStatus.Cleared else AskStatus.Resolved
         decision?.bool("expired") == true || answer?.bool("expired") == true -> AskStatus.ClosedAtDeadline
+        answer?.bool("withdrawn") == true -> AskStatus.Withdrawn
         decision?.str("decision")?.startsWith("approve") == true -> if (isEnrol) AskStatus.Admitted else AskStatus.Approved
         decision != null -> if (isEnrol) AskStatus.TurnedAway else AskStatus.Declined
         else -> AskStatus.Answered
@@ -109,11 +115,25 @@ internal object HubJson {
       enrolment = if (isEnrol) Enrolment(machine = machineName, memberId = payload.str("member"), firstAgent = author?.str("agent"), from = payload.str("source"), reason = payload.str("why"), requestedProjects = payload.strings("projects")) else null,
       status = outcome,
       decidedAt = (decision?.time("decided_at") ?: answer?.time("answered_at")),
-      decidedWith = decision?.str("note") ?: answer?.str("body"),
+      decidedWith = decision?.str("note") ?: answer?.str("body") ?: answer?.takeIf { it.bool("withdrawn") == true }?.str("reason"),
       decidedBy = decision?.str("actor") ?: answer?.str("actor"),
       followUps = item["follow_ups"]?.rows().orEmpty().mapNotNull(::followUp),
       parent = item.sub("parent")?.let { p -> p.str("event_id")?.let { AskParent(it, p.str("summary")) } },
+      waitingOn = if (!waiting) null else when (item.str("waiting_on")) { "agent" -> WaitingOn.Agent; "human" -> WaitingOn.Human; else -> null },
+      nudge = item.sub("nudge")?.let(::nudge),
     )
+  }
+
+  /** The newest nudge on an ask, with the agent's reply when there is one. A shape the app does not know is left out. */
+  private fun nudge(n: JsonObject): Nudge? {
+    val id = n.str("event_id") ?: return null
+    val ask = NudgeAsk.of(n.str("ask")) ?: return null
+    val reply =
+      n.sub("reply")?.let { r ->
+        val respond = Respond.of(r.str("respond")) ?: return@let null
+        NudgeReply(respond, r.str("body"), r.time("at") ?: return@let null, r.str("event_id") ?: return@let null)
+      }
+    return Nudge(id, ask, n.str("note"), n.time("at") ?: return null, n.str("actor") ?: "human", n.time("delivered_at"), reply)
   }
 
   private fun followUp(f: JsonObject): FollowUp? {
@@ -134,6 +154,7 @@ internal object HubJson {
             "answer" -> ThreadRole.Answer
             "decision" -> ThreadRole.Decision
             "follow_up" -> ThreadRole.FollowUp
+            "nudge" -> ThreadRole.Nudge
             "reply" -> ThreadRole.Reply
             else -> return@mapNotNull null
           }
@@ -141,15 +162,22 @@ internal object HubJson {
         val byHub = e.str("origin") == "hub"
         val byYou = !byHub && (e.str("actor") == "human" || author?.str("kind") == "human")
         val who = if (byHub) "The hub" else if (byYou) "You" else author?.sub("session")?.str("name") ?: author?.str("agent") ?: e.str("actor") ?: "an agent"
+        val payload = e.sub("payload")
+        val respond = Respond.of(e.str("respond"))
+        val withdrawn = payload?.takeIf { role == ThreadRole.Answer && it.bool("withdrawn") == true }?.let { listOfNotNull("Withdrawn", it.str("reason")).joinToString(": ") }
         val text =
           when (role) {
-            ThreadRole.Ask, ThreadRole.LinkedAsk, ThreadRole.Reply -> e.str("summary").orEmpty()
-            ThreadRole.Answer, ThreadRole.FollowUp -> e.str("body") ?: e.str("summary").orEmpty()
+            ThreadRole.Reply -> if (respond != null) e.str("body").orEmpty() else e.str("summary").orEmpty()
+            ThreadRole.Nudge -> e.str("body").orEmpty()
+            ThreadRole.Answer -> withdrawn ?: e.str("body") ?: e.str("summary").orEmpty()
+            ThreadRole.Ask, ThreadRole.LinkedAsk -> e.str("summary").orEmpty()
+            ThreadRole.FollowUp -> e.str("body") ?: e.str("summary").orEmpty()
             ThreadRole.Decision -> e.str("body") ?: e.str("decision")?.replaceFirstChar(Char::uppercase) ?: e.str("summary").orEmpty()
           }
         ThreadEntry(
           id, role, e.str("ask_id") ?: root, who, byYou, text, e.time("created_at") ?: now, e.time("delivered_at"),
           open = (role == ThreadRole.Ask || role == ThreadRole.LinkedAsk) && e.str("status") == "action",
+          respond = respond, nudgeAsk = if (role == ThreadRole.Nudge) NudgeAsk.of(payload?.str("ask")) else null,
         )
       }
     return AskThread(root, entries)

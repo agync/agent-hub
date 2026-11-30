@@ -6,6 +6,15 @@ software release notes and the repository changelog.
 
 ## 2026-11-30
 
+### The Android app can nudge an open ask
+
+* **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says
+  what the phone's **Not ready to answer** rows do: **Still relevant?** and
+  **Ask for more context** nudge the agent and leave the ask open, with the same
+  5 second undo as an answer, and the ask waits under Can wait until the agent
+  replies. [Phones](/operate/phones.md) lists the nudge among what a phone may
+  do, and says what a phone does with one when the hub is out of reach.
+
 ### The hub accepts a nudge on an open ask
 
 * **Update**: [REST API](/reference/rest-api.md) lists

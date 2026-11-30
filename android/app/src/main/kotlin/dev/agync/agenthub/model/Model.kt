@@ -6,7 +6,7 @@ import java.time.Instant
 enum class AskKind { Approval, Question, Joining, Idea }
 
 /** Where an ask stands on the hub. Everything but [Waiting] is decided and needs nothing. */
-enum class AskStatus { Waiting, Answered, Approved, Declined, Admitted, TurnedAway, ClosedAtDeadline, Resolved, Cleared }
+enum class AskStatus { Waiting, Answered, Approved, Declined, Admitted, TurnedAway, ClosedAtDeadline, Resolved, Cleared, Withdrawn }
 
 /** The receipts beside an ask: the things it points at. */
 data class Receipts(
@@ -96,8 +96,21 @@ data class Ask(
   val followUps: List<FollowUp> = emptyList(),
   /** The earlier ask this one follows from, when it is a linked ask. */
   val parent: AskParent? = null,
+  /** Who the open ask waits on, as the hub says. Null when the hub does not say, as one from before nudges does not. */
+  val waitingOn: WaitingOn? = null,
+  /** The newest nudge on the ask, with the agent's reply once there is one. */
+  val nudge: Nudge? = null,
 ) {
   val waiting: Boolean get() = status == AskStatus.Waiting
+
+  /** A nudge was sent and the agent has not replied. The ask sits under Can wait until it does. */
+  val waitingOnAgent: Boolean get() = waiting && waitingOn == WaitingOn.Agent
+
+  /** The agent's answer to the newest nudge, while the ask is back on the person. */
+  val reply: NudgeReply? get() = if (waiting && waitingOn == WaitingOn.Human) nudge?.reply else null
+
+  /** A question or an approval the hub knows how to nudge, with no nudge open. */
+  val canNudge: Boolean get() = waiting && waitingOn == WaitingOn.Human && (kind == AskKind.Question || kind == AskKind.Approval)
 }
 
 data class RelatedAsk(val agent: String, val sentence: String, val outcome: String, val whenLabel: String)

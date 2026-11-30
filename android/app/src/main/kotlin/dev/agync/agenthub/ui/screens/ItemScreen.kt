@@ -49,9 +49,13 @@ import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.AskStatus
 import dev.agync.agenthub.model.AskText
 import dev.agync.agenthub.model.Fmt
+import dev.agync.agenthub.model.NudgeAsk
+import dev.agync.agenthub.model.NudgeWords
 import dev.agync.agenthub.ui.components.FactList
 import dev.agync.agenthub.ui.components.FactValue
 import dev.agync.agenthub.ui.components.HubRow
+import dev.agync.agenthub.ui.components.AddedContext
+import dev.agync.agenthub.ui.components.NotReadyRows
 import dev.agync.agenthub.ui.components.OpenAnswers
 import dev.agync.agenthub.ui.components.QueuedLine
 import dev.agync.agenthub.ui.theme.ActionBar
@@ -99,6 +103,8 @@ data class ItemActions(
   val onDropFollowUp: (String) -> Unit = {},
   /** The composer was opened: an error left by an earlier send is no longer news. */
   val onFollowUpOpened: () -> Unit = {},
+  /** Asks the agent about this open ask instead of answering it: what to ask, and the note, if any. */
+  val onNudge: (NudgeAsk, String?) -> Unit = { _, _ -> },
 )
 
 /** The page title of an ask: its sentence, or its outcome once it is decided. */
@@ -114,6 +120,7 @@ fun itemTitle(ask: Ask, fmt: Fmt): String {
     AskStatus.ClosedAtDeadline -> "Closed at $at with no answer: ${ask.sentence}"
     AskStatus.Resolved -> "Resolved at $at: ${ask.sentence}"
     AskStatus.Cleared -> "Cleared at $at: ${ask.sentence}"
+    AskStatus.Withdrawn -> "Withdrawn at $at: ${ask.sentence}"
   }
 }
 
@@ -122,21 +129,26 @@ private fun outcomeWord(s: AskStatus): String = AskText.outcome(s)
 @Composable
 fun ItemScreen(
   ui: ItemUi, fmt: Fmt, now: Instant, actions: ItemActions, wide: Boolean = false, modifier: Modifier = Modifier, noteVersion: Int = 0, notice: String? = null,
-  followedUp: Int = 0, failures: Int = 0,
+  followedUp: Int = 0, failures: Int = 0, initialNudge: Boolean = false,
 ) {
   val c = Hub.colors
-  Column(modifier.fillMaxSize().background(c.bg)) {
-    when (ui) {
-      ItemUi.Loading -> SmallTopBar("", onBack = actions.onBack)
-      ItemUi.Missing -> {
-        SmallTopBar("", onBack = actions.onBack)
-        Text("This ask is no longer on the hub.", style = Hub.type.body.copy(color = c.ink2), modifier = Modifier.padding(24.dp))
+  // The Ask for more form is one sheet over the whole screen, so it is drawn beside the column and not inside it.
+  var nudging by rememberSaveable((ui as? ItemUi.Open)?.ask?.id) { mutableStateOf(initialNudge) }
+  Box(modifier.fillMaxSize().background(c.bg)) {
+    Column(Modifier.fillMaxSize()) {
+      when (ui) {
+        ItemUi.Loading -> SmallTopBar("", onBack = actions.onBack)
+        ItemUi.Missing -> {
+          SmallTopBar("", onBack = actions.onBack)
+          Text("This ask is no longer on the hub.", style = Hub.type.body.copy(color = c.ink2), modifier = Modifier.padding(24.dp))
+        }
+        is ItemUi.Open -> OpenItem(ui, fmt, now, actions, wide, noteVersion, notice) { nudging = true }
+        is ItemUi.Queued -> QueuedItem(ui, fmt, actions)
+        is ItemUi.Refused -> RefusedItem(ui, fmt, actions)
+        is ItemUi.Resolved -> ResolvedItem(ui, fmt, actions, notice, followedUp, failures)
       }
-      is ItemUi.Open -> OpenItem(ui, fmt, now, actions, wide, noteVersion, notice)
-      is ItemUi.Queued -> QueuedItem(ui, fmt, actions)
-      is ItemUi.Refused -> RefusedItem(ui, fmt, actions)
-      is ItemUi.Resolved -> ResolvedItem(ui, fmt, actions, notice, followedUp, failures)
     }
+    if (nudging && ui is ItemUi.Open) NudgeSheet(ui.ask.agent, ui.ask.sentence, { nudging = false }) { note -> nudging = false; actions.onNudge(NudgeAsk.Context, note) }
   }
 }
 
@@ -181,7 +193,7 @@ private fun TitleAndMeta(ask: Ask, fmt: Fmt, title: String = itemTitle(ask, fmt)
 fun deviceWord(): String = if (LocalConfiguration.current.smallestScreenWidthDp >= 600) "tablet" else "phone"
 
 @Composable
-private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: ItemActions, wide: Boolean, noteVersion: Int, notice: String?) {
+private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: ItemActions, wide: Boolean, noteVersion: Int, notice: String?, onAskForMore: () -> Unit) {
   val c = Hub.colors
   val ask = ui.ask
   val device = deviceWord()
@@ -213,9 +225,15 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
     }
   Row(Modifier.weight(1f).fillMaxWidth()) {
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+      val agentReply = ask.reply
       KindLine(ask.kind) {
-        if (ui.snoozedUntil != null) Text("Later on this $device, until ${fmt.time(ui.snoozedUntil)}", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2))
-        else StatusPill("Waiting on you")
+        when {
+          // The agent has the ask in hand: neutral ink with words and a hollow dot, since nothing waits on the person.
+          ask.waitingOnAgent -> StatusPill("Waiting on ${ask.agent}", neutral = true)
+          ui.snoozedUntil != null -> Text("Later on this $device, until ${fmt.time(ui.snoozedUntil)}", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2))
+          agentReply != null -> StatusPill(NudgeWords.updated(agentReply, fmt))
+          else -> StatusPill("Waiting on you")
+        }
       }
       TitleAndMeta(ask, fmt)
       AskText.reLine(ask)?.let { re ->
@@ -269,6 +287,9 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
           }
         }
       } else {
+        if (agentReply != null) AddedContext(ask.agent, agentReply, ask.nudge, fmt, Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 16.dp), a.onCopy)
+        val asked = ask.nudge?.takeIf { ask.waitingOnAgent && !it.queued }
+        if (asked != null) Text("Asked ${fmt.time(asked.at)}, no reply yet", style = Hub.type.meta.copy(fontSize = 15.sp, color = c.ink2), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
         ThreadSection(ui.rows, a.onCopy, a.onDropFollowUp)
         if (!wide) FactList(facts, Modifier.padding(top = 20.dp), centered = setOf("Event"))
         if (ask.kind == AskKind.Question && ask.related.isNotEmpty()) {
@@ -299,6 +320,7 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
         if (ask.kind == AskKind.Question && ask.answers.isNotEmpty()) {
           OpenAnswers(ask.agent, AnswerOptions.of(ask.answers), a.onAnswer, if (wide) null else { { replyFocus.requestFocus() } }, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp).widthIn(max = 640.dp))
         }
+        if (ask.canNudge) NotReadyRows(ask.agent, ask.sentence, { a.onNudge(NudgeAsk.Relevance, null) }, onAskForMore, Modifier.widthIn(max = 640.dp))
         if (wide && ask.kind == AskKind.Idea) {
           Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             HubField(reply, { reply = it }, Modifier.weight(1f), hint = "Add a note", description = "Note on the idea", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), onAction = { if (reply.isNotBlank()) a.onNote(reply) })
@@ -361,7 +383,7 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
       AskKind.Question -> {
         Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
           HubField(
-            reply, { reply = it }, Modifier.weight(1f), hint = "Or write a reply", description = "Reply to ${ask.agent}", focus = replyFocus,
+            reply, { reply = it }, Modifier.weight(1f), hint = "Your answer", description = "Reply to ${ask.agent}", focus = replyFocus,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), onAction = { if (reply.isNotBlank()) a.onAnswer(reply) },
           )
           Box(Modifier.size(52.dp).border(1.dp, c.lineStrong, ControlShape), contentAlignment = Alignment.Center) {

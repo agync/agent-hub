@@ -33,12 +33,17 @@ import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.model.LaterOption
 import dev.agync.agenthub.model.LaterTimes
 import dev.agync.agenthub.model.NowBuilder
+import dev.agync.agenthub.model.NudgeAsk
+import dev.agync.agenthub.model.NudgeWords
 import dev.agync.agenthub.ui.components.HubSheet
+import dev.agync.agenthub.ui.components.AddedContext
+import dev.agync.agenthub.ui.components.NotReadyRows
 import dev.agync.agenthub.ui.components.OpenAnswers
 import dev.agync.agenthub.ui.theme.ButtonKind
 import dev.agync.agenthub.ui.theme.ButtonSize
 import dev.agync.agenthub.ui.theme.Hub
 import dev.agync.agenthub.ui.theme.HubButton
+import dev.agync.agenthub.ui.theme.StatusPill
 import dev.agync.agenthub.ui.theme.TextAction
 import java.time.Instant
 
@@ -58,38 +63,52 @@ fun QuickSheet(
   onLater: (LaterOption) -> Unit,
   modifier: Modifier = Modifier,
   initialLater: Boolean = false,
+  /** Asks the agent about the ask: what to ask and the note, if any. The sheet closes after. */
+  onNudge: (NudgeAsk, String?) -> Unit = { _, _ -> },
+  initialNudge: Boolean = false,
 ) {
-  var choosingLater by rememberSaveable(ask.id) { mutableStateOf(initialLater) }
+  // The sheet holds one thing at a time: the ask, the Later picker or the Ask for more form. Each swaps the content; none opens a second sheet.
+  var mode by rememberSaveable(ask.id) { mutableStateOf(if (initialLater) SheetMode.Later else if (initialNudge) SheetMode.Nudge else SheetMode.Ask) }
   val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.8f).dp
-  HubSheet(null, onDismiss, modifier.testTag("Quick sheet").semantics { paneTitle = if (choosingLater) "Later" else ask.sentence }) {
+  HubSheet(
+    null, onDismiss,
+    modifier.testTag("Quick sheet").semantics { paneTitle = when (mode) { SheetMode.Later -> "Later"; SheetMode.Nudge -> "Ask ${ask.agent} for more"; SheetMode.Ask -> ask.sentence } },
+  ) {
     Column(Modifier.heightIn(max = maxHeight).verticalScroll(rememberScrollState())) {
-      if (choosingLater) LaterPicker(ask, fmt, now, onLater) { choosingLater = false }
-      else Layers(ask, fmt, onVerb, onOpen) { choosingLater = true }
+      when (mode) {
+        SheetMode.Later -> LaterPicker(ask, fmt, now, onLater) { mode = SheetMode.Ask }
+        SheetMode.Nudge -> NudgeForm(ask.agent, ask.sentence, { mode = SheetMode.Ask }) { note -> onNudge(NudgeAsk.Context, note) }
+        SheetMode.Ask -> Layers(ask, fmt, onVerb, onOpen, { onNudge(NudgeAsk.Relevance, null) }, { mode = SheetMode.Nudge }) { mode = SheetMode.Later }
+      }
     }
   }
 }
 
+private enum class SheetMode { Ask, Later, Nudge }
+
 @Composable
-private fun Layers(ask: Ask, fmt: Fmt, onVerb: (String) -> Unit, onOpen: () -> Unit, onLater: () -> Unit) {
+private fun Layers(ask: Ask, fmt: Fmt, onVerb: (String) -> Unit, onOpen: () -> Unit, onRelevance: () -> Unit, onMore: () -> Unit, onLater: () -> Unit) {
   val c = Hub.colors
+  val reply = ask.reply
   val where = listOfNotNull(ask.project, ask.tool, ask.machine).joinToString(" · ")
   Text(listOf(ask.agent, where).filter { it.isNotEmpty() }.joinToString(" · "), style = Hub.type.mono.copy(color = c.ink3), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp))
   val deadline = ask.deadline?.let { "due ${fmt.time(it)}" }
-  Text(
-    listOfNotNull(AskText.kindLabel(ask.kind), deadline).joinToString(" · "),
-    style = Hub.type.metaStrong.copy(fontSize = 13.sp, color = c.ink2), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp),
-  )
+  Row(Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    Text(listOfNotNull(AskText.kindLabel(ask.kind), deadline).joinToString(" · "), style = Hub.type.metaStrong.copy(fontSize = 13.sp, color = c.ink2), modifier = Modifier.weight(1f, fill = false))
+    if (reply != null) StatusPill(NudgeWords.updated(reply, fmt))
+  }
   Text(ask.sentence, style = Hub.type.itemTitle.copy(fontSize = 20.sp, lineHeight = 27.sp, color = c.ink), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp))
   AskText.reLine(ask)?.let { Text(it, style = Hub.type.meta.copy(fontSize = 15.sp, color = c.ink2), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp)) }
   Text(AskText.why(ask), style = Hub.type.meta.copy(fontSize = 15.sp, color = c.ink2), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 8.dp))
   val body = AskText.contextAfterWhy(ask)
   if (body != null) {
     Text(
-      if (ask.kind == AskKind.Approval) "What approving does, as ${ask.agent} wrote it" else "More context",
+      if (ask.kind == AskKind.Approval) "What approving does, as ${ask.agent} wrote it" else "Context",
       style = Hub.type.label.copy(color = c.ink2), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp),
     )
     Text(body, style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink), maxLines = 8, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp))
   }
+  if (reply != null) AddedContext(ask.agent, reply, ask.nudge, fmt, Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp))
   Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {
     when (ask.kind) {
       AskKind.Question -> OpenAnswers(ask.agent, AnswerOptions.of(NowBuilder.verbs(ask)), onVerb, onOpen)
@@ -105,6 +124,7 @@ private fun Layers(ask: Ask, fmt: Fmt, onVerb: (String) -> Unit, onOpen: () -> U
         }
     }
   }
+  if (ask.canNudge) NotReadyRows(ask.agent, ask.sentence, onRelevance, onMore)
   Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.SpaceBetween) {
     TextAction("Later", onLater)
     TextAction("Open", onOpen)
