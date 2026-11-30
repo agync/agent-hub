@@ -93,7 +93,7 @@ test.describe("an opened item", () => {
       await expect(page.getByRole("link", { name: "Close, back to Now" })).toBeVisible();
       // The sheet covers the tab bar, and the bar takes its place.
       await expect(page.locator(".tabbar")).toBeHidden();
-      const bar = page.getByRole("group", { name: "Answer" });
+      const bar = page.getByRole("group", { name: "Answer", exact: true });
       await expect(bar).toBeVisible();
       const viewport = page.viewportSize();
       const barBox = await bar.boundingBox();

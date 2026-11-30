@@ -51,7 +51,7 @@ export default defineConfig({
       use: { viewport },
       // Anchored on the file name, so a checkout whose own path carries one of
       // these words does not ignore every spec.
-      testIgnore: /\/(a11y|focus-rings|prefix|invariants|control-sizing|index-rows|artifact-route|composer|forms|gutters|labels|anchors|feed-dismiss|overflow|copy)[^/]*\.spec\.mjs$/,
+      testIgnore: /\/(a11y|focus-rings|prefix|invariants|control-sizing|index-rows|artifact-route|composer|forms|gutters|labels|anchors|feed-dismiss|overflow|copy|nudge)[^/]*\.spec\.mjs$/,
     })),
     // The behavioural invariants are their own project so their run does not
     // move the behaviour checks' state. They are one phone-width run with the
@@ -176,6 +176,19 @@ export default defineConfig({
       name: "composer-touch",
       use: { viewport: WIDTHS.phone, hasTouch: true },
       testMatch: /composer\.spec\.mjs/,
+    },
+    // Nudging an ask leaves it open and waiting on its agent, so the checks get
+    // a hub of their own per pointer: the asks they leave behind move no other
+    // check's queue. The coarse project draws the two rows under their label.
+    {
+      name: "nudge-desktop",
+      use: { viewport: WIDTHS.desktop },
+      testMatch: /nudge\.spec\.mjs/,
+    },
+    {
+      name: "nudge-phone",
+      use: { viewport: WIDTHS.phone, hasTouch: true },
+      testMatch: /nudge\.spec\.mjs/,
     },
     {
       name: "prefix",

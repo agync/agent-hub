@@ -57,6 +57,9 @@ const ALLOWED = [
   ".now-ans > button",
   ".now-list button",
   ".composer-options .composer-option",
+  // Under a coarse pointer the two ways to say not yet on an opened ask are
+  // rows of one list under their label, each as wide as the list.
+  ".item-nudge button",
 ];
 
 // The action rows the coarse-pointer rule is about: a dialog's or a form's

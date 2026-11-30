@@ -177,6 +177,13 @@ def captures(seeded: dict, older_version: int) -> list[tuple[str, str, str]]:
             "main .inbox-detail .item-title",
             "inbox-item",
         ),
+        # An ask the reader nudged and the agent answered with added context:
+        # the Updated state, the context behind its rule, and the thread.
+        (
+            "inbox?open={nudge_id}".format(**seeded),
+            "main .inbox-detail .item-added",
+            "inbox-nudge",
+        ),
         # An answered ask with its whole thread: the answer, a delivered
         # follow-up, the agent's reply and a linked ask with its own answer.
         (
@@ -342,7 +349,33 @@ def seed_thread(port: int, token: str) -> dict[str, str]:
         "project_id": project, "subject": "Bind 8080 on every interface?",
         "options": ["yes", "no, loopback only"], "parent_id": port_ask,
     })
-    return {"thread_id": ask}
+
+    # Two nudged asks. The reader asked for more on the first and its agent
+    # added context, so Now shows it back under Needs you as Updated. The
+    # reader asked the second whether it still matters and its agent has not
+    # replied, so Now shows it under Can wait, waiting on that agent.
+    cert = harness.member_call(port, dev, "question_post", {
+        "project_id": project, "subject": "Rotate the staging certificate this week?",
+        "body": "The certificate expires in 12 days and the renewal job has not run.",
+        "options": ["Rotate it now (recommended)", "Wait for the renewal job"],
+    })["event_id"]
+    nudge = json.loads(harness.request(port, "POST", f"/api/v1/inbox/{cert}/nudge", {
+        "ask": "context", "note": "What does the renewal job do?",
+    }))
+    harness.member_call(port, dev, "signal_append", {
+        "project_id": project, "kind": "signal", "thread_id": cert,
+        "summary": "context added",
+        "payload": {
+            "respond": "context", "nudge_id": nudge["event_id"],
+            "body": "The renewal job requests a new certificate and reloads the proxy. It has been failing since the DNS change on Tuesday, so waiting will not renew it.",
+        },
+    })
+    pin = harness.member_call(port, bot, "question_post", {
+        "project_id": project, "subject": "Bump the engine pin to the new release?",
+        "options": ["Bump it", "Keep the pin"],
+    })["event_id"]
+    harness.request(port, "POST", f"/api/v1/inbox/{pin}/nudge", {"ask": "relevance"})
+    return {"thread_id": ask, "nudge_id": cert}
 
 
 def shot(page, stem: str, width: str, theme: str) -> Path:

@@ -573,7 +573,8 @@ structure, not to line length.
   question mark, an exclamation mark for approval, a document for artifact, a
   half disc for session, a bookmark for anchor and a star for score. An answer
   is an arrow that turns back, and a follow-up an arrow that turns over and
-  comes down ahead, named "Follow-up". The badge
+  comes down ahead, named "Follow-up". A nudge is an arrow that goes on ahead,
+  named "Nudge". The badge
   is hidden from assistive technology and the row carries a visually hidden word
   for the kind instead.
 - **Chips and pills.** A chip is a filter: 2px radius and no border at rest;
@@ -758,6 +759,9 @@ structure, not to line length.
     than disabled, so it keeps focus and a phone keeps its keyboard, and the
     send control and quick answers are disabled; a second press sends nothing.
     A sent field is emptied and keeps the caret.
+  - **Optional words.** A composer whose words are not required, the note on
+    Ask for more, is never `aria-disabled` while blank: a blank send goes, and
+    the line under the field names the key from the start.
   - **Refusal.** A refused send keeps the words in the field and says why on
     the composer's own alert line, "Nothing was sent:" and the hub's reason.
   - **Limit.** A composer whose words the hub refuses past a length, such as a
@@ -890,10 +894,21 @@ Projects register, Members and access, Connect, and the knowledge base.
     Decline ask in the decision dialog, as everywhere; a suggested answer sends
     at once, as a quick answer does. Once an ask is answered it leaves the
     tier and the selection moves to the ask now in its place. An ask can wait
-    when its deadline is more than a day off or the reader snoozed it on this
-    device; it stays in the tier, under the rest, with the clock glyph in its
-    kind slot, and it is not counted: the tier's sub-note says "and 1 can
-    wait", and the badge leaves it out.
+    when its deadline is more than a day off, the reader snoozed it on this
+    device, or the reader nudged it and its agent has not replied; it stays in
+    the tier, under the rest, with the clock glyph in its kind slot, and it is
+    not counted: the tier's sub-note says "and 1 can wait", and the badge
+    leaves it out.
+  - **A nudged ask.** While its agent has not replied, a row says who it waits
+    on on a line under its sentence, in `--ink-2`: a hollow 6px dot and
+    "Waiting on feat-x" at 12/600, and beside it in `--ink-3` what was asked
+    and when, "asked for more 14:02" or "asked if still relevant 14:02", with
+    "given 14:03" once the agent's cursor passed it. Once the agent replies the
+    ask is the reader's again, in the first group, and the line reads a filled
+    dot and "Updated 14:20" in copper, or "Still relevant 14:20", then
+    "feat-x added context" or "feat-x says it still matters". The state is
+    words and a dot's fill, never colour alone. The row keeps its place and
+    carries no verb for the nudge: nudging is done on the opened ask.
   - **Since you looked.** What is above a project's read cursor, and finished
     work still unread, grouped by project under the project's name in mono.
     A project whose unseen count is more than the response carries says how
@@ -954,19 +969,50 @@ Projects register, Members and access, Connect, and the knowledge base.
     Snooze 1h; a question's composer with its quick answers numbered (under a
     coarse pointer, the one list of rows described under Quick answers, the
     pick tinted and first as answer 1, the others in the order given), and
-    Snooze 1h at the end of the line under it. Then one line names what opens
+    Snooze 1h in a row under it. Then one line names what opens
     once this is answered: "After you answer, the next item opens: Keep the old
     CSV export?", or "you go back to Now" when nothing else waits. Answering,
     deciding, resolving, clearing and snoozing all open that item, replacing
     the address so Back does not return to something answered. Approve and
     Decline still ask in the decision dialog. Adding to an idea keeps it open.
+  - **Not ready to answer.** A question or an approval, other than an
+    enrolment, whose session still exists, carries two outline buttons after
+    Snooze 1h: **Still relevant?** (`v`) and **Ask for more** (`m`). They send
+    the agent a nudge and resolve nothing: the ask stays open and can be
+    answered at any time. **Still relevant?** sends at once. **Ask for more**
+    opens a card in place under the answer block, with no dialog: its title,
+    "Ask feat-x for more", a quote of the ask, the one composer with its field
+    **What do you need to know?** (the note is optional, up to 2000
+    characters), one line saying the ask stays open and when the agent gets it
+    ("on its next hub call", or "when feat-payments resumes"), and **Cancel**
+    with its key. Ctrl+Enter sends, Esc closes an empty card and a draft keeps
+    it. After either sends, the next item opens as after an answer and the
+    toast says "Asked feat-x for more on ...". Under a coarse pointer, and on a
+    phone, the two are 44px full-width rows under the section label **Not ready
+    to answer**, each led by a mono mark (`?` and `+`), under the answers and
+    never mixed in with them; the key chips are not drawn there. While the
+    agent has not replied the buttons give way to one line, "Asked for more
+    14:02, no reply yet. You can still answer it.", since an ask holds one open
+    nudge. The kind line reads "Waiting on feat-x" with a hollow dot and what
+    was asked, or, after the reply, "Updated 14:20" in copper.
+  - **Added context.** What an agent adds in reply to a nudge shows in the
+    item's body after the agent's own words, behind a 2px `--ink-3` rule under
+    the section label "Added by feat-x · 14:20", so it is told apart by words
+    and a rule and never by colour. It is the same ask with the same options.
+  - **Withdrawn.** An ask the agent took back is resolved and reads
+    "Withdrawn by feat-x" on its kind line, with the check, the header
+    "Withdrawn", the agent's reason under it ("Reason: ...") and the thread's
+    "Withdrawn by feat-x: ...", all in ink. It is an outcome, never an error and
+    never `--danger`.
   - **The thread.** A question's or an approval's thread is its whole family,
     read from the hub's thread route as an ordered list on the shared row
     anatomy: the kind glyph, who in 600 and what they said, the mono time on
     the right. In time order, except that a linked ask's own entries are set in
     under it: the ask, its answer or decision, the reader's follow-ups ("you
-    followed up: ..."), the agent's replies ("release-bot replied: ..."), and
-    linked asks. A follow-up stands behind a 2px rule in
+    followed up: ..."), the agent's replies ("release-bot replied: ...", "release-bot added
+    context: ...", "release-bot says it still matters"), and
+    linked asks. A follow-up, and likewise a nudge ("you asked for more: ..." or
+    "you asked if it is still relevant"), stands behind a 2px rule in
     `--ink-3` with its delivery under it in `--ink-3`: "Delivered 14:10, given
     to the agent", "Sent, not yet given to the agent", or "Sent, given to the
     agent when feat-payments resumes" for an ended session. Delivered is best
@@ -1009,6 +1055,16 @@ Projects register, Members and access, Connect, and the knowledge base.
     words carry it: no tint and no countdown that ticks; the clock glyph beside
     them only repeats them. The project feed titles that resolution "expired:"
     and carries the same line as its note.
+  - **Deviation: no Context expander to rename, and no fill on the pills.** The
+    handoff renames the Android expander "More context" to "Context" so it does
+    not clash with Ask for more. The web draws the agent's body open, with no
+    expander, so there is nothing to rename and the added context joins it
+    in place. The handoff draws "Waiting on <agent>" as a filled neutral pill
+    and "Updated" as a filled copper one; the build draws both as a dot and a
+    word, as "Waiting on you" is drawn on the feed and on the kind line, a
+    hollow dot for the agent and a filled one for the reader. That an ended
+    session gets a nudge when it resumes is said on the opened ask's composer
+    only, since Now's response carries no session state.
   - **Deviation: no Hold, no reply on an approval, and an icon send.** The
     handoff gives an approval Approve, Hold and Snooze with a reply field for a
     condition, and a text Send with its key. The hub's approval takes a decision
@@ -1030,7 +1086,8 @@ Projects register, Members and access, Connect, and the knowledge base.
     it, over a darker rule. A row above the read cursor is ink with the unread
     dot under its time; a seen row is `--ink-2` with the subject at 500. A reply
     on a question's thread is set in under the row's sentence behind a 2px rule,
-    as one sentence with its own time: an answer, and the reader's follow-up
+    as one sentence with its own time: an answer, the reader's nudge ("you asked
+    for more: ..."), and the reader's follow-up
     ("you followed up: ..."), whose own row, when its ask is not on the page,
     carries the follow-up glyph and reads "you followed up on ...". An agent's
     signal on an ask's thread reads "release-bot replied: ..." on its own row. An ask that still waits carries "Waiting
@@ -1372,8 +1429,9 @@ Projects register, Members and access, Connect, and the knowledge base.
   everything seen. On an opened item, `j` and `k` open the next and previous
   ask, `a` and `d` approve and decline, `e` resolves an idea, `s` snoozes,
   `1` to `9` press a question's quick answers, `r` goes to the reply field, `f`
-  opens the follow-up composer on an answered ask, and Esc closes an empty
-  follow-up composer or goes back to Now. While the toast after an answer
+  opens the follow-up composer on an answered ask, `v` asks the agent whether
+  the open ask is still relevant, `m` opens the composer that asks it for more,
+  and Esc closes an empty follow-up or nudge composer or goes back to Now. While the toast after an answer
   stands, `f` follows up on the ask it names, on any screen whose own controls
   do not claim the key. A row's control names the keys that press it, so the
   map reads them off the row, and a screen's own control names its key in
@@ -1478,8 +1536,9 @@ named checks from the current handoff.
     control's drawn width against the width it asks for with its width
     declarations taken away, so a percentage `min-width` is caught. The
     allow-list names the controls that are as wide as their box: a row that is
-    itself a control, a menu item, a delete action's 90px floor and a tab of a
-    strip. Under a coarse pointer the same check allows an action row's
+    itself a control, a menu item, a delete action's 90px floor, a tab of a
+    strip and the two rows of Not ready to answer under a coarse pointer.
+    Under a coarse pointer the same check allows an action row's
     controls, which the third check holds instead: the row's shares and gaps
     account for the row's own width, and no action is narrower than the share
     the row gives it. The artifact viewer's document is a separate page in a

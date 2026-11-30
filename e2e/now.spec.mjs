@@ -201,7 +201,7 @@ test.describe("Now", () => {
       const read = first.getByRole("link", { name: "Open", exact: true });
       const opened = (await read.getAttribute("href")).split("open=")[1];
       await read.click();
-      await page.getByRole("group", { name: "Answer" }).getByRole("button", { name: "Snooze 1h" }).click();
+      await page.getByRole("group", { name: "Answer", exact: true }).getByRole("button", { name: "Snooze 1h" }).click();
       await expect(page).not.toHaveURL(new RegExp(`open=${opened}$`));
       await page.getByRole("link", { name: "Close, back to Now" }).click();
       await expect(page.getByRole("heading", { level: 1, name: "Now" })).toBeVisible();

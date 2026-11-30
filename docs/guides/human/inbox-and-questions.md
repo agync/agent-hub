@@ -57,26 +57,14 @@ Under the body is your answer: an approval's **Approve** and **Decline**, an
 idea's **Resolve** and **Clear**, or a question's suggested answers, numbered
 so `1`, `2` and so on press them, above its reply field. On a phone the
 answers are one list of full-width rows, ending in **Reply in my own words**.
-**Snooze 1h** is there too. One line says which item opens after you answer, and it does: answering,
+**Snooze 1h** is there too, with **Still relevant?** and **Ask for more** (see
+[Not ready to answer](#not-ready-to-answer)). One line says which item opens after you answer, and it does: answering,
 deciding or snoozing takes you straight to it, or back to Now when nothing else
 waits. Below that, the thread lists the ask and everything after it, oldest
 first with a linked ask's own entries set in under it, each with who and when: the answer or decision, your follow-ups, the
 agent's replies, and any linked ask with its own answer set in under it.
 
 An answered item opens from any link to it, however long ago it was answered.
-
-On the phone, a question or an approval that you are not ready to answer has two
-rows in a group called **Not ready to answer**, under its answers (under the
-note field of an approval): **Still relevant?** asks the agent whether the ask
-still matters, and **Ask for more context** opens a sheet with an optional
-field, "What do you need to know?". Neither answers the ask, and it stays open.
-Like an answer, a nudge waits 5 seconds with an **Undo**, and a run moves on to
-the next ask. The ask then waits under **Can wait** as "Waiting on" the agent,
-with when it was asked and when the agent was given it. When the agent replies,
-it is back in **Needs you** as "Updated", with what the agent added in
-the ask, under its context, labelled with who added it and when, and a notice reaches
-you as it does for a new ask. If the agent withdraws the ask instead, the ask
-closes with its reason and nothing alerts you.
 
 On a wide screen the margin beside the item holds its receipts (the event, the
 session it was asked in with its event count, the artifact, commit or brain
@@ -137,6 +125,53 @@ You can follow up as often as you like; the newest wins where they disagree. A
 follow-up steers what comes next. It cannot undo what the agent already did,
 and the recorded answer or decision stays as it was. An ask whose session was
 pruned refuses a follow-up, because nothing would read it.
+
+## Not ready to answer
+
+You do not have to answer an ask to move it along. On an opened question or
+approval, two outline buttons sit after **Snooze 1h**:
+
+- **Still relevant?** (`v`) asks the agent whether the ask still matters.
+- **Ask for more** (`m`) asks it for more context. It opens a small composer in
+  place under the answer block: what it is about, a field, **What do you need
+  to know?**, and one line saying when the agent gets it. The note is
+  optional. Send it with Ctrl+Enter (Cmd+Enter on a Mac); Esc or **Cancel**
+  closes an empty composer.
+
+Neither resolves anything. The ask stays open and you can answer it at any
+time. After you send, the next item opens, as it does after an answer. Under a
+coarse pointer and on a phone the two buttons are 44 pixel rows under the label
+**Not ready to answer**, below the answers. An enrolment request has no agent to
+read a nudge, and an ask whose session was pruned has no controls, because
+nothing would read it.
+
+While the agent has not replied, the ask moves to **Can wait** on Now and out of
+the count, and its row says who it waits on, in words: **Waiting on feat-x**,
+with a hollow dot, and "asked for more 14:02" beside it, plus "given 14:03" once
+the agent was handed it. The opened ask says the same, and "Asked for more
+14:02, no reply yet" where the buttons were, since an ask holds one open nudge.
+Now rows carry no buttons for it.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/screens/inbox-nudge-desktop-dark.png">
+  <img src="../../assets/screens/inbox-nudge-desktop-light.png" alt="An ask the agent added context to: Updated in copper, the added context behind a rule, the nudge buttons after Snooze 1h, and the thread with the nudge and the reply.">
+</picture>
+
+The agent replies in one of three ways:
+
+- **Context added.** The ask returns to **Needs you** with **Updated 14:20** in
+  copper. The opened ask shows the added words behind a 2 pixel rule under
+  "Added by feat-x · 14:20", after the agent's own body. It is the same ask, with
+  the same options.
+- **Still relevant.** The ask returns to **Needs you** with **Still relevant
+  14:20**.
+- **Withdrawn.** The agent took the ask back. It resolves, and reads "Withdrawn
+  by feat-x" with the agent's reason, in ink. Nothing was decided.
+
+The thread shows each step: "you asked for more: ..." behind a rule, with its
+delivery under it as a follow-up has, and the agent's reply. On the project's
+feed a nudge is set in under its ask, as a follow-up is, and is never a row of
+its own.
 
 ## Replies and linked asks
 
@@ -267,6 +302,19 @@ cancel it until it does. In a run, **Follow up** appears on the bar above the do
 been sent, and beside every answer on the run's last screen. There is no **Follow up** in a
 notification, and the app does not offer it by voice in walk mode.
 
+On the phone, a question or an approval that you are not ready to answer has two
+rows in a group called **Not ready to answer**, under its answers (under the
+note field of an approval): **Still relevant?** asks the agent whether the ask
+still matters, and **Ask for more context** opens a sheet with an optional
+field, "What do you need to know?". Neither answers the ask, and it stays open.
+Like an answer, a nudge waits 5 seconds with an **Undo**, and a run moves on to
+the next ask. The ask then waits under **Can wait** as "Waiting on" the agent,
+with when it was asked and when the agent was given it. When the agent replies,
+it is back in **Needs you** as "Updated", with what the agent added in
+the ask, under its context, labelled with who added it and when, and a notice reaches
+you as it does for a new ask. If the agent withdraws the ask instead, the ask
+closes with its reason and nothing alerts you.
+
 ## Enrolment requests
 
 A new agent's self-enrolment arrives as an approval, and its card reads
@@ -289,7 +337,8 @@ of what needs you. Opening an item shows it as a sheet over the tab bar, with
 its receipts under the title and the close control in the top left. The
 answer sits in one bar at the bottom: the deadline and **Snooze 1h**, then
 **Approve** and **Decline**, or **Reply** for a question, which takes you to
-its reply field and suggested answers. On an answered item the bar is **Follow
+its reply field and suggested answers. Under the answers, **Still relevant?**
+and **Ask for more** are two rows under **Not ready to answer**. On an answered item the bar is **Follow
 up** and **Back to Now**.
 
 <picture>

@@ -3,7 +3,7 @@
 // quiet, and the sentences that open and close the stream. Pure functions over
 // plain data, so the words are held by unit tests rather than by a page.
 
-import { askerKey, hasSession, isOutsider, isYou, subjectHTML, verb } from "./author.mjs";
+import { askerKey, bylineOf, hasSession, isOutsider, isYou, subjectHTML, verb } from "./author.mjs";
 import { answerLabel, esc } from "./dom.mjs";
 import { placeTime } from "./time.mjs";
 
@@ -69,9 +69,10 @@ export const waits = (item) => item.status === "action" || item.status === "wait
 
 const int = (value) => Math.max(0, Math.trunc(Number(value)) || 0);
 
-// Whether an open ask can wait: snoozed on this device, or given a deadline
-// more than a day off.
+// Whether an open ask can wait: it waits on its agent after a nudge, is
+// snoozed on this device, or has a deadline more than a day off.
 export function canWait(item, { now = Date.now(), snoozes = {} } = {}) {
+  if (item.waiting_on === "agent") return true;
   if (snoozes[item.event_id] > now) return true;
   const due = Date.parse(item.expires_at || "");
   return Number.isFinite(due) && due - now > LATER_MS;
@@ -276,6 +277,7 @@ const DID = {
   approval: "asked for a decision",
   idea: "left an idea",
   anchor: "marked a phase",
+  nudge: "nudged an ask",
 };
 
 // A row's sentence, as markup: the subject in semibold and what it did.
@@ -376,10 +378,36 @@ export function replySentenceHTML(event) {
   const who = subjectHTML(event);
   const body = typeof event.payload?.body === "string" && event.payload.body.trim() ? event.payload.body.trim() : "";
   const said = esc(body || event.summary);
+  if (event.kind === "answer" && event.payload?.withdrawn) return withdrawnHTML(event, event.payload.reason);
   if (event.kind === "answer") return `${who} answered: ${esc(answerLabel(body || event.summary))}`;
   if (event.kind === "follow_up") return `${who} followed up: ${said}`;
+  if (event.kind === "nudge") return nudgeHTML(event, event.payload?.ask, event.payload?.note);
+  if (event.kind === "signal" && event.payload?.respond) return respondHTML(event, event.payload.respond, body);
   if (event.kind === "signal") return `${who} replied: ${said}`;
   return `${who} added: ${said}`;
+}
+
+// The reader's nudge, in their own words: asking for more, or whether it still
+// matters, with the note they left.
+function nudgeHTML(event, ask, note) {
+  const said = trimmed(note);
+  const words = ask === "relevance" ? "asked if it is still relevant" : "asked for more";
+  return `${subjectHTML(event)} ${words}${said ? `: ${esc(said)}` : ""}`;
+}
+
+// The agent's answer to a nudge: context added, or word that the ask still
+// matters, with its body when it wrote one.
+function respondHTML(event, respond, body) {
+  const said = trimmed(body);
+  const words = respond === "relevant" ? "says it still matters" : "added context";
+  return `${subjectHTML(event)} ${words}${said ? `: ${esc(said)}` : ""}`;
+}
+
+// An ask the agent took back is an outcome, not an answer: it is said in ink
+// and carries the agent's reason.
+function withdrawnHTML(event, reason) {
+  const said = trimmed(reason);
+  return `Withdrawn by ${subjectHTML(event)}${said ? `: ${esc(said)}` : ""}`;
 }
 
 const trimmed = (value) => (typeof value === "string" ? value.trim() : "");
@@ -434,7 +462,7 @@ export function followUpStatus(followUp, { now = Date.now(), ended = "" } = {}) 
   return "Sent, not yet given to the agent";
 }
 
-const ROLE_GLYPH = { answer: "answer", decision: "answer", follow_up: "follow_up", reply: "signal" };
+const ROLE_GLYPH = { answer: "answer", decision: "answer", follow_up: "follow_up", nudge: "nudge", reply: "signal" };
 const LINKED_STATE = { action: "waiting on you", waiting: "waiting on you", resolved: "answered" };
 
 // One entry of an ask's family as a sentence. An entry from the thread route
@@ -450,10 +478,13 @@ function entrySentenceHTML(entry) {
     return `${who} ${verb || "decided"}${note ? `: ${esc(note)}` : ""}`;
   }
   if (entry.role === "answer") {
+    if (entry.payload?.withdrawn) return withdrawnHTML(entry, entry.payload.reason);
     if (entry.payload?.expired) return `${who} closed it at the deadline, unanswered`;
     return `${who} answered: ${esc(answerLabel(trimmed(entry.body) || trimmed(entry.payload?.body) || entry.summary))}`;
   }
   if (entry.role === "follow_up") return `${who} followed up: ${body}`;
+  if (entry.role === "nudge") return nudgeHTML(entry, entry.payload?.ask, entry.body);
+  if (entry.role === "reply" && entry.respond) return respondHTML(entry, entry.respond, entry.body);
   if (entry.role === "reply") return `${who} replied: ${body}`;
   return `${who} added: ${body}`;
 }
@@ -470,8 +501,11 @@ export function threadRows(thread, { now = Date.now(), ended = "", endedAsk = ""
     const linked = entry.role === "linked_ask" || nested;
     let note = "";
     let waiting = false;
-    // Only the opened ask's session is known, so only its follow-ups wait on it.
-    if (entry.role === "follow_up") note = followUpStatus(entry, { now, ended: entry.ask_id === endedAsk ? ended : "" });
+    // Only the opened ask's session is known, so only its follow-ups and
+    // nudges wait on it.
+    if (entry.role === "follow_up" || entry.role === "nudge") note = followUpStatus(entry, { now, ended: entry.ask_id === endedAsk ? ended : "" });
+    // A reply after a nudge the hub never marked given says it was read.
+    if (entry.role === "nudge" && !entry.delivered_at && replied(entry)) note = "The agent replied";
     if (entry.role === "linked_ask") {
       waiting = entry.status === "action" || entry.status === "waiting";
       note = `linked ask · ${LINKED_STATE[entry.status] || "closed"}`;
@@ -485,10 +519,12 @@ export function threadRows(thread, { now = Date.now(), ended = "", endedAsk = ""
       at: entry.created_at,
       nested,
       linked,
+      nudge: entry.role === "nudge",
       note,
       waiting,
     };
   };
+  const replied = (nudge) => entries.some((entry) => entry.role === "reply" && entry.respond && entry.ask_id === nudge.ask_id && entry.event_id > nudge.event_id);
   const linkedIds = new Set(entries.filter((entry) => entry.role === "linked_ask" && entry.event_id !== root).map((entry) => entry.event_id));
   const under = (entry) => entry.role !== "linked_ask" && linkedIds.has(entry.ask_id);
   const rows = [];
@@ -500,4 +536,35 @@ export function threadRows(thread, { now = Date.now(), ended = "", endedAsk = ""
     }
   }
   return rows;
+}
+
+// Where a nudged ask stands, for its row on Now: the pill that says who it
+// waits on, and the words beside it. While the agent has not replied the pill is
+// neutral ("Waiting on <agent>") and the words say what was asked and when; once
+// it has, the ask is the reader's again and the pill is copper, with the time.
+// An ask nobody nudged, or one already closed, says nothing.
+export function nudgeState(item, { now = Date.now() } = {}) {
+  const nudge = item?.nudge;
+  if (!nudge || !waits(item)) return null;
+  const time = (ts) => placeTime(Date.parse(ts), now);
+  const agent = bylineOf(item).subject;
+  const reply = nudge.reply;
+  if (!reply) {
+    const asked = `${nudge.ask === "relevance" ? "asked if still relevant" : "asked for more"} ${time(nudge.at)}`;
+    const given = nudge.delivered_at ? ` \u00b7 given ${time(nudge.delivered_at)}` : "";
+    return { tone: "agent", pill: `Waiting on ${agent}`, words: `${asked}${given}` };
+  }
+  if (reply.respond === "relevant") {
+    return { tone: "updated", pill: `Still relevant ${time(reply.at)}`, words: `${agent} says it still matters` };
+  }
+  return { tone: "updated", pill: `Updated ${time(reply.at)}`, words: `${agent} added context` };
+}
+
+// The context an agent added to an ask, from the thread route: each reply to a
+// nudge that carried words, oldest first, with who added it and when.
+export function addedContext(thread, askId) {
+  return [...(thread?.entries || [])]
+    .filter((entry) => entry.role === "reply" && entry.respond === "context" && entry.ask_id === askId && trimmed(entry.body))
+    .sort((a, b) => (a.event_id < b.event_id ? -1 : a.event_id > b.event_id ? 1 : 0))
+    .map((entry) => ({ id: entry.event_id, by: bylineOf(entry).subject, at: entry.created_at, body: trimmed(entry.body) }));
 }

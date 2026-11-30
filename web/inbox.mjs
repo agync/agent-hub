@@ -18,12 +18,14 @@ import { glyphSvg } from "./glyphs.mjs";
 import { registerPane } from "./keys.mjs";
 import { expiredWords, subjectAndMessage } from "./feed.mjs";
 import {
+  addedContext,
   askQueue,
   askStateWords,
   canFollowUp,
   clip,
   eventSentenceHTML,
   lastTold,
+  nudgeState,
   parentLine,
   placeTime,
   queuePlace,
@@ -86,7 +88,7 @@ window.addEventListener("hashchange", () => {
 });
 
 // The item on screen and where answering it goes, for the verbs below.
-let shown = { id: "", landing: BACK };
+let shown = { id: "", landing: BACK, agent: "", ended: "" };
 
 const kbd = (key) => `<kbd aria-hidden="true">${esc(key)}</kbd>`;
 const shortId = (id) => String(id || "").slice(-6);
@@ -136,8 +138,13 @@ function deadlineLine(item) {
   return "";
 }
 
+// An ask the agent took back is resolved without the reader's word, so it is
+// its own outcome rather than an answer or a decision.
+const withdrawnOf = (item) => item.status === "resolved" && Boolean(item.answer && item.answer.withdrawn);
+
 export function outcomeOf(item) {
   if (item.status !== "resolved") return "";
+  if (withdrawnOf(item)) return "Withdrawn";
   if (expiredOf(item)) {
     if (!item.decision) return "Closed unanswered";
     return item.decision.decision === "approved" ? "Approved at deadline" : "Declined at deadline";
@@ -238,6 +245,8 @@ function marginReceipts(item, session, snoozedUntil, rows = []) {
     const said = Number.isFinite(newest) ? `delivered ${placeTime(newest)}` : "not yet delivered";
     lines.push(["Follow-ups", `${follows.length} <span class="item-quiet">· ${esc(said)}</span>`]);
   }
+  const nudges = rows.filter((row) => row.role === "nudge" && row.askId === item.event_id).length;
+  if (nudges) lines.push(["Nudges", String(nudges)]);
   const replies = rows.filter((row) => row.role === "reply").length;
   if (replies) lines.push(["Agent replies", String(replies)]);
   const linked = rows.filter((row) => row.role === "linked_ask").length;
@@ -297,7 +306,13 @@ function familyHTML(item, rows) {
     const own = entry.id === item.event_id;
     const opens = entry.role === "linked_ask" && !own;
     const sentence = opens ? `<a class="item-tlink" href="${esc(itemHref(entry.id))}">${entry.html}</a>` : entry.html;
-    const cls = ["item-trow", entry.role === "follow_up" ? "is-follow" : "", entry.linked ? "is-linked" : "", entry.nested ? "is-nested" : ""]
+    const cls = [
+      "item-trow",
+      entry.role === "follow_up" ? "is-follow" : "",
+      entry.nudge ? "is-nudge" : "",
+      entry.linked ? "is-linked" : "",
+      entry.nested ? "is-nested" : "",
+    ]
       .filter(Boolean)
       .join(" ");
     return `<li class="${cls}"${own ? ' aria-current="true"' : ""}>
@@ -363,23 +378,49 @@ function afterLine(after, trailing = "") {
   return `<div class="item-foot"><p class="item-after">${said}</p>${trailing}</div>`;
 }
 
+// The two ways to say "not yet" without answering: ask the agent whether the
+// ask still matters, or ask it for more. Both leave the ask open. They sit
+// after Snooze 1h on a desktop, and under a coarse pointer or on a phone they
+// are two rows under their own label. An ask the agent has not yet replied to
+// says so instead, since the hub allows one open nudge per ask.
+function nudgeControls(item, nudgeable) {
+  if (!nudgeable) return "";
+  const state = nudgeState(item);
+  if (item.waiting_on === "agent" && state) {
+    const asked = state.words.charAt(0).toUpperCase() + state.words.slice(1);
+    return `<p class="item-after item-nudge-sent">${esc(asked)}, no reply yet. You can still answer it.</p>`;
+  }
+  const row = (verb, key, mark, label) =>
+    `<button type="button" class="item-nudge-btn" data-item="${verb}" data-screen-key="${key}" aria-keyshortcuts="${key}"${verb === "nudge-context" ? ' aria-expanded="false" aria-controls="item-nudge-card"' : ""}><span class="item-nudge-g" aria-hidden="true">${mark}</span><span>${label}</span>${kbd(key)}</button>`;
+  return `<div class="item-nudge" role="group" aria-labelledby="item-nudge-label">
+      <span class="item-nudge-label section-label" id="item-nudge-label">Not ready to answer</span>
+      ${row("nudge-relevance", "v", "?", "Still relevant?")}
+      ${row("nudge-context", "m", "+", "Ask for more")}
+    </div>`;
+}
+
 // The answer block: the verbs, the reply field and where answering goes.
-function answerBlock(item, snoozedUntil, after) {
+function answerBlock(item, snoozedUntil, after, nudgeable = false) {
   if (!waits(item)) return "";
   const id = esc(item.event_id);
   let reply = "";
   if (item.kind === "question") reply = `<div class="inbox-reply" data-id="${id}"${optionsAttr(item.payload)}></div>`;
   else if (item.kind === "idea") reply = `<div class="inbox-reply" data-id="${id}" data-kind="idea"></div>`;
-  // A question's answers are its choices, so they lead, and its one other
-  // verb sits at the end of the line under the field.
+  const nudge = nudgeControls(item, nudgeable);
+  const card = nudgeable ? `<div class="item-nudge-card" id="item-nudge-card" hidden></div>` : "";
+  // A question's answers are its choices, so they lead, and its other verbs
+  // sit in a row under the field.
   if (item.kind === "question") {
     return `<section class="item-answer is-question" aria-label="Your answer">
       ${reply}
-      ${afterLine(after, snoozeButton(item, snoozedUntil, true))}
+      <div class="item-later"><div class="item-acts">${snoozeButton(item, snoozedUntil, true)}</div>${nudge}</div>
+      ${card}
+      ${afterLine(after)}
     </section>`;
   }
   return `<section class="item-answer" aria-label="Your answer">
-    <div class="item-acts">${verbs(item, snoozedUntil)}</div>
+    <div class="item-later"><div class="item-acts">${verbs(item, snoozedUntil)}</div>${nudge}</div>
+    ${card}
     ${reply}
     ${afterLine(after)}
   </section>`;
@@ -410,7 +451,7 @@ function followBlock(item, pruned) {
 function thumbBar(item, snoozedUntil, pruned = false) {
   if (canFollowUp(item)) {
     const follow = pruned ? "" : `<button type="button" data-item="follow-up" aria-expanded="false" aria-controls="item-follow-card">Follow up</button>`;
-    return `<div class="item-thumb is-done" role="group" aria-label="Answered">
+    return `<div class="item-thumb is-done" role="group" aria-label="${withdrawnOf(item) ? "Closed" : "Answered"}">
       <div class="item-thumb-main">${follow}<button type="button" class="action" data-item="back">Back to Now</button></div>
     </div>`;
   }
@@ -435,10 +476,21 @@ const KIND_WORD = { approval: "Approval", question: "Question", idea: "Idea" };
 function stateWord(item, outcome, isEnrol, later, state = null) {
   if (waits(item) && isEnrol) return `<span class="item-state is-wait"><span class="item-dot" aria-hidden="true"></span>Pending enrolment</span>`;
   if (waits(item) && item.kind === "idea") return `<span class="item-state">Open</span>`;
+  // A nudged ask says who it waits on in words, a hollow dot while it waits on
+  // its agent and a filled copper one once the agent has replied.
+  const nudged = waits(item) ? nudgeState(item) : null;
+  if (nudged) {
+    const asking = nudged.tone === "agent";
+    return `<span class="item-state${asking ? "" : " is-wait"}"><span class="item-dot${asking ? " is-hollow" : ""}" aria-hidden="true"></span>${esc(nudged.pill)}</span><span class="item-due">${esc(nudged.words)}</span>`;
+  }
   // An ask that can wait is still the reader's, but nothing breaks before
   // tomorrow, so it says so in ink rather than copper.
   if (waits(item) && later) return `<span class="item-state">${clock()}Can wait</span>`;
   if (waits(item)) return `<span class="item-state is-wait"><span class="item-dot" aria-hidden="true"></span>Waiting on you</span>`;
+  // An agent that took its ask back is named, in ink: nothing was decided.
+  if (withdrawnOf(item)) {
+    return `<span class="item-state">${glyphSvg("resolve", { size: 14, strokeWidth: 2 })}Withdrawn by ${esc(bylineOf(item.answer).subject)}</span>`;
+  }
   // The check says it is done, which a decline is not the opposite of, so a
   // declined outcome is the word alone.
   const line = state ? state.line : outcome;
@@ -446,20 +498,36 @@ function stateWord(item, outcome, isEnrol, later, state = null) {
   return outcome ? `<span class="item-state">${glyphSvg("resolve", { size: 14, strokeWidth: 2 })}${esc(line)}</span>` : "";
 }
 
+// Context the agent added in reply to a nudge, under a 2px rule and a label
+// that names who added it and when, so it is told apart by words and not by
+// colour. It is the same ask, with its body now carrying more.
+function addedHTML(entry, html) {
+  return `<section class="item-added" aria-label="Added context">
+    <h3 class="section-label item-added-label">Added by ${esc(entry.by)} <span class="item-added-at">\u00b7 ${esc(placeTime(Date.parse(entry.at)))}</span></h3>
+    <div class="inbox-detail-body markdown-body item-added-body">${html}</div>
+  </section>`;
+}
+
 // The whole item: kind and state, title, byline, receipts, the agent's body,
 // the answer block and the thread. An item's body is markdown, so it renders
 // through the same renderer as a feed event's body.
-async function detail(item, { session, replies, rows, state, snoozedUntil, after, later, pruned }) {
+async function detail(item, { session, replies, rows, state, snoozedUntil, after, later, pruned, added = [] }) {
   const body = bodyOf(item);
   const renderedBody = body ? await renderMarkdown(body) : "";
+  const renderedAdded = await Promise.all(added.map((each) => renderMarkdown(each.body)));
   const isResolved = item.status === "resolved";
   const outcome = isResolved ? outcomeOf(item) : "";
   const answered = rows.length
     ? rows.some((row) => row.askId === item.event_id && (row.role === "answer" || row.role === "decision"))
     : replies.some((reply) => reply.kind === "answer");
   const note = isResolved && !answered ? noteOf(item) : "";
+  const reason = withdrawnOf(item) && typeof item.answer.reason === "string" ? item.answer.reason.trim() : "";
   const enrol = enrolOf(item);
   const isEnrol = enrol !== null;
+  // An ask can be nudged while it waits, on the reader or on its agent: not an
+  // enrolment, which has no agent to read it, and not once the session it was
+  // asked in is gone, since nothing would read the nudge.
+  const nudgeable = waits(item) && (item.kind === "question" || item.kind === "approval") && !isEnrol && !pruned;
   const due = deadlineLine(item);
   // One rule with the feed's stage: a summary that reads as a subject titles
   // the card, and a summary that is a whole message titles it with its leading
@@ -487,8 +555,10 @@ async function detail(item, { session, replies, rows, state, snoozedUntil, after
     ${message ? `<p class="inbox-detail-message">${esc(message)}</p>` : ""}
     ${isEnrol ? `<div class="inbox-detail-reason"><strong>Why they are asking:</strong> ${esc(enrol || "No reason was given.")}${enrolLink(item)}</div>` : ""}
     ${body ? `<div class="inbox-detail-body markdown-body">${renderedBody}</div>` : ""}
+    ${added.map((each, at) => addedHTML(each, renderedAdded[at])).join("")}
+    ${reason ? `<div class="inbox-detail-resolved-note"><strong>Reason:</strong> ${esc(reason)}</div>` : ""}
     ${note ? `<div class="inbox-detail-resolved-note"><strong>${outcome === "Approved" || outcome === "Declined" ? "Decision note" : "Answer"}:</strong> ${esc(note)}</div>` : ""}
-    ${answerBlock(item, snoozedUntil, after)}
+    ${answerBlock(item, snoozedUntil, after, nudgeable)}
     ${rows.length ? familyHTML(item, rows) : threadHTML(item, replies)}
     ${followBlock(item, pruned)}
   </article>`;
@@ -678,9 +748,16 @@ export async function inbox(gen) {
   const snoozedUntil = snoozes[opened.event_id] || 0;
   const queue = askQueue(items, { now: at, snoozes });
   const place = queuePlace(queue, opened.event_id);
-  shown = { id: opened.event_id, summary: opened.summary, landing: place.after ? itemHref(place.after.event_id) : BACK };
-  following = null;
   const ended = session && session.status === "ended" ? session.session_name || "" : "";
+  shown = {
+    id: opened.event_id,
+    summary: opened.summary,
+    landing: place.after ? itemHref(place.after.event_id) : BACK,
+    agent: bylineOf(opened).subject,
+    ended,
+  };
+  following = null;
+  nudging = null;
   const rows = family ? threadRows(family, { ended, endedAsk: opened.event_id }) : [];
   // The session list no longer has the one it was asked in: pruned, and the
   // hub refuses a follow-up nothing would read.
@@ -696,17 +773,22 @@ export async function inbox(gen) {
   // Send button beside it: closing would throw them away either way. An empty
   // follow-up composer closes first, and the card stays.
   unregisterCard = registerPane(() => {
-    const draft = /** @type {HTMLInputElement} */ (main.querySelector(".inbox-detail .composer-field"));
-    if (draft && draft.value.trim()) return;
+    const fields = /** @type {HTMLInputElement[]} */ ([...main.querySelectorAll(".inbox-detail .composer-field")]);
+    if (fields.some((field) => field.value.trim())) return;
     if (following) {
       closeFollowUp();
+      return;
+    }
+    if (nudging) {
+      closeNudge();
       return;
     }
     leave().catch(failed);
   });
 
   const later = queue.later.some((other) => other.event_id === opened.event_id);
-  const article = await detail(opened, { session, replies, rows, state, snoozedUntil, after: place.after, later, pruned });
+  const added = addedContext(family, opened.event_id);
+  const article = await detail(opened, { session, replies, rows, state, snoozedUntil, after: place.after, later, pruned, added });
   if (stale(gen)) return;
   const thumb = thumbBar(opened, snoozedUntil, pruned);
   paint(
@@ -840,6 +922,115 @@ function closeFollowUp() {
   /** @type {HTMLElement} */ (opener)?.focus();
 }
 
+// The nudge composer on screen, for Esc and the verbs.
+let nudging = null;
+let nudgeSending = false;
+
+// The limit the hub refuses a nudge's note past, in characters of trimmed text.
+const NUDGE_LIMIT = 2000;
+
+// Send a nudge, or queue it when the hub cannot be reached. True means it was
+// queued rather than sent.
+async function postNudge(id, ask, note, key) {
+  if ([...note.trim()].length > NUDGE_LIMIT) throw new Error(`The note is over the ${NUDGE_LIMIT} character limit.`);
+  const url = `/api/v1/inbox/${encodeURIComponent(id)}/nudge`;
+  const payload = JSON.stringify(note ? { ask, note, idempotency_key: key } : { ask, idempotency_key: key });
+  try {
+    await api(url, { method: "POST", body: payload });
+    return false;
+  } catch (error) {
+    if (isOfflineError(error)) {
+      await enqueue({ method: "POST", url, body: payload });
+      return true;
+    }
+    throw error;
+  }
+}
+
+// Nudge the open ask and hand on to the next item, as an answer does. The ask
+// stays open: it waits on its agent and sits under Can wait on Now.
+async function nudge(ask, note = "", key = idempotencyKey()) {
+  // One nudge is on its way at a time: a second press while the hub is
+  // answering would be refused, and the refusal would be the last thing said.
+  if (nudgeSending) return;
+  nudgeSending = true;
+  const { id, summary, landing, agent } = shown;
+  let queued = false;
+  try {
+    queued = await postNudge(id, ask, note, key);
+  } finally {
+    nudgeSending = false;
+  }
+  if (queued) {
+    // One nudge per ask can wait in the queue: a second would be refused on
+    // replay and its note lost, so the controls are spent.
+    closeNudge();
+    for (const button of main.querySelectorAll(".item-nudge-btn")) /** @type {HTMLButtonElement} */ (button).disabled = true;
+    toast("Queued, will send when online.");
+    return;
+  }
+  nudging = null;
+  await leave(landing);
+  const subject = named(summary, "the ask");
+  toast(
+    ask === "relevance"
+      ? `Asked ${agent} if ${subject} is still relevant, recorded on the feed.`
+      : `Asked ${agent} for more on ${subject}, recorded on the feed.`,
+  );
+}
+
+// Open the composer for "Ask for more" in place, under the answer block: what
+// it is about, the field, and when the agent gets it. No dialog and no sheet.
+// Pressing it again moves back into the field.
+function openNudge() {
+  const card = /** @type {HTMLElement} */ (main.querySelector("#item-nudge-card"));
+  if (!card) return;
+  if (nudging) {
+    nudging.focus();
+    return;
+  }
+  const { summary, agent, ended } = shown;
+  const subject = subjectAndMessage(summary).subject;
+  const when = ended ? `${agent} gets it when ${ended} resumes.` : `${agent} gets it on its next hub call.`;
+  card.innerHTML = `<p class="item-nudge-title">Ask ${esc(agent)} for more</p>
+    <blockquote class="item-follow-quote"><p><b>${esc(subject)}</b></p></blockquote>
+    <div class="item-nudge-slot"></div>
+    <div class="item-foot item-nudge-foot">
+      <p class="item-after">Optional. The ask stays open and you can still answer it. ${esc(when)}</p>
+      <button type="button" class="item-nudge-cancel" data-item="nudge-cancel">Cancel${kbd("esc")}</button>
+    </div>`;
+  const key = idempotencyKey();
+  const reply = composer({
+    label: "What do you need to know?",
+    placeholder: "What do you need to know?",
+    action: "Send",
+    limit: NUDGE_LIMIT,
+    optional: true,
+    send: (note) => nudge("context", note, key),
+  });
+  card.querySelector(".item-nudge-slot").appendChild(reply.element);
+  card.hidden = false;
+  main.querySelector('[data-item="nudge-context"]')?.setAttribute("aria-expanded", "true");
+  // The card carries its own send and Cancel, so a phone's bar steps aside and
+  // leaves the field clear above the keyboard.
+  main.querySelector(".item-thumb")?.setAttribute("hidden", "");
+  nudging = reply;
+  card.scrollIntoView({ block: "nearest" });
+  reply.focus();
+}
+
+function closeNudge() {
+  const card = /** @type {HTMLElement} */ (main.querySelector("#item-nudge-card"));
+  nudging = null;
+  if (!card) return;
+  card.hidden = true;
+  card.innerHTML = "";
+  main.querySelector(".item-thumb")?.removeAttribute("hidden");
+  const opener = /** @type {HTMLElement} */ (main.querySelector('[data-item="nudge-context"]'));
+  opener?.setAttribute("aria-expanded", "false");
+  opener?.focus();
+}
+
 const sendAnswer = (id, body) =>
   api(`/api/v1/questions/${encodeURIComponent(id)}/answer`, {
     method: "POST",
@@ -874,6 +1065,7 @@ window.addEventListener("agent-hub:queue-flushed", () => {
   const screen = location.hash.replace(/^#\/?/, "").split(/[/?]/)[0];
   // A follow-up half written is the reader's; the repaint waits for the next.
   if (following && /** @type {HTMLTextAreaElement} */ (main.querySelector(".item-follow-card .composer-field"))?.value.trim()) return;
+  if (nudging && /** @type {HTMLTextAreaElement} */ (main.querySelector(".item-nudge-card .composer-field"))?.value.trim()) return;
   if (screen === "" || screen === "home" || screen === "inbox") render();
 });
 
@@ -1081,6 +1273,16 @@ main.addEventListener("click", (event) => {
   else if (verb === "clear") work = actOnIdea(id, "cleared", summary, landing);
   else if (verb === "follow-up") openFollowUp();
   else if (verb === "follow-cancel") closeFollowUp();
+  else if (verb === "nudge-relevance") {
+    // Another device may have nudged first, or the ask closed: the item is
+    // reread so it says what stands now.
+    work = nudge("relevance").catch(async (error) => {
+      if (error.status === 409) await render();
+      throw error;
+    });
+  }
+  else if (verb === "nudge-context") openNudge();
+  else if (verb === "nudge-cancel") closeNudge();
   else if (verb === "back") work = leave();
   else if (verb === "reply") {
     const field = /** @type {HTMLElement} */ (main.querySelector(".inbox-detail .composer-field"));

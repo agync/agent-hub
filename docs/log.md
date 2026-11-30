@@ -6,6 +6,13 @@ software release notes and the repository changelog.
 
 ## 2026-11-30
 
+### The web app lets you nudge an open ask
+
+* **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) gains
+  "Not ready to answer": **Still relevant?** and **Ask for more** on an opened
+  ask, the Now rows that say who a nudged ask waits on, the context an agent
+  adds, and an ask an agent withdrew.
+
 ### Walk mode can nudge an open ask
 
 * **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says

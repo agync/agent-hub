@@ -17,6 +17,7 @@ import {
   endingLine,
   feedSentenceHTML,
   needsYou,
+  nudgeState,
   parentLine,
   placeTime,
   readSnoozes,
@@ -170,7 +171,17 @@ function askActions(item, snoozedUntil) {
   return { html: verbs.join(""), foot: foot.join("") };
 }
 
-function askRow(item, snoozes, later) {
+// Where a nudged ask stands, in words and not colour alone: a hollow dot and a
+// neutral pill while it waits on its agent, a filled dot and a copper pill once
+// the agent replied and it is the reader's again. The words beside it say what
+// was asked and when. The row keeps its place and offers nothing for the nudge.
+function nudgeLine(item) {
+  const state = nudgeState(item);
+  if (!state) return "";
+  return `<span class="now-state"><span class="now-pill is-${state.tone}"><span class="now-pill-dot" aria-hidden="true"></span>${esc(state.pill)}</span><span class="now-state-words">${esc(state.words)}</span></span>`;
+}
+
+export function askRow(item, snoozes, later) {
   const until = snoozes[item.event_id] || 0;
   const acts = askActions(item, until);
   const mark = later
@@ -180,7 +191,7 @@ function askRow(item, snoozes, later) {
     <div class="now-main">
       ${mark}
       <div class="now-body">
-        <p class="now-s"><a class="now-ask-open" href="#/inbox?open=${encodeURIComponent(item.event_id)}" data-open data-id="${esc(item.event_id)}">${askSentenceHTML(item)}${item.parent ? `<span class="now-re">${esc(parentLine(item.parent))}</span>` : ""}</a><span class="now-acts">${acts.html}</span><span class="now-foot">${acts.foot}</span></p>
+        <p class="now-s"><a class="now-ask-open" href="#/inbox?open=${encodeURIComponent(item.event_id)}" data-open data-id="${esc(item.event_id)}">${askSentenceHTML(item)}${item.parent ? `<span class="now-re">${esc(parentLine(item.parent))}</span>` : ""}</a>${nudgeLine(item)}<span class="now-acts">${acts.html}</span><span class="now-foot">${acts.foot}</span></p>
       </div>
       ${stamp(item.created_at)}
     </div>

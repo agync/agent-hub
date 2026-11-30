@@ -34,8 +34,10 @@ const TOUCH = () => Boolean(globalThis.matchMedia?.("(pointer: coarse)").matches
 // pressed. numbered: whether each suggested answer answers to its number key,
 // which a screen that owns the whole keyboard turns on. maxLength: the hub's own limit, when it has one. limit: a
 // limit the hub refuses past rather than one the field cuts at, counted from
-// nine tenths of it as the decision note's is. send: what to call with the
-// body; it rejects with the message the reader needs to see.
+// nine tenths of it as the decision note's is. optional: the words are not
+// required, so a blank field sends and the send control is never dimmed; the
+// caller's `send` is handed an empty body. send: what to call with the body; it
+// rejects with the message the reader needs to see.
 export function composer({
   label,
   options = [],
@@ -45,6 +47,7 @@ export function composer({
   numbered = false,
   maxLength = 0,
   limit = 0,
+  optional = false,
   send,
 }) {
   sequence += 1;
@@ -159,12 +162,13 @@ export function composer({
 
   function sync() {
     const blank = !field.value.trim();
-    button.setAttribute("aria-disabled", String(blank));
-    hint.dataset.state = blank ? "empty" : "keys";
+    const held = blank && !optional;
+    button.setAttribute("aria-disabled", String(held));
+    hint.dataset.state = held ? "empty" : "keys";
     // A touch keyboard has no key to name, so under a coarse pointer the line
     // stays, empty, and the send control is described by nothing.
     const keys = TOUCH() ? "" : `${SEND_KEYS} to ${action.toLowerCase()}`;
-    hint.textContent = blank ? empty : keys;
+    hint.textContent = held ? empty : keys;
     if (limit) {
       const length = [...field.value.trim()].length;
       count.hidden = length < limit * 0.9;
@@ -237,7 +241,7 @@ export function composer({
     const body = field.value.trim();
     // An empty send is not an error: the line under the field already says
     // what is missing, so the press only puts the reader where to write it.
-    if (!body) {
+    if (!body && !optional) {
       field.focus();
       return;
     }

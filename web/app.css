@@ -2594,6 +2594,8 @@ button.empty-link {
 .item-state svg { color: var(--ink-3); }
 .item-state.is-wait { color: var(--accent); }
 .item-dot { width: 6px; height: 6px; border-radius: var(--r-pill); background: currentColor; }
+/* A hollow dot: an ask that waits on its agent and not on the reader. */
+.item-dot.is-hollow { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
 .item-due { display: inline-flex; align-items: center; gap: var(--s-1); color: var(--ink-2); }
 .item-due svg { color: var(--ink-3); }
 .item-main .item-title { margin: var(--s-3) 0 var(--s-1); font-size: var(--t-22); line-height: 1.3; letter-spacing: -0.01em; overflow-wrap: anywhere; }
@@ -2640,7 +2642,13 @@ button.is-copied, button.is-copied:hover { color: var(--ok); }
    where answering goes. */
 .item-answer { display: flex; flex-direction: column; gap: var(--s-4); margin-top: var(--s-6); padding-top: var(--s-4); border-top: 1px solid var(--ink-3); }
 .item-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
-.item-acts button, .item .composer-option { display: inline-flex; align-items: center; gap: var(--s-2); }
+.item-acts button, .item-nudge button, .item .composer-option { display: inline-flex; align-items: center; gap: var(--s-2); }
+/* The verbs that are not an answer, in one row: Snooze 1h, then the two ways to
+   say "not yet" without answering. */
+.item-later { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.item-nudge { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.item-nudge-label, .item-nudge-g { display: none; }
+.item-nudge-sent { flex: 1; min-width: 0; }
 .item-answer button.item-ghost, .item-follow-card button.item-ghost { display: inline-flex; align-items: center; gap: var(--s-2); border-color: transparent; color: var(--ink-2); }
 .item-foot { display: flex; align-items: center; gap: var(--s-3); }
 .item-foot .item-after { flex: 1; min-width: 0; }
@@ -2667,7 +2675,7 @@ button.is-copied, button.is-copied:hover { color: var(--ok); }
 .item-tb { min-width: 0; }
 .item-tnote { margin: 0; font-size: var(--t-13); color: var(--ink-3); }
 .item-tnote.is-wait { color: var(--accent); }
-.item-trow.is-follow { box-shadow: inset 2px 0 0 var(--ink-3); margin-left: calc(-1 * var(--s-2)); padding-left: var(--s-2); }
+.item-trow.is-follow, .item-trow.is-nudge { box-shadow: inset 2px 0 0 var(--ink-3); margin-left: calc(-1 * var(--s-2)); padding-left: var(--s-2); }
 .item-trow.is-linked { background: var(--surface-2); margin-inline: calc(-1 * var(--s-2)); padding-inline: var(--s-2); }
 .item-trow.is-nested { padding-left: calc(var(--s-2) + var(--s-4)); }
 .item-trow[aria-current="true"] .item-ts { font-weight: 500; }
@@ -2681,8 +2689,20 @@ button.is-copied, button.is-copied:hover { color: var(--ok); }
 .item-follow { margin-top: var(--s-4); }
 .item-follow > .item-foot[hidden] { display: none; }
 .item-follow-open { display: inline-flex; align-items: center; gap: var(--s-2); }
-.item-follow-card { margin-top: var(--s-2); padding: var(--s-4); border: 1px solid var(--line-strong); border-radius: var(--r-2); }
-.item-follow-card[hidden] { display: none; }
+.item-follow-card, .item-nudge-card { margin-top: var(--s-2); padding: var(--s-4); border: 1px solid var(--line-strong); border-radius: var(--r-2); }
+.item-follow-card[hidden], .item-nudge-card[hidden] { display: none; }
+.item-nudge-card { margin-top: 0; }
+.item-nudge-title { margin: 0 0 var(--s-2); font-size: var(--t-15); font-weight: 600; overflow-wrap: anywhere; }
+.item-nudge-card .composer { margin: 0; }
+.item-nudge-foot { margin-top: var(--s-2); }
+.item-nudge-cancel { display: inline-flex; align-items: center; gap: var(--s-2); margin-right: calc(-1 * var(--s-4)); border-color: transparent; color: var(--ink-2); }
+/* Context the agent added: the same ask with more under it, behind a 2px rule
+   and a label that says who added it and when. */
+.item-added { margin-top: var(--s-5); padding-left: var(--s-3); border-left: 2px solid var(--ink-3); }
+.item-added-label { margin: 0 0 var(--s-1); color: var(--ink-2); }
+.item-added-at { font-family: var(--font-mono); font-weight: 400; color: var(--ink-3); }
+.item-main .item-added .item-added-body { margin: 0; }
+.item-added-body > :last-child { margin-bottom: 0; }
 .item-follow-quote { margin: 0 0 var(--s-3); padding-left: var(--s-3); border-left: 2px solid var(--line-strong); font-size: var(--t-13); color: var(--ink-2); }
 .item-follow-quote b { color: var(--ink); font-weight: 600; overflow-wrap: anywhere; }
 .item-follow-card .composer { margin: 0; }
@@ -2746,6 +2766,19 @@ a.item-step:hover { background: var(--surface-2); color: var(--ink); }
    none is named. */
 @media (pointer: coarse), (max-width: 719px) {
   .item kbd, .item-controls kbd, .item-hints { display: none; }
+}
+/* Under a coarse pointer, and on a phone's width, the two ways to say "not yet"
+   are rows under their own label, each a target tall, so they are never mixed
+   in with the answers above them. */
+@media (pointer: coarse), (max-width: 719px) {
+  .item-later { display: block; }
+  .item-nudge { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+  .item-nudge-label { display: block; margin: var(--s-2) 0 var(--s-1); }
+  .item-nudge button {
+    width: 100%; justify-content: flex-start; min-height: var(--tap); gap: var(--s-3);
+    border-width: 0 0 1px; border-color: var(--line); border-radius: 0; background: transparent; text-align: left;
+  }
+  .item-nudge-g { display: inline-block; flex: none; width: 20px; text-align: center; font-family: var(--font-mono); color: var(--ink-3); }
 }
 @media (any-pointer: coarse) {
   .item-step::after {
@@ -7757,6 +7790,16 @@ dialog.dialog-project-delete {
 /* A linked ask names the ask it follows from on a line of its own. An inline
    block, so the sentence's underline does not run under it. */
 .now-re { display: inline-block; width: 100%; font-size: var(--t-13); line-height: 1.5; color: var(--ink-3); }
+/* Who a nudged ask waits on, in words. Neutral ink with a hollow dot while it
+   waits on its agent; copper with a filled dot once the agent has replied and
+   it is the reader's again, as "Waiting on you" is drawn on the feed. The row
+   keeps its place and has no verb for it. */
+.now-state { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-3); width: 100%; margin-top: var(--s-1); font-size: var(--t-13); line-height: 1.45; color: var(--ink-3); }
+.now-pill { display: inline-flex; align-items: center; gap: var(--s-2); height: 22px; font-size: var(--t-12); font-weight: 600; white-space: nowrap; }
+.now-pill-dot { flex: none; width: 6px; height: 6px; border-radius: var(--r-pill); background: currentColor; }
+.now-pill.is-agent { color: var(--ink-2); }
+.now-pill.is-agent .now-pill-dot { background: transparent; box-shadow: inset 0 0 0 1.5px currentColor; }
+.now-pill.is-updated { color: var(--accent); }
 
 /* The verbs, at the end of the sentence. Only the selected row fills its
    primary; every other row's verbs are outlines. */
