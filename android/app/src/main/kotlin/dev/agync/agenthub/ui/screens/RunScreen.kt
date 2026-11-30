@@ -52,6 +52,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import dev.agync.agenthub.model.AnswerOptions
+import dev.agync.agenthub.model.AgentMarkdown
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.AskText
@@ -72,6 +73,7 @@ import dev.agync.agenthub.ui.components.HubSheet
 import dev.agync.agenthub.ui.components.HubSnackbar
 import dev.agync.agenthub.ui.components.KindMark
 import dev.agync.agenthub.ui.components.AddedContext
+import dev.agync.agenthub.ui.components.MarkdownText
 import dev.agync.agenthub.ui.components.NotReadyRows
 import dev.agync.agenthub.ui.components.OpenAnswers
 import dev.agync.agenthub.ui.components.PileOffer
@@ -159,7 +161,7 @@ fun deadlineWords(ask: Ask, fmt: Fmt, now: Instant): String {
 }
 
 private fun sentences(text: String): String {
-  val n = text.split(Regex("""(?<=[.!?])\s+""")).count { it.isNotBlank() }
+  val n = AgentMarkdown.plain(text).split(Regex("""(?<=[.!?])\s+""")).count { it.isNotBlank() }
   return if (n == 1) "1 sentence" else "$n sentences"
 }
 
@@ -213,7 +215,7 @@ private fun AskScreen(
       val body = AskText.contextAfterWhy(ask)
       if (body != null && ask.kind == AskKind.Approval) {
         Text("What approving does, as ${ask.tool ?: ask.agent} wrote it", style = Hub.type.label.copy(color = c.ink2), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
-        Text(body, style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 4.dp))
+        MarkdownText(body, Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 4.dp), Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink))
         if (added != null) AddedContext(ask.agent, added, ask.nudge, fmt, Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp), a.onCopy)
       } else if (body != null || added != null) {
         Row(
@@ -228,7 +230,7 @@ private fun AskScreen(
           Glyph(if (contextOpen) G.ChevU else G.ChevD, size = 20.dp, tint = c.ink2)
         }
         if (contextOpen) {
-          if (body != null) Text(body, style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, bottom = 4.dp))
+          if (body != null) MarkdownText(body, Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, bottom = 4.dp), Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink))
           if (added != null) AddedContext(ask.agent, added, ask.nudge, fmt, Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), a.onCopy)
         }
       }

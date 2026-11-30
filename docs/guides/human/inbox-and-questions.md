@@ -240,6 +240,12 @@ the question, why you see it and more context on request. Tap an answer to send 
 **Send** to send the agent's recommended answer. An approval offers **Approve** and **Decline**.
 The run ends on a screen that says you can stop here and lists what is left.
 
+An ask's body is markdown on the phone as it is on the web: bold, italic, code, lists, quotes,
+links and tables read as what the agent wrote, not as its symbols. A table that is wider than the
+screen scrolls sideways under its own header row, and TalkBack reads it as rows and columns. Raw HTML
+is shown as text and never run, and only web addresses open. A notification, a row on Now and the
+walk mode voice use the same words without the symbols.
+
 When an agent asks several questions with the same answers, the run offers to answer them
 together. A card under the answers says **Can answer together**, and **Answer 3 together** opens
 a sheet that lists every question it covers, each with a tick. Untick any you want to answer on

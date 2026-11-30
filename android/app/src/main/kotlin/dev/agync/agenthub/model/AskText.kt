@@ -9,25 +9,28 @@ object AskText {
   /** "wants a decision: Run the migration on staging", the row sentence after the bold agent. */
   fun rowTail(ask: Ask): String =
     when (ask.kind) {
-      AskKind.Approval -> "wants a decision: ${ask.sentence}"
-      AskKind.Question -> "asks: ${ask.sentence}"
+      AskKind.Approval -> "wants a decision: ${line(ask)}"
+      AskKind.Question -> "asks: ${line(ask)}"
       AskKind.Joining -> "wants to join the hub"
-      AskKind.Idea -> "noted: ${ask.sentence}"
+      AskKind.Idea -> "noted: ${line(ask)}"
     }
+
+  /** The ask's sentence for a one-line preview: the words, with no markup an agent put in them. */
+  private fun line(ask: Ask): String = AgentMarkdown.title(ask.sentence)
 
   /** The clause the lede uses: agent in bold by the caller, then this. */
   fun ledeTail(ask: Ask): String =
     when (ask.kind) {
-      AskKind.Approval -> "wants a decision on “${ask.sentence}”"
-      AskKind.Question -> "asks “${ask.sentence}”"
+      AskKind.Approval -> "wants a decision on “${line(ask)}”"
+      AskKind.Question -> "asks “${line(ask)}”"
       AskKind.Joining -> "wants to join the hub"
-      AskKind.Idea -> "noted “${ask.sentence}”"
+      AskKind.Idea -> "noted “${line(ask)}”"
     }
 
   /** The notification title. Names the agent, because the shade shows the user's own device. */
   fun notificationTitle(ask: Ask): String {
     // An agent's reply to a nudge reads as a fresh ask, led by what it did, since the ask is the one the person left.
-    ask.reply?.let { return (if (it.respond == Respond.Context) "Updated: " else "Still relevant: ") + ask.sentence }
+    ask.reply?.let { return (if (it.respond == Respond.Context) "Updated: " else "Still relevant: ") + line(ask) }
     return when (ask.kind) {
       AskKind.Approval -> "${ask.agent} wants a decision"
       AskKind.Question -> "${ask.agent} asks"
@@ -40,24 +43,24 @@ object AskText {
   fun summaryTitle(count: Int): String = if (count == 1) "One ask waits on you" else "${word(count)} asks wait on you"
 
   fun notificationBody(ask: Ask): String {
-    ask.reply?.let { r -> return if (r.respond == Respond.Context) "${ask.agent}: ${r.body ?: "added context."}" else "${ask.agent} says it still matters." + r.body?.let { " $it" }.orEmpty() }
+    ask.reply?.let { r -> return if (r.respond == Respond.Context) "${ask.agent}: ${r.body?.let(AgentMarkdown::plain)?.ifEmpty { null } ?: "added context."}" else "${ask.agent} says it still matters." + r.body?.let(AgentMarkdown::plain)?.ifEmpty { null }?.let { " $it" }.orEmpty() }
     return notificationBodyOf(ask)
   }
 
   private fun notificationBodyOf(ask: Ask): String =
     when (ask.kind) {
       AskKind.Approval -> buildString {
-        append(ask.sentence)
-        if (!ask.prose.isNullOrBlank()) append(". ").append(ask.prose.trim().trimEnd('.'))
+        append(line(ask))
+        if (!ask.prose.isNullOrBlank()) AgentMarkdown.plain(ask.prose).trimEnd('.').takeIf { it.isNotEmpty() }?.let { append(". ").append(it) }
         if (ask.onSilence != null) append(". ").append(ask.onSilence).append(" if silent")
         append('.')
       }.replace("..", ".")
-      AskKind.Question -> ask.sentence
+      AskKind.Question -> line(ask)
       AskKind.Joining -> ask.enrolment?.let { e ->
         listOfNotNull(e.firstAgent, e.system?.let { "on $it" }).joinToString(" ") +
           (e.from?.let { ", from $it" } ?: "")
       } ?: "A machine asks to join."
-      AskKind.Idea -> ask.sentence
+      AskKind.Idea -> line(ask)
     }
 
   /** The lock screen names no agent and says nothing of the ask. */
@@ -80,16 +83,19 @@ object AskText {
   /** Why the person is seeing the ask: what happens if they do nothing, else the body's first sentence, else who waits. Never empty. */
   fun why(ask: Ask): String {
     ask.onSilence?.takeIf { it.isNotBlank() }?.let { return "If you do nothing: ${it.trim().replaceFirstChar(Char::lowercase).trimEnd('.')}." }
-    val first = ask.prose?.trim()?.substringBefore(". ")?.trim()?.trimEnd('.')?.takeIf { it.isNotEmpty() }
+    val first = AgentMarkdown.lead(ask.prose)
     if (first != null) return "Why you see this: $first."
     return "Why you see this: ${ask.agent} is waiting for you."
   }
 
-  /** The body [why] has not already quoted: all of it, or what follows its first sentence. Null when nothing is left. */
+  /**
+   * The body [why] has not already quoted: all of it, or what follows its first sentence. Null when nothing is left.
+   * A body that is more than one paragraph is returned whole, since cutting it at a stop could cut a table or a list.
+   */
   fun contextAfterWhy(ask: Ask): String? {
     val body = ask.prose?.trim()?.takeIf { it.isNotEmpty() } ?: return null
     if (!ask.onSilence.isNullOrBlank()) return body
-    return body.substringAfter(". ", "").trim().takeIf { it.isNotEmpty() }
+    return AgentMarkdown.afterLead(body)
   }
 
   /** The outcome word of a decided ask. */

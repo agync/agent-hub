@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.agync.agenthub.model.AgentMarkdown
 import dev.agync.agenthub.model.DigestBuilder
 import dev.agync.agenthub.model.DigestRow
 import dev.agync.agenthub.model.DigestView
@@ -160,7 +161,7 @@ private fun DigestLineRow(row: DigestRow, fmt: Fmt, actions: DigestActions, init
                   horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                   Text(fmt.time(e.at), style = Hub.type.mono.copy(color = c.ink2), modifier = Modifier.width(48.dp).padding(top = 2.dp))
-                  Text(agentSentence(e.who, e.text, c), style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 21.sp, color = c.ink), modifier = Modifier.weight(1f))
+                  Text(agentSentence(e.who, AgentMarkdown.title(e.text), c), style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 21.sp, color = c.ink), modifier = Modifier.weight(1f))
                 }
               }
               if (!all && line.events.size > shown.size) TextAction("Show ${line.events.size - shown.size} more", { all = true }, Modifier.offset(x = (-12).dp))

@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
+import dev.agync.agenthub.model.AgentMarkdown
 import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.AskText
 import dev.agync.agenthub.model.EventKind
@@ -206,7 +207,7 @@ fun EventRow(event: FeedEvent, clock: String, modifier: Modifier = Modifier, who
     trailing = clock,
     wait = event.waitingOnYou,
     onClick = onClick,
-    head = { Text(agentSentence(event.who, event.text, c), style = Hub.type.body.copy(fontSize = 15.sp, color = c.ink)) },
+    head = { Text(agentSentence(event.who, AgentMarkdown.title(event.text), c), style = Hub.type.body.copy(fontSize = 15.sp, color = c.ink)) },
   ) {
     if (who != null) Text(who, style = Hub.type.mono.copy(color = c.ink3), modifier = Modifier.padding(top = 2.dp))
     trailingContent?.invoke()

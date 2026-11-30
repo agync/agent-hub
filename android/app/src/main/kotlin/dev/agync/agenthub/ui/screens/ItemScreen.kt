@@ -55,6 +55,7 @@ import dev.agync.agenthub.ui.components.FactList
 import dev.agync.agenthub.ui.components.FactValue
 import dev.agync.agenthub.ui.components.HubRow
 import dev.agync.agenthub.ui.components.AddedContext
+import dev.agync.agenthub.ui.components.MarkdownText
 import dev.agync.agenthub.ui.components.NotReadyRows
 import dev.agync.agenthub.ui.components.OpenAnswers
 import dev.agync.agenthub.ui.components.QueuedLine
@@ -246,17 +247,17 @@ private fun ColumnScope.OpenItem(ui: ItemUi.Open, fmt: Fmt, now: Instant, a: Ite
         Text("Asked at ${fmt.time(ask.askedAt)} \u00B7 pending", style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.padding(start = 16.dp, end = 16.dp))
       }
       when (ask.kind) {
-        AskKind.Question -> if (!ask.prose.isNullOrBlank()) Text(ask.prose, style = Hub.type.body.copy(lineHeight = 24.8.sp, color = c.ink), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 16.dp))
+        AskKind.Question -> if (!ask.prose.isNullOrBlank()) MarkdownText(ask.prose, Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 16.dp), Hub.type.body.copy(lineHeight = 24.8.sp, color = c.ink))
         AskKind.Approval -> {
           SectionLabel("What approving does", Modifier.padding(top = 12.dp), note = "as ${ask.tool ?: ask.agent} wrote it", topPadding = 20.dp)
-          Text(
+          MarkdownText(
             ask.prose.orEmpty(),
-            style = Hub.type.body.copy(lineHeight = 24.8.sp, color = c.ink),
-            modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp).drawBehind { drawLine(c.lineStrong, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height), 2.dp.toPx()) }.padding(start = 14.dp),
+            Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp).drawBehind { drawLine(c.lineStrong, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height), 2.dp.toPx()) }.padding(start = 14.dp),
+            Hub.type.body.copy(lineHeight = 24.8.sp, color = c.ink),
           )
         }
         AskKind.Joining -> Unit
-        AskKind.Idea -> if (!ask.prose.isNullOrBlank()) Text(ask.prose, style = Hub.type.body.copy(lineHeight = 24.8.sp, color = c.ink2), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 16.dp))
+        AskKind.Idea -> if (!ask.prose.isNullOrBlank()) MarkdownText(ask.prose, Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 16.dp), Hub.type.body.copy(lineHeight = 24.8.sp, color = c.ink2))
       }
       if (ask.kind == AskKind.Joining) {
         val e = ask.enrolment
@@ -448,7 +449,7 @@ private fun ColumnScope.QueuedItem(ui: ItemUi.Queued, fmt: Fmt, a: ItemActions) 
       QueuedLine("Waiting to send")
     }
     TitleAndMeta(ui.ask, fmt)
-    ui.ask.prose?.let { Text(it, style = Hub.type.body.copy(lineHeight = 24.8.sp, color = c.ink), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) }
+    ui.ask.prose?.let { MarkdownText(it, Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp), Hub.type.body.copy(lineHeight = 24.8.sp, color = c.ink)) }
     ThreadBlock("You · ${fmt.time(ui.queued.queuedAt)}, not sent yet", ui.queued.display)
     Text(
       "If the ask closes before the hub is back, because it was answered elsewhere or its deadline passed, the hub refuses the answer. This phone then keeps your text and tells you.",

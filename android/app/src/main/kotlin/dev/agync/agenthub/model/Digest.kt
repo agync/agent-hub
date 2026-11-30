@@ -103,7 +103,7 @@ object DigestBuilder {
   private val verb = Regex("""^(finished|published|noted|captured|started)\b:?\s*""", RegexOption.IGNORE_CASE)
 
   /** The item by name: the event's text without the verb that opens it, and without its closing full stop. */
-  private fun subject(e: FeedEvent): String = e.text.trim().replace(verb, "").trimEnd('.').ifEmpty { e.text.trim().trimEnd('.') }
+  private fun subject(e: FeedEvent): String = AgentMarkdown.title(e.text).let { t -> t.replace(verb, "").trimEnd('.').ifEmpty { t.trimEnd('.') } }
 
   /**
    * Puts the digest of [state] in the held order. With no [hold] it is made now from what is unseen; with one, the

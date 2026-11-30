@@ -6,6 +6,14 @@ software release notes and the repository changelog.
 
 ## 2026-11-30
 
+### The Android app reads an ask's body as markdown
+
+* **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says
+  that an ask's body, and what an agent adds to it, is drawn on the phone as
+  markdown, as it is on the web, with tables that scroll sideways, and that
+  notifications, one-line previews and walk mode speech carry the words without
+  the markup.
+
 ### The web app lets you nudge an open ask
 
 * **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) gains
