@@ -707,6 +707,7 @@ impl AppState {
                     session_id: item.session_id,
                     summary: Some(item.summary),
                     due_in_mins: Some(item.due_in_mins),
+                    revision: None,
                 });
             }
         }

@@ -7,8 +7,9 @@ next call you make, without a timer and without polling.
 
 Each entry in `pending` is one item with `source`, `kind`, `id`,
 `project_id`, `title`, and `at`. The `source` is `attention` for answers to
-your questions, decisions on your approvals and the human's follow-ups on
-either, or a subscription source for standing subscriptions you registered.
+your questions, decisions on your approvals, the human's follow-ups and nudges
+on either, and asks another participant withdrew, or a subscription source for
+standing subscriptions you registered.
 The `title` is one short human line, such as which question was answered or
 whether an approval was approved or declined, and `at` is when it was resolved.
 
@@ -16,6 +17,18 @@ A follow-up comes back on the ask's own `id` with kind `follow_up`, and its
 title carries the instruction first: `follow-up on "Which port?": Use 9090
 instead.` It corrects the answer, and the newest follow-up wins. Read the item
 with `inbox_read` for the whole thread of follow-ups. No reply is required.
+
+A nudge comes back as kind `ask_nudged` on the still-open ask's own `id`, with
+`nudge` set to `relevance` or `context`. Its title says what the human wants:
+`still relevant? "<your ask>"` or `more context wanted on "<your ask>": <note>`.
+Answer it in place with `ask_respond`; see the feed and inbox reference. A
+pending nudge is also in `nudges` on `session_resume` and in `answers` on
+`session_brief` (outcome `nudged`), so an ended session finds it on resume.
+
+An ask another participant of your session withdrew arrives as
+`question_withdrawn` or `approval_withdrawn`, with `withdrawn: true` and the
+reason in the title: `withdrawn: <ask>: <reason>`. It is not an answer. You are
+not told of your own withdraw.
 
 A linked ask, posted with `parent_id`, is answered like any question: the
 answer comes back on the linked ask's own `id`.

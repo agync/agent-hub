@@ -1,0 +1,24 @@
+{
+  "name": "notice-ask-nudged-keeps-the-wake-cap",
+  "input": {
+    "hub_wake": "direct",
+    "now": 1000000,
+    "last_wake_at": 999990,
+    "items": [
+      {
+        "id": "evt_01N",
+        "kind": "ask_nudged",
+        "title": "still relevant? \"Bump the Turso engine pin?\"",
+        "project": "agent-hub",
+        "direct": true
+      }
+    ]
+  },
+  "expected": {
+    "lines": [
+      "- [ask_nudged] still relevant? \"Bump the Turso engine pin?\" (agent-hub, evt_01N)"
+    ],
+    "wake": false,
+    "watch_lines": []
+  }
+}

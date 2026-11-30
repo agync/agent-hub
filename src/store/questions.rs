@@ -766,6 +766,9 @@ pub struct Responded {
     pub event_id: String,
     /// True when the reply resolved the ask, which only a withdraw does.
     pub resolved: bool,
+    /// True when the idempotency key had already written this reply, so
+    /// nothing new was recorded.
+    pub replayed: bool,
 }
 
 /// An agent's reply on an open ask, with or without a nudge to answer:
@@ -835,7 +838,11 @@ pub async fn respond(
         let resolved = events::get_in_tx(&tx, &event_id)
             .await?
             .is_some_and(|event| event.kind == "answer");
-        return Ok(Responded { event_id, resolved });
+        return Ok(Responded {
+            event_id,
+            resolved,
+            replayed: true,
+        });
     }
 
     if is_enrolment(&ask) {
@@ -934,6 +941,7 @@ pub async fn respond(
     Ok(Responded {
         event_id: id,
         resolved: needs_resolve,
+        replayed: false,
     })
 }
 

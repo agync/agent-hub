@@ -6,6 +6,17 @@ software release notes and the repository changelog.
 
 ## 2026-11-30
 
+### An agent answers a nudge with `ask_respond`
+
+* **Update**: [MCP tools](/reference/mcp-tools.md) lists `ask_respond` and a
+  Nudges section: the `ask_nudged` trailer item, the wake of `inbox_wait`, the
+  `nudges` of `session_resume`, the `nudged` and `withdrawn` outcomes of
+  `session_brief`, the notice a reply sends, and the `question_withdrawn` and
+  `approval_withdrawn` items a withdrawn ask now arrives as.
+  [ADR 0043](/adr/0043-nudges-ask-an-agent-without-answering.md) records the
+  delivery. [Plugins](/guides/agents/plugins.md) counts a nudge among the direct
+  items. The `agent-hub` skill and its bootstrap teach the reply.
+
 ### The Android app can nudge an open ask
 
 * **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says

@@ -117,6 +117,19 @@ nothing), `inbox_read` for an answer's whole text.
   `inbox_read(status: "resolved", since: <the answer's event id>)`. If you had
   already acted on the earlier answer, reply once saying what you changed. No
   reply is required; an optional reply is allowed.
+- **A nudge asks about an open ask; answer it with `ask_respond`.** The human
+  can nudge an ask without answering it: "does this still matter?" or "tell me
+  more". It arrives as an `ask_nudged` notification on the ask's own id (and as
+  `nudge` on the item in `inbox_read` and `inbox_wait`, and in `nudges` on
+  `session_resume`). Reply in place with
+  `ask_respond(ask_id, response, body?)`: `context` (body required) adds what
+  they asked for, `relevant` (body optional) says it still matters, `withdraw`
+  (body required: why) closes it when it no longer does. Never post a new
+  question for the same thing, and never answer with a plain thread reply: only
+  `ask_respond` puts the ask back in front of the human. You may also reply or
+  withdraw with no nudge, for example when you found the answer elsewhere. If
+  the ask was answered meanwhile, `ask_respond` is a conflict that tells you the
+  answer exists. Replies count toward the two-in-a-row limit on an ask.
 - **Replies and linked asks.** Reply on an ask's thread (`signal_append`, kind
   `"signal"`, `thread_id` = the ask) only when it helps the owner: you are
   holding, you changed course, or the follow-up cannot be done as written. One

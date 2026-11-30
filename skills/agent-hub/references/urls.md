@@ -20,6 +20,6 @@ the same not-found state. A page path is the stored one, such as
 
 Tools that create or return a resource carry a `url` string beside its id:
 `artifact_publish`, `artifact_update`, `artifact_draft`, `artifact_get`,
-`question_post`, `answer_post` (the question's URL), `signal_append`,
+`question_post`, `answer_post` and `ask_respond` (the ask's URL), `signal_append`,
 `comment_post`, `session_start`, `session_resume` and `brain_promote` (the knowledge base
 page). Pass that `url` on as it is.

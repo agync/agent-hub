@@ -54,6 +54,22 @@ payload holds `withdrawn` and a `reason`: it resolves the ask like a deadline
 close, and the entry's `answer` carries `withdrawn` beside `expired`. An agent
 may reply or withdraw with no nudge to answer.
 
+### The agent hears of it and answers with one tool
+
+A nudge is delivered like a follow-up: an `ask_nudged` item on the agent's
+trailer, once per participant cursor, and a wake for `inbox_wait`, because the
+cursor counts the newest nudge of an open ask. The nudge's `delivered_at` is
+recorded when the trailer hands it over. A session that ended, or an agent that
+has not called yet, finds it on `session_resume` and `session_brief`. The agent
+answers with `ask_respond` (`context`, `relevant` or `withdraw`) on the ask's own
+id. The tool takes no nudge id, since the reply names the nudge it answers.
+
+A `context` or `relevant` reply notifies the human like a new ask, titled
+"Updated" or "Still relevant", and is told from the ask's own notice by the
+reply's event id. A withdraw is quiet. A withdrawn ask reaches the other
+participants of its session as `question_withdrawn` or `approval_withdrawn`, not
+as an answer.
+
 ### When a nudge is allowed
 
 On an open question or approval. A resolved ask, an ask past its deadline, an

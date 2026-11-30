@@ -417,6 +417,7 @@ pub async fn get(db: &Database, event_id: &str) -> Result<Option<InboxItem>> {
             collapse_read: false,
             scope: Some(AskedIn::Ids(&ids)),
             ascending: false,
+            nudged: Nudged::Ignore,
         },
     )
     .await?;
@@ -519,6 +520,7 @@ pub(crate) async fn resolved_in_scope(
             collapse_read: true,
             scope: Some(scope),
             ascending: true,
+            nudged: Nudged::Ignore,
         },
     )
     .await
@@ -546,9 +548,67 @@ pub(crate) async fn resolved_in(
             collapse_read: true,
             scope: Some(scope),
             ascending: true,
+            nudged: Nudged::Ignore,
         },
     )
     .await
+}
+
+/// What a participant's attention cursor delivers from one scope, oldest
+/// first, from the first newer than `since`: the resolved entries, as
+/// [`resolved_in`] lists them, and the open asks the human nudged, which the
+/// cursor counts by their newest nudge.
+pub(crate) async fn attention_in(
+    db: &Database,
+    scope: AskedIn<'_>,
+    since: Option<&str>,
+    limit: i64,
+    visible: Option<&[String]>,
+) -> Result<InboxPage> {
+    list_as(
+        db,
+        Some("resolved"),
+        None,
+        None,
+        since,
+        limit,
+        visible,
+        Listing {
+            collapse_read: true,
+            scope: Some(scope),
+            ascending: true,
+            nudged: Nudged::Alongside,
+        },
+    )
+    .await
+}
+
+/// The open asks asked in one session that wait on the agent: each carries a
+/// nudge no reply has answered. Oldest first.
+pub async fn pending_nudges_in_session(
+    db: &Database,
+    session_id: &str,
+    visible: Option<&[String]>,
+) -> Result<Vec<InboxItem>> {
+    let mut items = list_as(
+        db,
+        None,
+        None,
+        None,
+        None,
+        crate::limits::FEED_LIMIT_MAX,
+        visible,
+        Listing {
+            collapse_read: true,
+            scope: Some(AskedIn::Session(session_id)),
+            ascending: true,
+            nudged: Nudged::Only,
+        },
+    )
+    .await?
+    .items;
+    items.retain(|item| item.waiting_on == Some("agent"));
+    Ok(items)
 }
 
 /// How a listing is presented and ordered.
@@ -560,6 +620,20 @@ struct Listing<'a> {
     scope: Option<AskedIn<'a>>,
     /// Oldest first by the id a cursor counts, instead of newest first.
     ascending: bool,
+    /// Whether an open ask the human nudged is listed.
+    nudged: Nudged,
+}
+
+/// How a listing treats an open ask the human nudged.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Nudged {
+    /// Only what the listing's status asks for.
+    Ignore,
+    /// An open nudged ask as well as what the status asks for, so a cursor
+    /// that counts nudges delivers one.
+    Alongside,
+    /// Only open nudged asks, whatever the status.
+    Only,
 }
 
 impl Listing<'_> {
@@ -568,6 +642,7 @@ impl Listing<'_> {
             collapse_read: false,
             scope: None,
             ascending: false,
+            nudged: Nudged::Ignore,
         }
     }
 
@@ -576,9 +651,15 @@ impl Listing<'_> {
             collapse_read: true,
             scope: None,
             ascending: false,
+            nudged: Nudged::Ignore,
         }
     }
 }
+
+/// The condition that an entry is an open ask with a nudge on its thread.
+const OPEN_NUDGED: &str = "(i.status IN ('action', 'waiting') AND EXISTS (
+         SELECT 1 FROM events n
+         WHERE n.kind = 'nudge' AND n.thread_id = e.id AND n.project_id = e.project_id))";
 
 /// A listing with the agent's filters and cursor, shared by the plain list and
 /// the page. The parameters are the query the surfaces pass through.
@@ -622,12 +703,13 @@ async fn list_as(
     } else {
         "i.status, e.created_at, i.updated_at, i.expires_at, i.on_expiry, e.session_id, e.author_kind, e.member_id, e.agent, e.origin, (SELECT s.session_name FROM sessions s WHERE s.id = e.session_id)"
     };
-    // The newest answer or follow-up on the entry's own thread in the same
-    // project. A cursor counts it, so an answer or a follow-up that arrived
-    // after the caller's cursor is seen even though the entry's own id is
-    // older. A question has one answer, and a follow-up always sorts after it.
+    // The newest answer, follow-up or nudge on the entry's own thread in the
+    // same project. A cursor counts it, so one that arrived after the caller's
+    // cursor is seen even though the entry's own id is older. A question has
+    // one answer, a follow-up always sorts after it, and a nudge only reaches
+    // an ask no answer has closed.
     let effective = "(SELECT MAX(a.id) FROM events a
-         WHERE a.kind IN ('answer', 'follow_up') AND a.thread_id = e.id
+         WHERE a.kind IN ('answer', 'follow_up', 'nudge') AND a.thread_id = e.id
            AND a.project_id = e.project_id)";
     let mut sql = format!(
         "SELECT e.id, e.project_id, e.kind, e.actor, e.summary, e.payload,
@@ -635,14 +717,21 @@ async fn list_as(
          FROM inbox i JOIN events e ON e.id = i.event_id WHERE 1 = 1"
     );
     let mut params: Vec<Value> = Vec::new();
-    if let Some(status) = status {
+    if listing.nudged == Nudged::Only {
+        sql.push_str(&format!(" AND {OPEN_NUDGED}"));
+    } else if let Some(status) = status {
         params.push(Value::Text(status.to_string()));
         // An agent asking for unread work is asking for work the human has not
         // dealt with, which a read entry still is.
-        if collapse_read && status == "unread" {
-            sql.push_str(&format!(" AND i.status IN (?{}, 'read')", params.len()));
+        let wanted = if collapse_read && status == "unread" {
+            format!("i.status IN (?{}, 'read')", params.len())
         } else {
-            sql.push_str(&format!(" AND i.status = ?{}", params.len()));
+            format!("i.status = ?{}", params.len())
+        };
+        if listing.nudged == Nudged::Alongside {
+            sql.push_str(&format!(" AND ({wanted} OR {OPEN_NUDGED})"));
+        } else {
+            sql.push_str(&format!(" AND {wanted}"));
         }
     }
     if let Some(project_id) = project_id {
@@ -728,7 +817,7 @@ async fn list_as(
     attach_decisions(&conn, &mut items).await?;
     attach_answers(&conn, &mut items).await?;
     attach_follow_ups(&conn, &mut items).await?;
-    attach_nudges(&conn, &mut items).await?;
+    attach_nudges(&conn, &mut items, Some(&keys)).await?;
     attach_parents(&conn, &mut items).await?;
     // The follow-ups are a second read. One that committed after the page
     // was selected would move its item's cursor key past items the page never
@@ -747,9 +836,10 @@ async fn list_as(
 
 /// The event id a cursor counts for one entry.
 ///
-/// It is the entry's own event, or the newest follow-up on it, or the answer
-/// or decision that resolved it: each is minted after the one before and so
-/// is always the newer id.
+/// It is the entry's own event, or the newest nudge on it, or the answer or
+/// decision that resolved it, or the newest follow-up on that: each is minted
+/// after the one before and so is always the newer id. A nudge only reaches an
+/// open ask, so it never sits beside an answer it could outrank.
 pub(crate) fn item_effective_id(item: &InboxItem) -> &str {
     item.follow_ups
         .last()
@@ -760,6 +850,7 @@ pub(crate) fn item_effective_id(item: &InboxItem) -> &str {
                 .as_ref()
                 .map(|decision| decision.event_id.as_str())
         })
+        .or_else(|| item.nudge.as_ref().map(|nudge| nudge.event_id.as_str()))
         .unwrap_or(item.event_id.as_str())
 }
 
@@ -1128,7 +1219,11 @@ async fn attach_follow_ups(conn: &Connection, items: &mut [InboxItem]) -> Result
 /// reply are looked up by the ids of entries already listed, and one held by
 /// another project is not the entry's own, so a listing shows nothing its
 /// confinement did not already allow.
-async fn attach_nudges(conn: &Connection, items: &mut [InboxItem]) -> Result<()> {
+async fn attach_nudges(
+    conn: &Connection,
+    items: &mut [InboxItem],
+    bounds: Option<&[String]>,
+) -> Result<()> {
     let asks: Vec<&str> = items
         .iter()
         .filter(|item| item.kind == "question" || item.kind == "approval")
@@ -1137,6 +1232,18 @@ async fn attach_nudges(conn: &Connection, items: &mut [InboxItem]) -> Result<()>
     if asks.is_empty() {
         return Ok(());
     }
+    // A page is selected and ordered by each entry's cursor id. A nudge or a
+    // reply newer than it committed after the page was selected, and showing it
+    // would move the entry's id past items the page never saw, so it waits for
+    // the next read.
+    let bound_of: std::collections::HashMap<String, String> = match bounds {
+        Some(bounds) => items
+            .iter()
+            .zip(bounds)
+            .map(|(item, bound)| (item.event_id.clone(), bound.clone()))
+            .collect(),
+        None => std::collections::HashMap::new(),
+    };
     let holes: Vec<String> = (1..=asks.len()).map(|at| format!("?{at}")).collect();
     let mut rows = conn
         .query(
@@ -1155,6 +1262,8 @@ async fn attach_nudges(conn: &Connection, items: &mut [InboxItem]) -> Result<()>
         .map_err(engine)?;
     let mut found: std::collections::HashMap<(String, String), Nudge> =
         std::collections::HashMap::new();
+    let mut held_from: std::collections::HashMap<(String, String), String> =
+        std::collections::HashMap::new();
     while let Some(row) = rows.next().await.map_err(engine)? {
         let kind = required_text(&row, 3)?;
         let payload: Option<serde_json::Value> = match text_at(&row, 5)? {
@@ -1165,6 +1274,17 @@ async fn attach_nudges(conn: &Connection, items: &mut [InboxItem]) -> Result<()>
             None => None,
         };
         let key = (required_text(&row, 0)?, required_text(&row, 1)?);
+        // A nudge past the bound, and any reply after it, wait for the next
+        // read; a reply to a nudge inside the bound does not.
+        let id = required_text(&row, 2)?;
+        if let Some(held) = held_from.get(&key) {
+            if id > *held {
+                continue;
+            }
+        } else if kind == "nudge" && bound_of.get(&key.0).is_some_and(|bound| id > *bound) {
+            held_from.insert(key, id);
+            continue;
+        }
         if kind == "nudge" {
             let Some(ask) = payload
                 .as_ref()
@@ -1310,7 +1430,7 @@ pub async fn open_items(db: &Database, limit: i64) -> Result<Vec<InboxItem>> {
         items.push(item_from_row(&row)?);
     }
     drop(rows);
-    attach_nudges(&conn, &mut items).await?;
+    attach_nudges(&conn, &mut items, None).await?;
     attach_parents(&conn, &mut items).await?;
     name_projects(&conn, &mut items).await?;
     Ok(items)

@@ -61,6 +61,39 @@ when you resume it. Before a long, costly or irreversible step that rests on an
 answer, check for follow-ups first. No reply is required. A follow-up is not a
 question: there is nothing to answer, and `answer_post` on it is refused.
 
+### Nudges
+
+While an ask is still open the human may nudge it instead of answering: "is
+this still relevant?" (`relevance`) or "I need more context" (`context`, with a
+note). The ask stays open and keeps its id, so an answer they give meanwhile
+still lands. The nudge reaches you on the ask's own id as an `ask_nudged`
+notification, with `nudge` set and the human's words in the title, and as `nudge`
+and `waiting_on: "agent"` on the item in `inbox_read` and `inbox_wait`. A nudge
+moves the item's cursor, so `inbox_wait(since: ...)` wakes on it. A nudge sent
+while your session had ended waits on the ask and is in `nudges` on
+`session_resume` and `answers` on `session_brief`.
+
+Answer it in place with `ask_respond(ask_id, response, body?)`:
+
+| `response` | `body` | Effect |
+|---|---|---|
+| `context` | required: what they asked for | added to the ask, which goes back in front of the human with a notice |
+| `relevant` | optional: one line why | the same, for "yes, still needed" |
+| `withdraw` | required: the reason | the ask is resolved as withdrawn, quietly |
+
+Never post a new question for the same thing, and never answer a nudge with a
+plain thread reply: a reply does not reach the human's queue, and a new question
+orphans the old one. `ask_respond` also works with no nudge, for a stale ask you
+found the answer to, or context you want to add. It counts toward the two
+messages in a row you may post on an ask, and the human's nudge resets that
+count. If the human answered meanwhile, it is refused as a `conflict`: the
+answer exists, so read it with `inbox_read`. No timer closes a nudge you never
+answer: the ask stays marked and its age shows.
+
+An ask a participant withdrew reads `withdrawn: true` and `reason` on its
+`answer`, with no body, and arrives as `question_withdrawn` or
+`approval_withdrawn`.
+
 ### Replies and linked asks
 
 You may say something back on an ask's thread with `signal_append`, kind

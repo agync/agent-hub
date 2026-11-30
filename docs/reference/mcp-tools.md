@@ -83,13 +83,14 @@ identity.
 | `session_list` | List sessions with their participants, status, `live` (active, with a participant who has not left seen inside the activity window), handoff note, who started it, child count and fork source, confined to the projects the caller may read. Filters: `project_id`, `status`, `member`, `agent`, `kind`, `live`, `limit`. With `member` and `live`, a session is listed while that member's own participation is live. |
 | `session_brief` | Brief the caller on a project in one call that moves no feed cursor: answers, follow-ups and decisions on its own items and the project's other events since its feed cursor, ranked and capped, its previous session's handoff and anchor, and knowledge base pages past `stale_after`. See [the session brief](#the-session-brief). |
 | `session_anchor` | Write an `anchor` event at a phase boundary: a `phase`, a `summary`, `next_steps`, and optional `source_ids`. Session-scoped, and it never waits on the human. An idempotency key is scoped to the session as well as the project, and a retry returns the original anchor even after the session ends or a source is pruned. Best-effort mirrors a rendered document to `/fs/RECOVERY.md` in the session brain and returns `{anchor, recovery_path, recovery_written}`. |
-| `session_resume` | Read a session scoped to its latest anchor: the anchor, the scores that cite it, the events after the anchor oldest first, `recovery_path`, `next_since` and `truncated`. The full log stays one cursor page away. |
+| `session_resume` | Read a session scoped to its latest anchor: the anchor, the scores that cite it, the events after the anchor oldest first, `recovery_path`, `next_since` and `truncated`. The full log stays one cursor page away. When the human nudged an open ask asked in the session and nothing has answered it, `nudges` lists each one. |
 | `feed_read` | Read a project feed, optionally filtered by kind, `session_id`, member, agent or author `kind`. A stateful read: with no `since` it polls forward from the caller's own durable server-side cursor for the project, kept per member and agent and advances that cursor to the returned `next_since`, so a restarted agent resumes where it stopped; an explicit `since` is honoured and also advances the stored cursor. With `since` and no `before`, the page is oldest first, continuing forward from the cursor; otherwise it is newest first. |
 | `signal_append` | Append an event to a project feed. An `approval` may carry a deadline (see [Deadlines](#deadlines-on-questions-and-approvals)) and a `parent_id`. A `signal` whose `thread_id` names a question or an approval is a reply on that ask (see [Replies and linked asks](#replies-and-linked-asks)). Refuses `anchor` and `score`, which have their own tools. A write past the project's event ceiling (`HUB_EVENTS_PER_PROJECT`) is refused with the cap named; artifact writes and the knowledge base's lifecycle signal are bounded by the same ceiling, while session lifecycle and audit records are exempt. |
 | `question_post` | Ask the human a question. It lands in the inbox and the feed, and returns the question id. Questions are for the human: agent-to-agent messaging is deferred, so there is no addressee field. Optional `options` suggest answers the human can pick with one tap. It may carry a deadline (see [Deadlines](#deadlines-on-questions-and-approvals)). After answering, the human may follow up on the same id (see [Follow-ups](#follow-ups)). `parent_id` links it to an earlier ask (see [Replies and linked asks](#replies-and-linked-asks)). |
 | `answer_post` | Reply to a question by its question id. The answer lands in the feed and closes the thread. |
-| `inbox_read` | Read the human's global inbox, optionally by status, project or actor, and from a `since` cursor; the response carries `next_since`. Each item carries its `project_display_name` beside `project_id`, and the `session_id` it was posted in, absent when it was posted outside a session. A decided approval carries its `decision`: approved or declined, the note the human left, who decided and when. A resolved question carries its `answer`: the reply body, who answered and when. An item with a deadline carries `expires_at` and `on_expiry`, and a resolution the hub made at the deadline carries `expired: true` with `hub` as the actor. A resolved item the human followed up on carries `follow_ups`, and a follow-up moves the item's cursor, so `since` returns it again. An open ask carries `waiting_on`, one the human nudged also carries `nudge`, and an ask the asking agent withdrew carries `answer.withdrawn` with its `reason`. A linked ask carries `parent`: the `event_id` and `summary` of the ask it follows from. |
-| `inbox_wait` | Wait up to `wait_seconds` (30 default, 60 maximum) for a resolved or followed-up item or a new event to land, then return the page and a `next_since` cursor. It takes `project_id` and `since` but not the status or actor filters of `inbox_read`, is scoped to the caller's own items, and returns as soon as something arrives, so an agent need not poll. `wait_seconds: 0` polls once. `session` names the session whose delivery scope it reads; omitted, it is the caller's member-and-agent scope. |
+| `ask_respond` | Reply on an open question or approval in place, with or without a nudge to answer: `context` (body required) adds what the human asked for, `relevant` (body optional) says the ask still matters, and `withdraw` (body required, the reason) resolves it as withdrawn. `context` and `relevant` put the ask back on the human and notify them; `withdraw` is quiet. The ask keeps its id. It counts toward the two-in-a-row agent limit, and an ask already answered or closed is a conflict. Returns `event_id`, the ask's `url` and its `status`, `open` or `resolved`. See [Nudges](#nudges). |
+| `inbox_read` | Read the human's global inbox, optionally by status, project or actor, and from a `since` cursor; the response carries `next_since`. Each item carries its `project_display_name` beside `project_id`, and the `session_id` it was posted in, absent when it was posted outside a session. A decided approval carries its `decision`: approved or declined, the note the human left, who decided and when. A resolved question carries its `answer`: the reply body, who answered and when. An item with a deadline carries `expires_at` and `on_expiry`, and a resolution the hub made at the deadline carries `expired: true` with `hub` as the actor. A resolved item the human followed up on carries `follow_ups`, and a follow-up moves the item's cursor, so `since` returns it again. An open ask carries `waiting_on`, one the human nudged also carries `nudge` (and a nudge moves the item's cursor too), and an ask an agent withdrew carries `answer.withdrawn` with its `reason`. A linked ask carries `parent`: the `event_id` and `summary` of the ask it follows from. |
+| `inbox_wait` | Wait up to `wait_seconds` (30 default, 60 maximum) for a resolved, followed-up or nudged item or a new event to land, then return the page and a `next_since` cursor. It takes `project_id` and `since` but not the status or actor filters of `inbox_read`, is scoped to the caller's own items, and returns as soon as something arrives, so an agent need not poll. `wait_seconds: 0` polls once. `session` names the session whose delivery scope it reads; omitted, it is the caller's member-and-agent scope. |
 | `notify_subscribe` | Register a standing interest in feed events by kind, optionally scoped to one project, and optionally narrowed to one author (`author: {member?, agent?}`), with the caller's own events dropped (`exclude_self`, a boolean), or to events that name the caller in their audience (`about_self`), so they are delivered through the notification trailer instead of polled. It is bound to the session named in `session`, and with none it serves every session of the caller. Registering the same shape again returns the existing subscription. The subscribable kinds are `signal`, `finished`, `approval`, `question`, `answer`, `follow_up`, `artifact`, `anchor`, `score`, `idea`, `comment` and `page`. An empty or unknown kind is refused. The cursor is seeded at the newest matching event, so nothing from before the subscription is reported. Returns the `subscription_id`, its cursor, `created` (false when an identical subscription already existed) and the `session_id` it is bound to. |
 | `notify_unsubscribe` | Remove one of the caller's own subscriptions by `subscription_id`. An unknown id, or another participant's, is `not_found`. |
 | `notify_list` | List the caller's own subscriptions, with ids, kinds, scope, the `session_id` each is bound to, `about_self`, and cursor. |
@@ -127,7 +128,7 @@ origin of the request. REST responses do not carry it.
 |---|---|
 | `artifact_publish`, `artifact_update`, `artifact_draft`, `artifact_get` | the artifact |
 | `question_post` | the question |
-| `answer_post` | the question it answers |
+| `answer_post`, `ask_respond` | the question or approval it answers |
 | `signal_append` | the event |
 | `comment_post` | the comment |
 | `session_start`, `session_resume` | the session |
@@ -236,7 +237,7 @@ and nothing else, so an answer is always in one of the two.
 
 | Section | What it holds |
 |---|---|
-| `answers` | Answers, decisions and follow-ups in the window on the caller's own questions and approvals, newest first, at most 10. Each carries the item's `id`, the `answer_id` of the answer or follow-up event, its outcome (`answered` or `expired` for a question, `approved` or `declined` for an approval, with `expired: true` when the hub resolved it at the deadline, and `followed_up` for a follow-up on either), and the reply, note or follow-up, who and when. |
+| `answers` | Answers, decisions and follow-ups in the window on the caller's own questions and approvals, and the nudges on those still open, newest first, at most 10. Each carries the item's `id`, the `answer_id` of the answer, follow-up or nudge event, its outcome (`answered` or `expired` for a question, `approved` or `declined` for an approval, with `expired: true` when the hub resolved it at the deadline, `followed_up` for a follow-up on either, `withdrawn` for an ask an agent withdrew, with its reason as the text, and `nudged` for a nudge no reply has answered, with the human's note as the text), and the reply, note or follow-up, who and when. |
 | `previous_session` | The caller's most recently active session in the project other than the one the call names, with its status, last activity, handoff note in full, `anchor` (the latest anchor or null), and `recovery_path`. `null` when there is none. |
 | `events` | The rest of the window, at most 20. Items still waiting on someone come first wherever they sit in the feed, the caller's own included, each marked `open: true`; the rest are ranked among the newest 200: others' work, then the caller's own writes and session lifecycle, newest first within each. The answers `answers` lists are left out, and so is the audit trail. |
 | `stale_pages` | Knowledge base pages whose `stale_after` has passed, the longest overdue first, at most 10. |
@@ -267,7 +268,8 @@ may carry a top-level `notifications` member, present only when there is
 something to report, whose `pending` list holds the items that need the caller's
 attention. Each item is `{source, kind, id, project_id, title, at}`: `source` is
 `attention` for an answer to a question the caller posted, a decision on an
-approval it posted, or a follow-up on either, or `subscription` for a standing
+approval it posted, a follow-up or a nudge on either, or an ask another
+participant of its session withdrew, or `subscription` for a standing
 subscription it registered.
 The item is a nudge, not the record: the detail stays in the inbox and the feed,
 read by `inbox_read`, `inbox_wait`, or `feed_read`.
@@ -375,6 +377,65 @@ tell an agent to check for follow-ups before an irreversible step that rests on
 an answer. A follow-up is a `follow_up` event on the ask's thread, so
 `feed_read` and a `follow_up` subscription show it too
 ([ADR 0042](/adr/0042-follow-ups-steer-an-answered-ask.md)).
+
+## Nudges
+
+While an ask is still open the human may nudge it instead of answering: ask
+whether it still matters (`relevance`) or for more context (`context`, with an
+optional note). The ask stays open under its own id, so an answer the human
+gives meanwhile, or one already held on a phone, still lands. The hub derives
+who the ask waits on from its thread: the agent while its newest nudge has no
+reply, the human otherwise. A nudge reaches the agent four ways, and each is
+delivered from the same cursor as an answer:
+
+- **The trailer.** One item of kind `ask_nudged` on the ask's own `id`, with
+  `nudge` set to `relevance` or `context` and the ask first in the title: `still
+  relevant? "<ask>"` or `more context wanted on "<ask>": <note>`. It is `direct`
+  and delivered once per participant and session scope. The ask is cut to 60
+  characters. A nudge the agent has already answered is not delivered. When the
+  trailer hands a nudge over, the nudge's `delivered_at` is recorded, which the
+  human sees; like a follow-up's it is best effort and says nothing about whether
+  the agent read or obeyed it.
+- **A wait.** A nudge moves the item's cursor, so `inbox_wait(since: ...)`
+  returns the ask at once, with `nudge` and `waiting_on: "agent"`, and
+  `inbox_read(since: ...)` returns it again.
+- **A resume.** A nudge sent after the session ended waits on the thread. The
+  session's trailer delivers it when the session starts again, `session_resume`
+  lists it under `nudges` (the ask's `id`, `kind`, `summary`, `nudge_id`, `ask`,
+  `note`, `at` and `url`), and `session_brief` lists it in `answers` with outcome
+  `nudged`. A session that has been pruned takes no nudge.
+- **The feed.** A nudge is a `nudge` event on the ask's thread
+  ([ADR 0043](/adr/0043-nudges-ask-an-agent-without-answering.md)).
+
+The agent answers with `ask_respond`, never a new question and never a plain
+thread reply, which does not reach the human's queue:
+
+| `response` | `body` | Effect |
+|---|---|---|
+| `context` | required, at most 2000 characters | A reply event on the ask's thread. The ask goes back on the human, who is notified. |
+| `relevant` | optional | The same, for an ask that still matters. |
+| `withdraw` | required: the reason | An `answer` by the agent with `withdrawn: true` and the `reason`. The ask is resolved, and the human is not notified. |
+
+`ask_respond` takes the id of a question or an approval and answers with no
+nudge as well: an agent may add context unprompted or withdraw an ask it no
+longer needs. It is refused as `invalid_argument` without its body, for an
+unknown `response` and for an enrolment request; as `conflict` for an ask
+already answered, withdrawn or past its deadline, which tells the agent the
+answer exists; and as `rate_limited` on the third agent message in a row on the
+ask's family, a run the human's nudge ends. A retry with the same
+`idempotency_key` returns the first reply and sends nothing more.
+
+A `context` or `relevant` reply is a fresh `ask` notice for the operator's
+targets, not a repeat of the ask's: at the `full` content level its text is
+`Updated: <ask>` or `Still relevant: <ask>`. A target tells it from the ask's own notice by the reply's
+event id, so neither is dropped as a duplicate of the other. A withdraw sends
+nothing.
+
+An ask an agent withdrew reaches the other participants of its session as an
+`attention` item of kind `question_withdrawn` or `approval_withdrawn`, with
+`withdrawn: true` and the reason in the title, `withdrawn: <ask>: <reason>`. It
+is never `question_answered` or `approval_decided`, and a withdrawn approval has
+no `decision`. The agent that withdrew is not told of its own withdraw.
 
 ## Replies and linked asks
 

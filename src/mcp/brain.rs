@@ -230,7 +230,7 @@ impl HubServer {
     }
 
     #[tool(
-        description = "Read a session's resume view: its latest anchor, the scores that cite it, the session events after the anchor oldest first, the recovery path and a cursor to page on. Name the session in `session`. A session with no anchor returns the empty view, and its handoff note and full log still reach the caller through session_start and feed_read. The result carries the session's url."
+        description = "Read a session's resume view: its latest anchor, the scores that cite it, the session events after the anchor oldest first, the recovery path and a cursor to page on. When the human nudged an open ask asked in this session and nothing has answered it, `nudges` lists each one (the ask's id, summary, the nudge, its note and the ask's url): answer each with ask_respond. Name the session in `session`. A session with no anchor returns the empty view, and its handoff note and full log still reach the caller through session_start and feed_read. The result carries the session's url."
     )]
     async fn session_resume(
         &self,
@@ -245,15 +245,39 @@ impl HubServer {
         let resumed = anchors::resume(&self.state.db, &session, crate::limits::FEED_LIMIT_DEFAULT)
             .await
             .map_err(to_error_data)?;
+        let visible = policy::visibility(&self.state.db, &principal)
+            .await
+            .map_err(to_error_data)?;
+        let nudged = crate::store::inbox::pending_nudges_in_session(
+            &self.state.db,
+            &session.id,
+            visible.as_filter(),
+        )
+        .await
+        .map_err(to_error_data)?;
+        let origin = super::guide_origin(&self.state.config, &context);
         let mut view = json!(resumed);
         if let Some(view) = view.as_object_mut() {
-            view.insert(
-                "url".to_string(),
-                json!(resource_url(
-                    &super::guide_origin(&self.state.config, &context),
-                    &session.id
-                )),
-            );
+            view.insert("url".to_string(), json!(resource_url(&origin, &session.id)));
+            if !nudged.is_empty() {
+                let waiting: Vec<serde_json::Value> = nudged
+                    .iter()
+                    .filter_map(|item| {
+                        let nudge = item.nudge.as_ref()?;
+                        Some(json!({
+                            "id": item.event_id,
+                            "kind": item.kind,
+                            "summary": item.summary,
+                            "nudge_id": nudge.event_id,
+                            "ask": nudge.ask,
+                            "note": nudge.note,
+                            "at": nudge.at,
+                            "url": resource_url(&origin, &item.event_id),
+                        }))
+                    })
+                    .collect();
+                view.insert("nudges".to_string(), json!(waiting));
+            }
         }
         Ok(CallToolResult::structured(view))
     }
@@ -324,6 +348,7 @@ impl HubServer {
                 session_id: Some(session.id.clone()),
                 summary: None,
                 due_in_mins: None,
+                revision: None,
             });
         }
         Ok(CallToolResult::structured(

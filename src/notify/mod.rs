@@ -366,6 +366,10 @@ pub struct Notice {
     /// The text a `full` target may carry.
     pub summary: Option<String>,
     pub due_in_mins: Option<i64>,
+    /// The event of an agent's reply that puts an ask back on the human. The
+    /// notice is then a fresh one: a target tells it from the ask's own by
+    /// this id.
+    pub revision: Option<String>,
 }
 
 impl Notice {
@@ -387,6 +391,24 @@ impl Notice {
             session_id: session_id.map(str::to_string),
             summary: summary.map(str::to_string),
             due_in_mins: None,
+            revision: None,
+        }
+    }
+
+    /// A notice that an agent's reply put an ask back on the human. It is an
+    /// ask notice again, with the reply's event id to tell it from the first;
+    /// the session is the one the reply was written in.
+    pub fn reply(
+        kind: &str,
+        ask_id: &str,
+        reply_id: &str,
+        project_id: Option<&str>,
+        session_id: Option<&str>,
+        summary: &str,
+    ) -> Self {
+        Self {
+            revision: Some(reply_id.to_string()),
+            ..Self::ask(kind, ask_id, project_id, session_id, Some(summary))
         }
     }
 }
@@ -647,6 +669,7 @@ impl Notifier {
             session: None,
             summary: None,
             due_in_mins: None,
+            revision: None,
             confidential: false,
             count: 1,
             at: crate::store::now_rfc3339(),
@@ -716,6 +739,7 @@ async fn resolve(db: &turso::Database, notice: Notice) -> Facts {
         session: None,
         summary: notice.summary,
         due_in_mins: notice.due_in_mins,
+        revision: notice.revision,
         confidential: notice.project_id.is_some(),
         count: 1,
         at: crate::store::now_rfc3339(),

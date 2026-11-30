@@ -1,0 +1,27 @@
+{
+  "name": "notice-ask-nudged-wakes-like-an-answer",
+  "input": {
+    "hub_wake": "direct",
+    "now": 1000000,
+    "last_wake_at": null,
+    "hub_url": "https://hub.example",
+    "items": [
+      {
+        "id": "evt_01N",
+        "kind": "ask_nudged",
+        "title": "more context wanted on \"Provider profiles 015\": What does 95% mean here?",
+        "project": "agent-hub",
+        "direct": true
+      }
+    ]
+  },
+  "expected": {
+    "lines": [
+      "- [ask_nudged] more context wanted on \"Provider profiles 015\": What does 95% mean here? (agent-hub, https://hub.example/id/evt_01N)"
+    ],
+    "wake": true,
+    "watch_lines": [
+      "- [ask_nudged] more context wanted on \"Provider profiles 015\": What does 95% mean here? (agent-hub, https://hub.example/id/evt_01N)"
+    ]
+  }
+}

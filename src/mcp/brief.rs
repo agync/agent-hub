@@ -35,7 +35,7 @@ use crate::brain::RECOVERY_PATH;
 #[tool_router(router = brief_router, vis = "pub")]
 impl HubServer {
     #[tool(
-        description = "Brief yourself on a project before you start or resume work, in one call. Every section reads the events since your feed cursor, or since your previous session when you have never read the feed, and is capped and ranked: `answers`, the answers, follow-ups and decisions on your own questions and approvals, newest first; `previous_session`, your most recent other session in the project with the handoff note it left; `events`, the rest of what happened, open items first and your own and session events last; and `stale_pages`, knowledge base pages past their stale_after. `more` counts what a section left out, and `more_capped` says the count stopped at its cap. Call it before session_start. Moves no feed cursor and marks nothing delivered: the trailer on this call leaves out the answers it lists, but the trailer of a session you start later still reports an answer to a question asked in that session. Read the detail with inbox_read, feed_read and brain_get."
+        description = "Brief yourself on a project before you start or resume work, in one call. Every section reads the events since your feed cursor, or since your previous session when you have never read the feed, and is capped and ranked: `answers`, the answers, follow-ups and decisions on your own questions and approvals, and nudges on those still open (outcome `nudged`: answer one with ask_respond), newest first; `previous_session`, your most recent other session in the project with the handoff note it left; `events`, the rest of what happened, open items first and your own and session events last; and `stale_pages`, knowledge base pages past their stale_after. `more` counts what a section left out, and `more_capped` says the count stopped at its cap. Call it before session_start. Moves no feed cursor and marks nothing delivered: the trailer on this call leaves out the answers it lists, but the trailer of a session you start later still reports an answer to a question asked in that session. Read the detail with inbox_read, feed_read and brain_get."
     )]
     async fn session_brief(
         &self,
@@ -283,9 +283,9 @@ async fn events_section(
     Ok(section(items, more, capped))
 }
 
-/// The answers, decisions and follow-ups on the reader's own questions and
-/// approvals in the same window as the events, newest first, with the ids of
-/// the events listed.
+/// The answers, decisions, follow-ups and open nudges on the reader's own
+/// questions and approvals in the same window as the events, newest first, with
+/// the ids of the events listed.
 async fn answers_section(
     db: &turso::Database,
     project_id: &str,
@@ -313,12 +313,13 @@ async fn answers_section(
         };
         let payload = answer.payload.as_ref();
         let field = |key: &str| payload.and_then(|p| p.get(key)).and_then(Value::as_str);
-        let expired = payload
-            .and_then(|p| p.get("expired"))
-            .and_then(Value::as_bool)
-            == Some(true);
+        let flag =
+            |key: &str| payload.and_then(|p| p.get(key)).and_then(Value::as_bool) == Some(true);
+        let expired = flag("expired");
         let (outcome, text) = match thread.kind.as_str() {
             _ if answer.kind == "follow_up" => ("followed_up".to_string(), field("body")),
+            _ if answer.kind == "nudge" => ("nudged".to_string(), field("note")),
+            _ if flag("withdrawn") => ("withdrawn".to_string(), field("reason")),
             "approval" => match field("decision") {
                 Some(decision) => (decision.to_string(), field("note")),
                 None => continue,
