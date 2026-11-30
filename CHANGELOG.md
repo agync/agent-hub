@@ -4,6 +4,26 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.26.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.25.0...agent-hub-v1.26.0) (2026-11-30)
+
+
+### Features
+
+* **android:** add a hub page with Unpair this phone ([8171203](https://github.com/agync/agent-hub/commit/8171203660fc4f83e5e45619aec9e1ddfba09645))
+* **android:** alert once when an agent replies to a nudge ([dbae006](https://github.com/agync/agent-hub/commit/dbae0068aec942a7edcce39e7d83731ca62bbbf7))
+* **android:** let the phone nudge an open ask ([ee0bfa7](https://github.com/agync/agent-hub/commit/ee0bfa7a3dd64a775e4660ae6789f45ef4fb1ed9))
+* **android:** let walk mode nudge an open ask ([cd79ec2](https://github.com/agync/agent-hub/commit/cd79ec2cffbbbefd24646c3f85f695f0eeb55756))
+* **inbox:** let the human nudge an open ask ([e280b19](https://github.com/agync/agent-hub/commit/e280b19ad933f381805d50ada26afb1a2a1b5064))
+* **mcp:** let an agent answer a nudge with ask_respond ([0bfbf70](https://github.com/agync/agent-hub/commit/0bfbf7025a243c066aa5958b0db3197e68181b74))
+* **phones:** let a phone unpair itself over its own session ([c49000c](https://github.com/agync/agent-hub/commit/c49000c29723d0a57761aa2eb9a137267e8f7050))
+* **web:** let the reader nudge an open ask ([b62071c](https://github.com/agync/agent-hub/commit/b62071c012f11ef767202f9176323def1fac0334))
+
+
+### Bug Fixes
+
+* **android:** let the run's Sent bar go ([5394f1a](https://github.com/agync/agent-hub/commit/5394f1ae53b8f5a666629739d41fe7b8c4a1985c))
+* **android:** make How alerts arrive a switch ([e10027d](https://github.com/agync/agent-hub/commit/e10027d60e0cfbfc7fd576caf2b2ff39e96aaa36))
+
 ## [1.25.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.24.0...agent-hub-v1.25.0) (2026-11-29)
 
 
