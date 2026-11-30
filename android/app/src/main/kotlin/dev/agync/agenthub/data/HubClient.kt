@@ -89,6 +89,12 @@ interface HubClient {
    */
   suspend fun followUp(askId: String, body: String, idempotencyKey: String)
 
+  /**
+   * A nudge on an open ask: it asks the agent whether the ask still matters, or for more context, and leaves the ask open.
+   * Answers with the nudge's event id. [idempotencyKey] makes a retry return the first one.
+   */
+  suspend fun nudge(askId: String, ask: dev.agync.agenthub.model.NudgeAsk, note: String?, idempotencyKey: String): String
+
   /** The ask's family in the hub's event order: the first ask, its linked asks, and every event on their threads. */
   suspend fun thread(askId: String): AskThread
 

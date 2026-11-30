@@ -45,6 +45,8 @@ import dev.agync.agenthub.data.QueuedDecision
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.model.NowFilter
+import dev.agync.agenthub.model.NudgeWords
+import dev.agync.agenthub.model.AskText
 import dev.agync.agenthub.model.NowModel
 import dev.agync.agenthub.model.RowState
 import dev.agync.agenthub.model.SteadyGroup
@@ -55,6 +57,7 @@ import dev.agync.agenthub.ui.components.EventRow
 import dev.agync.agenthub.ui.components.GlyphList
 import dev.agync.agenthub.ui.components.HeroNote
 import dev.agync.agenthub.ui.components.HubRow
+import dev.agync.agenthub.ui.components.KindMark
 import dev.agync.agenthub.ui.components.LedeText
 import dev.agync.agenthub.ui.components.QueuedLine
 import dev.agync.agenthub.ui.components.SessionRow
@@ -68,6 +71,7 @@ import dev.agync.agenthub.ui.theme.Foot
 import dev.agync.agenthub.ui.theme.G
 import dev.agync.agenthub.ui.theme.Glyph
 import dev.agync.agenthub.ui.theme.Hub
+import dev.agync.agenthub.ui.theme.StatusPill
 import dev.agync.agenthub.ui.theme.HubButton
 import dev.agync.agenthub.ui.theme.HubChip
 import dev.agync.agenthub.ui.theme.HubIconButton
@@ -229,7 +233,8 @@ fun NowList(ui: NowUi, fmt: Fmt, actions: NowActions, state: LazyListState, sele
     if ((all || ui.filter == NowFilter.NeedsYou) && later.isNotEmpty()) {
       item(key = "wait-label") { SectionLabel("Can wait", count = later.size) }
       items(later, key = { "wait-" + it.id }) { ask ->
-        AskRow(ask, fmt.stamp(ask.askedAt, ui.now), { openAsk(actions, ask) }, { v -> actions.onVerb(ask, v) }, selected = ask.id == selectedAskId, glyphOverride = G.Clock, sub = "Later on this ${deviceWord()}, until ${ui.snoozeUntil(ask, fmt)}")
+        if (ask.waitingOnAgent) AgentWaitingRow(ask, fmt, ui, actions, selectedAskId)
+        else AskRow(ask, fmt.stamp(ask.askedAt, ui.now), { openAsk(actions, ask) }, { v -> actions.onVerb(ask, v) }, selected = ask.id == selectedAskId, glyphOverride = G.Clock, sub = "Later on this ${deviceWord()}, until ${ui.snoozeUntil(ask, fmt)}")
       }
     }
     if ((all || ui.filter == NowFilter.WaitingToSend) && toSend.isNotEmpty()) {
@@ -290,31 +295,79 @@ private fun HeldRow(row: SteadyRow, fmt: Fmt, ui: NowUi, actions: NowActions, se
       RowState.Open ->
         AskRow(
           ask, clock, { openAsk(actions, ask) }, { v -> actions.onVerb(ask, v) }, selected = ask.id == selectedAskId, receipts = receiptsLine(ask, fmt, ui, row.group),
+          updated = ask.reply?.let { NudgeWords.updated(it, fmt) }, updatedLine = ask.reply?.let { NudgeWords.replied(ask.agent, it) },
           note = if (ui.offlineBanner != null && ask.kind == dev.agync.agenthub.model.AskKind.Approval) "A decision waits on this phone until the hub is back. If the ask closes first, it is not sent and you are told." else null,
         )
       is RowState.Later ->
         AskRow(ask, clock, { openAsk(actions, ask) }, { v -> actions.onVerb(ask, v) }, selected = ask.id == selectedAskId, glyphOverride = G.Clock, sub = "Later on this ${deviceWord()}, until ${fmt.time(st.until)}")
       RowState.Queued -> ui.unsent.firstOrNull { it.askId == ask.id }?.let { QueuedAskRow(it, ask, fmt, ui, actions) }
       is RowState.Answered -> AnsweredRow(ask, st.sent, clock, fmt)
-      is RowState.Holding -> AnsweredRow(ask, st.sent, clock, fmt) { HubButton("Undo", { actions.onUndo(ask.id) }, Modifier.padding(top = 8.dp), contentDescription = "Undo the answer to ${ask.agent}") }
+      is RowState.Holding -> AnsweredRow(ask, st.sent, clock, fmt) { HubButton("Undo", { actions.onUndo(ask.id) }, Modifier.padding(top = 8.dp), contentDescription = if (st.sent.nudge) "Undo asking ${ask.agent}" else "Undo the answer to ${ask.agent}") }
+      is RowState.Asked -> AskedRow(ask, st.nudge, clock, fmt, { actions.onOpenAsk(ask) })
     }
   }
 }
 
-/** What is left of an ask once it no longer waits: the same sentence, and what this phone sent. */
+/** What is left of an ask once it no longer waits: the same sentence, and what this phone sent. A nudge held on the phone says what was asked, not "Sent". */
 @Composable
 private fun AnsweredRow(ask: Ask, sent: dev.agync.agenthub.model.Sent?, clock: String, fmt: Fmt, verb: (@Composable () -> Unit)? = null) {
   val c = Hub.colors
   HubRow(
-    glyph = { Glyph(G.Check, tint = c.ink2) },
+    glyph = { if (sent?.nudge == true) KindMark(ask.kind, accent = false) else Glyph(G.Check, tint = c.ink2) },
     trailing = clock,
     head = {
       Column {
         Text(agentSentence(ask.agent, dev.agync.agenthub.model.AskText.rowTail(ask), c), style = Hub.type.body.copy(color = c.ink2))
-        QueuedLine(if (sent != null) "Sent: ${sent.label} · ${fmt.time(sent.at)}" else "No longer waits on you", Modifier.padding(top = 8.dp), glyph = G.Check)
+        QueuedLine(
+          if (sent == null) "No longer waits on you" else if (sent.nudge) "${sent.label} · ${fmt.time(sent.at)}" else "Sent: ${sent.label} · ${fmt.time(sent.at)}",
+          Modifier.padding(top = 8.dp), glyph = if (sent?.nudge == true) G.Queue else G.Check,
+        )
       }
     },
     content = verb,
+  )
+}
+
+/** A row the person asked the agent about, kept where it was until Now is put together again: what was asked and when. */
+@Composable
+private fun AskedRow(ask: Ask, nudge: dev.agync.agenthub.model.Nudge, clock: String, fmt: Fmt, onOpen: () -> Unit) {
+  val c = Hub.colors
+  HubRow(
+    glyph = { KindMark(ask.kind, accent = false) },
+    trailing = clock,
+    onClick = onOpen,
+    clickLabel = "Open ${ask.agent}",
+    head = {
+      Column {
+        Text(agentSentence(ask.agent, dev.agync.agenthub.model.AskText.rowTail(ask), c), style = Hub.type.body.copy(color = c.ink2))
+        QueuedLine("${NudgeWords.label(nudge.ask)} · ${fmt.time(nudge.at)}", Modifier.padding(top = 8.dp))
+      }
+    },
+  )
+}
+
+/**
+ * An ask waiting on its agent, under Can wait: the neutral pill with a hollow dot and the words "Waiting on <agent>", then
+ * when it was asked and given. It has no verbs; the row opens the ask, which can still be answered.
+ */
+@Composable
+private fun AgentWaitingRow(ask: Ask, fmt: Fmt, ui: NowUi, actions: NowActions, selectedAskId: String?) {
+  val c = Hub.colors
+  val nudge = ask.nudge
+  HubRow(
+    glyph = { KindMark(ask.kind, accent = false) },
+    trailing = fmt.stamp(ask.askedAt, ui.now),
+    selected = ask.id == selectedAskId,
+    onClick = { actions.onOpenAsk(ask) },
+    clickLabel = "Open ${ask.agent}",
+    head = {
+      Column {
+        Text(agentSentence(ask.agent, dev.agync.agenthub.model.AskText.rowTail(ask), c), style = Hub.type.body.copy(color = c.ink))
+        AskText.reLine(ask)?.let { Text(it, style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.padding(top = 2.dp)) }
+        StatusPill("Waiting on ${ask.agent}", Modifier.padding(top = 6.dp), neutral = true)
+        if (nudge != null) Text(NudgeWords.asked(nudge, fmt), style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.padding(top = 4.dp))
+      }
+    },
   )
 }
 

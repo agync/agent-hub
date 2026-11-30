@@ -14,6 +14,7 @@ import dev.agync.agenthub.model.AskStatus
 import dev.agync.agenthub.model.AskText
 import dev.agync.agenthub.model.AskThread
 import dev.agync.agenthub.model.FollowUps
+import dev.agync.agenthub.model.NudgeAsk
 import dev.agync.agenthub.model.PendingFollowUp
 import dev.agync.agenthub.model.SessionNote
 import dev.agync.agenthub.model.ThreadRow
@@ -125,7 +126,10 @@ class ItemViewModel(
           val position = if (idx >= 0) idx + 1 else needs.size + 1
           // The ask below this one on the list, or the top of the list from the last one.
           val next = if (idx >= 0) (needs.drop(idx + 1) + needs.take(idx)).firstOrNull() else needs.firstOrNull()
-          val rows = if (ask.parent != null && family != null) ThreadRows.of(askId, family, emptyList(), fmt, sessionNote) else emptyList()
+          // A linked ask reads with its family, and so does an ask the person nudged, or has a nudge waiting on this phone for.
+          val pendingNudges = repo.pendingNudges(askId)
+          val fam = family ?: AskThread(askId, emptyList(), fromHub = false).takeIf { pendingNudges.isNotEmpty() }
+          val rows = if ((ask.parent != null || ask.nudge != null || pendingNudges.isNotEmpty()) && fam != null) ThreadRows.of(askId, fam, emptyList(), fmt, sessionNote, pendingNudges) else emptyList()
           ItemUi.Open(ask, position, needs.size.coerceAtLeast(position), next, state.snoozes[askId]?.takeIf { it.isAfter(now) }, state.connection is Connection.Offline, rows)
         }
       }
@@ -137,7 +141,7 @@ class ItemViewModel(
     val shown = if (sent != null && ask.kind == AskKind.Question && ask.status == AskStatus.Answered && ask.followUps.isEmpty()) ask.copy(decidedWith = sent.label) else ask
     val pending = repo.pendingFollowUps(askId).map { PendingFollowUp(it.key, it.body, it.queuedAt, it.refusal) }
     val thread = family ?: ThreadRows.fromAsk(shown, fmt)
-    val followable = ask.kind == AskKind.Question || ask.kind == AskKind.Approval
+    val followable = (ask.kind == AskKind.Question || ask.kind == AskKind.Approval) && ask.status != AskStatus.Withdrawn
     return ItemUi.Resolved(
       ask = shown, stillNeedYou = stillNeedYou,
       answeredLine = FollowUps.answeredLine(shown, sent, fmt),
@@ -160,14 +164,16 @@ class ItemViewModel(
         repo.state.map { s -> s.snapshot?.asks?.firstOrNull { it.id == askId }?.status }.distinctUntilChanged(),
         fetched.map { it?.status }.distinctUntilChanged(),
         repo.state.map { s -> s.followUps.count { it.askId == askId } }.distinctUntilChanged(),
-      ) { _, _, _ -> }.collect { reload() }
+        // A nudge sent, or the agent's reply to it, changes what the thread says.
+        repo.state.map { s -> s.snapshot?.asks?.firstOrNull { it.id == askId }?.nudge?.let { it.eventId to it.reply?.eventId } }.distinctUntilChanged(),
+      ) { _, _, _, _ -> }.collect { reload() }
     }
   }
 
   /** Reads the ask, its thread and its session again, for a screen that is open on a decided or linked ask. */
   private suspend fun reload() {
     val known = fetched.value ?: repo.state.value.snapshot?.asks?.firstOrNull { it.id == askId } ?: return
-    if (known.status == AskStatus.Waiting && known.parent == null) return
+    if (known.status == AskStatus.Waiting && known.parent == null && known.nudge == null) return
     repo.guarded { ask(askId) }?.let { fetched.value = it }
     val ask = fetched.value ?: known
     repo.guarded { thread(askId) }?.let { thread.value = it }
@@ -194,8 +200,19 @@ class ItemViewModel(
     }
   }
 
-  /** Drops a follow-up that has not been sent, or that the hub refused. */
-  fun dropFollowUp(key: String) = repo.dropFollowUp(key)
+  /** Drops a follow-up or a nudge that has not been sent, or that the hub refused: a key names one or the other. */
+  fun dropFollowUp(key: String) {
+    repo.dropFollowUp(key)
+    repo.dropNudge(key)
+  }
+
+  /** Holds a nudge on this open ask for the undo window and moves on, as an answer does. */
+  fun nudge(kind: NudgeAsk, note: String?) {
+    val ask = (ui.value as? ItemUi.Open)?.ask ?: return
+    val next = nextAfter()
+    if (repo.holdNudge(ask, kind, note)) _events.tryEmit(ItemEvent.Done(next, queued = false))
+    else _events.tryEmit(ItemEvent.Failed("This ask cannot be asked about right now."))
+  }
 
   /** The steady list's order: the rows as Now holds them, then any it has not shown yet, in the order it would give them. */
   private fun steadyOrder(needs: List<Ask>, now: Instant): List<Ask> {

@@ -96,6 +96,21 @@ bar and the done screen's rows come from `RunView.targets`; walk mode does not o
 The seeded hub carries a release ask with a follow-up, a reply and a linked ask (`SeededHub.addLinkedAsk`
 puts a waiting linked ask on Now) so the screens and tests have something to read.
 
+## Nudges
+
+A question or an approval the person is not ready to answer can be put to its agent: "Still relevant?" and "Ask for
+more context", in a "Not ready to answer" group under the answers in a run, the quick sheet and an opened ask. A nudge
+is `HubRepository.holdNudge`: it is held for the same 5 seconds with an Undo as an answer (a `DecisionKind.NudgeRelevance`
+or `NudgeContext` in the same held map, so flush on leaving and recovery after a close come for free), and then
+`POST /inbox/{id}/nudge` under a key made from the held record. It never enters the answers' outbox: offline it waits in
+`HubState.nudges` (kept under `nudges.<hub>`, like follow-ups), the ask reads as waiting on its agent meanwhile, and one
+the hub refuses keeps its text with the reason in plain words (`NudgeWords.refused`). The controls are drawn only for an
+ask with `Ask.canNudge`, which needs the hub to say `waiting_on`, so a hub from before nudges shows none.
+
+An ask the agent has not replied to (`Ask.waitingOnAgent`) leaves Needs you for Can wait, and out of runs and alerts.
+Its reply (`Ask.reply`) brings it back with a copper "Updated" and what the agent added, which a run, the sheet and the
+opened ask draw under the "Context" in place. `model/Nudges.kt` holds the types and the words. Walk mode does not offer a nudge yet.
+
 ## Updates
 
 "Since you looked" is a digest, not a stream. Now shows one line, "11 updates in 3 projects", and

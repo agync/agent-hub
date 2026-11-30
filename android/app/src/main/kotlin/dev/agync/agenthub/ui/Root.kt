@@ -290,6 +290,7 @@ private fun MainShell(container: AppContainer, repo: HubRepository, platform: Pl
         QuickSheet(
           now.ask, fmt, nowUi.now, onDismiss = { sheet = null }, onVerb = { v -> sheet = null; onVerb(ask, v) },
           onOpen = { sheet = null; nav.push(Route.Item(ask.id)) }, onLater = { o -> sheet = null; nowVm.later(ask, o.until) },
+          onNudge = { kind, note -> sheet = null; nowVm.nudge(now.ask, kind, note) },
         )
       }
     }
@@ -388,7 +389,7 @@ private fun RouteContent(
       )
     }
     is Route.Item -> ItemRoute(route.askId, container, repo, nav, platform, gated, sheet, heldOrder = nowVm::heldOrder)
-    Route.Run -> RunRoute(nowVm, nowUi, fmt, nav, gated)
+    Route.Run -> RunRoute(nowVm, nowUi, fmt, nav, gated, platform)
     Route.Walk -> WalkRoute(container, repo, nowVm, nowUi, prefs, platform, nav, gated)
     Route.Voice ->
       VoiceSettingsScreen(
@@ -557,13 +558,14 @@ private fun ItemRoute(
       onResolve = vm::resolveIdea, onClear = vm::clearIdea, onNote = vm::replyIdea,
       onOpenBrain = { session, key -> nav.push(Route.Brain(session, dev.agync.agenthub.model.BrainPath.of(key))) },
       onFollowUp = vm::followUp, onDropFollowUp = vm::dropFollowUp, onFollowUpOpened = { notice = null },
+      onNudge = vm::nudge,
     ),
     wide = wide, noteVersion = noteVersion, notice = notice, followedUp = followedUp, failures = failures,
   )
 }
 
 @Composable
-private fun RunRoute(nowVm: NowViewModel, nowUi: dev.agync.agenthub.viewmodel.NowUi, fmt: dev.agync.agenthub.model.Fmt, nav: Navigator, gated: (String, () -> Unit) -> Unit) {
+private fun RunRoute(nowVm: NowViewModel, nowUi: dev.agync.agenthub.viewmodel.NowUi, fmt: dev.agync.agenthub.model.Fmt, nav: Navigator, gated: (String, () -> Unit) -> Unit, platform: Platform) {
   val view = nowUi.run
   fun leave() {
     nowVm.closeRun()
@@ -588,6 +590,8 @@ private fun RunRoute(nowVm: NowViewModel, nowUi: dev.agync.agenthub.viewmodel.No
       onKeepGoing = nowVm::keepGoing,
       onAnswerPile = { asks, label -> nowVm.runAnswerPile(asks, label) },
       onFollowUp = nowVm::followUp,
+      onNudge = nowVm::runNudge,
+      onCopy = { platform.copy("added context", it) },
     ),
   )
 }

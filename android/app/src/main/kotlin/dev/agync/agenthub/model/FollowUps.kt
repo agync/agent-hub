@@ -24,6 +24,7 @@ object FollowUps {
     return when (ask.status) {
       AskStatus.Approved -> listOfNotNull("Approved", said).joinToString(": ")
       AskStatus.Declined -> listOfNotNull("Declined", said).joinToString(": ")
+      AskStatus.Withdrawn -> listOfNotNull("Withdrawn", said).joinToString(": ")
       else -> said?.let { AnswerOptions.of(listOf(it)).first().label } ?: AskText.outcome(ask.status)
     }
   }
@@ -48,6 +49,7 @@ object FollowUps {
     val at = ask.decidedAt ?: sent?.at
     val time = at?.let { " at ${fmt.time(it)}" }.orEmpty()
     val verb = AskText.outcome(ask.status)
+    if (ask.status == AskStatus.Withdrawn) return "Withdrawn by ${ask.decidedBy?.takeIf { it.isNotEmpty() } ?: ask.agent}$time" + ask.decidedWith?.let { ": $it" }.orEmpty()
     if (ask.status == AskStatus.ClosedAtDeadline) return "Closed$time by its deadline. No one answered."
     val by = ask.decidedBy?.takeIf { it.isNotEmpty() }
     return when {

@@ -96,6 +96,7 @@ object AskText {
       AskStatus.ClosedAtDeadline -> "Closed"
       AskStatus.Resolved -> "Resolved"
       AskStatus.Cleared -> "Cleared"
+      AskStatus.Withdrawn -> "Withdrawn"
     }
 
   /** "re: Cut 1.4 today?" on a linked ask, or null for any other. When the hub no longer holds the first ask it says so. */

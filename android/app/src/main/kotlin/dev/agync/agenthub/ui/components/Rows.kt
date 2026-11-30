@@ -43,6 +43,7 @@ import dev.agync.agenthub.ui.theme.ButtonKind
 import dev.agync.agenthub.ui.theme.G
 import dev.agync.agenthub.ui.theme.Glyph
 import dev.agync.agenthub.ui.theme.Hub
+import dev.agync.agenthub.ui.theme.StatusPill
 import dev.agync.agenthub.ui.theme.HubButton
 import dev.agync.agenthub.ui.theme.hairlineBottom
 
@@ -136,6 +137,9 @@ fun AskRow(
   note: String? = null,
   receipts: String? = null,
   glyphOverride: String? = null,
+  /** The copper word for an ask the agent answered and handed back ("Updated 14:20"), and what the agent did. */
+  updated: String? = null,
+  updatedLine: String? = null,
 ) {
   val c = Hub.colors
   val wait = ask.kind == AskKind.Approval && ask.waiting && sub == null
@@ -152,6 +156,12 @@ fun AskRow(
       Column {
         Text(agentSentence(ask.agent, AskText.rowTail(ask), c), style = Hub.type.body.copy(color = c.ink))
         AskText.reLine(ask)?.let { Text(it, style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.padding(top = 2.dp)) }
+        if (updated != null) {
+          Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            StatusPill(updated)
+            if (updatedLine != null) Text(updatedLine, style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.weight(1f, fill = false))
+          }
+        }
         if (sub != null) Text(sub, style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.padding(top = 2.dp))
       }
     },

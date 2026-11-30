@@ -17,6 +17,9 @@ import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.model.NowBuilder
 import dev.agync.agenthub.model.NowFilter
 import dev.agync.agenthub.model.NowModel
+import dev.agync.agenthub.model.NudgeAsk
+import dev.agync.agenthub.model.NudgeWords
+import dev.agync.agenthub.model.RunOutcome
 import dev.agync.agenthub.model.RunOffer
 import dev.agync.agenthub.model.RunView
 import dev.agync.agenthub.model.SteadyHold
@@ -105,11 +108,17 @@ class NowViewModel(
 
   private val run = MutableStateFlow<FocusRun?>(null)
 
+  /** Asks the run put to the agent that the hub no longer lists as waiting, read once: a withdraw shows its reason on the done screen. */
+  private val settled = MutableStateFlow<Map<String, Ask>>(emptyMap())
+  private val tried = HashSet<String>()
+
   /** Counts the times the person asked for the order to be put together again. */
   private val reorder = MutableStateFlow(0)
 
   /** Counts the times the person asked for the digest to be put together again. */
   private val digestRev = MutableStateFlow(0)
+
+  private data class Knobs(val reorder: Int, val run: FocusRun?, val digest: Int, val settled: Map<String, Ask>)
 
   private class Held(val rev: Int, val hold: SteadyHold?)
 
@@ -121,7 +130,7 @@ class NowViewModel(
   private var away = false
 
   val ui: StateFlow<NowUi> =
-    combine(repo.state, repo.syncedAt, filter, tick, combine(reorder, run, digestRev) { r, f, d -> Triple(r, f, d) }) { state, syncedAt, f, now, (rev, focus, drev) ->
+    combine(repo.state, repo.syncedAt, filter, tick, combine(reorder, run, digestRev, settled) { r, f, d, s -> Knobs(r, f, d, s) }) { state, syncedAt, f, now, (rev, focus, drev, resolved) ->
       val model = NowBuilder.build(state, now, fmt)
       val box = held.get()
       val arranged = SteadyList.arrange(box.hold.takeIf { box.rev == rev }, state, now, fmt.zone, state.sent)
@@ -164,7 +173,12 @@ class NowViewModel(
         snoozes = state.snoozes,
         steady = arranged.view,
         offer = FocusRun.offer(arranged.view),
-        run = focus?.let { RunView.of(it, arranged.view, state.held, waitingIds(state), now, state.sent, state.outbox.filter { q -> !q.refused }.mapTo(HashSet()) { q -> q.askId }) },
+        run = focus?.let {
+          RunView.of(
+            it, arranged.view, state.held, waitingIds(state), now, state.sent, state.outbox.filter { q -> !q.refused }.mapTo(HashSet()) { q -> q.askId },
+            latest = resolved + snapshot?.asks.orEmpty().associateBy { a -> a.id },
+          )
+        },
         digest = digest.view,
         digestNow = DigestBuilder.arrange(null, state).view,
       )
@@ -183,11 +197,44 @@ class NowViewModel(
     )
 
   init {
-    viewModelScope.launch { repo.holds.collect { h -> _events.tryEmit(NowEvent.Held(h.decision.askId, "Sent to ${h.decision.agent}: ${h.label}")) } }
+    viewModelScope.launch {
+      repo.holds.collect { h ->
+        val d = h.decision
+        _events.tryEmit(NowEvent.Held(d.askId, d.kind.nudge?.let { NudgeWords.held(d.agent, it, d.sentence) } ?: "Sent to ${d.agent}: ${h.label}"))
+      }
+    }
+    viewModelScope.launch {
+      combine(run, repo.state) { r, s -> r to s }.collect { (r, s) ->
+        val snap = s.snapshot ?: return@collect
+        val listed = snap.asks.filter { it.waiting }.mapTo(HashSet()) { it.id }
+        for ((id, outcome) in r?.outcomes.orEmpty()) {
+          // Once per ask, and only while the hub answers: a failed read must not set off another on the state it changes.
+          if (outcome is RunOutcome.Asked && s.connection is Connection.Online && id !in listed && id !in s.held && id !in settled.value && tried.add(id)) {
+            repo.askById(id)?.let { a -> settled.update { it + (id to a) } }
+          }
+        }
+      }
+    }
     viewModelScope.launch {
       // The sentences of a pile's answers that met one result, so one message names them all and none is lost to the next.
       val together = HashMap<String, MutableList<String>>()
       repo.released.collect { r ->
+        if (r.decision.kind.nudge != null) {
+          val agent = r.decision.agent
+          val event =
+            when (val res = r.result) {
+              SendResult.Sent -> null
+              SendResult.Queued -> NowEvent.Queued("Your message to $agent waits on this phone until the hub is back")
+              is SendResult.Rejected -> NowEvent.Refused(NudgeWords.refused(res.status, res.detail, agent))
+              is SendResult.Refused, SendResult.Failed -> NowEvent.Refused("The hub could not take that, so $agent was not asked. Try again.")
+              SendResult.NotAllowed -> NowEvent.Refused("The hub does not let a phone ask the agent.")
+            }
+          if (event != null) {
+            if (r.result != SendResult.Queued) run.update { it?.forget(r.decision.askId) }
+            _events.tryEmit(event)
+          }
+          return@collect
+        }
         val decision = r.decision.kind != dev.agync.agenthub.data.DecisionKind.Answer
         val named = r.group?.let { g -> together.getOrPut("$g|${r.result::class}") { mutableListOf() }.also { it += "“${r.decision.sentence}”" } }
         val many = named != null && named.size > 1
@@ -214,7 +261,7 @@ class NowViewModel(
   /** The asks still open for a run: waiting on the hub, and not already answered from this phone some other way. */
   private fun waitingIds(state: dev.agync.agenthub.data.HubState): Set<String> {
     val answered = state.outbox.filter { !it.refused }.mapTo(HashSet()) { it.askId } + state.held.keys + state.sent.keys
-    return state.snapshot?.asks.orEmpty().filter { it.waiting && it.id !in answered }.mapTo(HashSet()) { it.id }
+    return state.snapshot?.asks.orEmpty().filter { it.waiting && !it.waitingOnAgent && it.id !in answered }.mapTo(HashSet()) { it.id }
   }
 
   private fun via(via: String?, time: String) = if (via != null) "via $via at $time" else "at $time"
@@ -290,6 +337,14 @@ class NowViewModel(
       if (r != SendResult.Sent && r != SendResult.Queued) repo.forgetSent(ask.id)
       if (r == SendResult.Queued) _events.tryEmit(NowEvent.Queued("Waits on this phone until the hub is back"))
     }
+  }
+
+  /** Holds a nudge on [ask] for the undo window, then sends it. False when the ask cannot take one now. */
+  fun nudge(ask: Ask, kind: NudgeAsk, note: String?): Boolean = repo.holdNudge(ask, kind, note)
+
+  /** A nudge in a run: held like an answer, and the run moves on as it does for Later. */
+  fun runNudge(ask: Ask, kind: NudgeAsk, note: String?) {
+    if (nudge(ask, kind, note)) run.update { it?.asked(ask.id, kind, waiting()) }
   }
 
   /** Holds an approval's decision as [answer] holds an answer. */

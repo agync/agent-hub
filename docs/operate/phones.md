@@ -98,7 +98,7 @@ interfaces your phones use, or not at all if they only use the relay.
 ## What a phone may do
 
 A confirmed phone is you, as the web app is, for what the app needs: it reads,
-answers, approves, prunes and approves joining machines. It cannot create
+answers, approves, nudges an open ask, prunes and approves joining machines. It cannot create
 members, issue or revoke tokens, change grants, pair a phone or unpair another
 one, change notify targets, rename a project, make one public, delete one, take
 a backup, or make a share link or viewer pass, a link that would keep working after the
@@ -107,6 +107,14 @@ machine as it asked: it may grant the projects the machine asked for, or some
 of them, and nothing else, and it cannot rename the machine or share. Do those
 in the web app. A machine a phone approves keeps its token after the phone is
 unpaired; revoke it in **Members and tokens**.
+
+A nudge asks an agent whether an open question or approval still matters, or for
+more context, and leaves the ask open. The phone holds it for 5 seconds with an
+Undo, as it holds an answer, then posts it to `POST /api/v1/inbox/:id/nudge`
+under a key made from what it held. With the hub out of reach it waits on the
+phone and goes once the hub is back. If the hub then refuses it, because the
+ask was answered first, its session was pruned or its deadline passed, the
+phone keeps the text with the reason.
 
 Pairing, confirming and unpairing take requests only from the hub's own web
 app, so a page on another site open in your browser cannot pair a phone.

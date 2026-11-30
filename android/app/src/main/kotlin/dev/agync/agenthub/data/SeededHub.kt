@@ -20,6 +20,11 @@ import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.AskParent
 import dev.agync.agenthub.model.AskThread
 import dev.agync.agenthub.model.FollowUp
+import dev.agync.agenthub.model.Nudge
+import dev.agync.agenthub.model.NudgeAsk
+import dev.agync.agenthub.model.NudgeReply
+import dev.agync.agenthub.model.Respond
+import dev.agync.agenthub.model.WaitingOn
 import dev.agync.agenthub.model.ThreadEntry
 import dev.agync.agenthub.model.ThreadRole
 import dev.agync.agenthub.model.AskStatus
@@ -177,6 +182,73 @@ class SeededHub(
 
   private val followUpKeys = mutableMapOf<String, String>()
 
+  /** The nudges the phone sent, as the hub got them. */
+  data class NudgePost(val askId: String, val ask: NudgeAsk, val note: String?, val key: String)
+
+  val nudgesPosted = mutableListOf<NudgePost>()
+
+  /** Asks at their deadline and closing: the hub refuses a nudge on them. */
+  val closingAsks: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+  private val nudgeKeys = mutableMapOf<String, String>()
+
+  /** An open question or approval says who it waits on, as a hub that knows nudges does. */
+  private fun view(a: Ask): Ask = if (a.waiting && (a.kind == AskKind.Question || a.kind == AskKind.Approval) && a.waitingOn == null) a.copy(waitingOn = WaitingOn.Human) else a
+
+  private fun addToThread(a: Ask, entry: ThreadEntry) {
+    val root = a.parent?.id ?: a.id
+    families[root] = (families[root] ?: generic(a)) + entry
+  }
+
+  override suspend fun nudge(askId: String, ask: NudgeAsk, note: String?, idempotencyKey: String): String {
+    gate()
+    nudgeKeys[idempotencyKey]?.let { return it }
+    val a = find(askId)?.let(::view) ?: throw HubException.Rejected(404, "no ask $askId")
+    val word = if (a.kind == AskKind.Approval) "approval" else "question"
+    if (a.kind != AskKind.Question && a.kind != AskKind.Approval) throw HubException.Rejected(400, "$word $askId is an enrolment and has no agent to nudge")
+    if (!a.waiting) throw HubException.Rejected(409, "$word $askId is already resolved; nothing waits on a nudge")
+    if (askId in closingAsks) throw HubException.Rejected(409, "$word $askId reached its deadline and is closing")
+    if (askId in prunedAsks) throw HubException.Rejected(409, "the session $askId was asked in was pruned; nothing would read this")
+    if (a.waitingOn == WaitingOn.Agent) throw HubException.Rejected(409, "$word $askId already has a nudge with no reply yet")
+    val id = "NU%03d".format(nudgesPosted.size + 1)
+    val text = note?.trim()?.takeIf { it.isNotEmpty() }
+    nudgeKeys[idempotencyKey] = id
+    nudgesPosted += NudgePost(askId, ask, text, idempotencyKey)
+    val n = Nudge(id, ask, text, clock.instant())
+    replace(a.copy(waitingOn = WaitingOn.Agent, nudge = n))
+    addToThread(a, ThreadEntry(id, ThreadRole.Nudge, askId, "You", true, text.orEmpty(), n.at, nudgeAsk = ask))
+    return id
+  }
+
+  /** The hub gives a nudge to the agent: its delivered time is set from now. */
+  fun deliverNudges(askId: String) {
+    val a = find(askId) ?: return
+    val n = a.nudge ?: return
+    replace(a.copy(nudge = n.copy(deliveredAt = n.deliveredAt ?: clock.instant())))
+    families.entries.toList().forEach { (root, list) ->
+      families[root] = list.map { if (it.role == ThreadRole.Nudge && it.id == n.eventId && it.deliveredAt == null) it.copy(deliveredAt = clock.instant()) else it }
+    }
+  }
+
+  /** The agent answers its newest nudge and hands the ask back, as `ask_respond` does for context and relevant. */
+  fun respond(askId: String, respond: Respond, body: String?) {
+    val a = find(askId) ?: return
+    val n = a.nudge ?: return
+    val reply = NudgeReply(respond, body, clock.instant(), "RP%03d".format(families.values.sumOf { l -> l.count { it.role == ThreadRole.Reply } } + 1))
+    replace(a.copy(waitingOn = WaitingOn.Human, nudge = n.copy(reply = reply)))
+    addToThread(a, ThreadEntry(reply.eventId, ThreadRole.Reply, askId, a.agent, false, body.orEmpty(), reply.at, respond = respond))
+  }
+
+  /** The agent withdraws the ask: it is resolved, with [by] and the [reason]. It is quiet: nothing goes in the feed. */
+  fun withdraw(askId: String, reason: String, by: String) {
+    val a = find(askId) ?: return
+    val at = clock.instant()
+    // The real hub lists only what waits, so a withdrawn ask is reached by id, as an old one is.
+    asks.removeAll { it.id == askId }
+    archive += a.copy(status = AskStatus.Withdrawn, decidedAt = at, decidedWith = reason, decidedBy = by, waitingOn = null)
+    addToThread(a, ThreadEntry("WD-$askId", ThreadRole.Answer, askId, by, false, "Withdrawn: $reason", at))
+  }
+
   private fun find(id: String): Ask? = asks.firstOrNull { it.id == id } ?: archive.firstOrNull { it.id == id }
 
   private fun replace(a: Ask) {
@@ -280,7 +352,7 @@ class SeededHub(
     return NowSnapshot(
       info = infoNow(),
       asOf = clock.instant(),
-      asks = asks.toList(),
+      asks = asks.map(::view),
       recent = feed.filter { it.kind != EventKind.Asked && it.kind != EventKind.Started }.take(12),
       live = live,
       answeredToday = answered.toList(),
@@ -294,7 +366,7 @@ class SeededHub(
 
   override suspend fun ask(id: String): Ask {
     gate()
-    return find(id) ?: throw HubException.Unreachable("no ask $id")
+    return find(id)?.let(::view) ?: throw HubException.Unreachable("no ask $id")
   }
 
   override suspend fun followUp(askId: String, body: String, idempotencyKey: String) {

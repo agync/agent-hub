@@ -225,17 +225,20 @@ fun HubChip(
   }
 }
 
-/** The status pill: a dot, a word, copper wash. State is never colour alone. */
+/**
+ * The status pill: a dot, a word, copper wash. State is never colour alone. [neutral] is the pill of an ask that waits on
+ * someone else: ink on the sunken ground with a hollow dot, since only what needs the person is copper.
+ */
 @Composable
-fun StatusPill(text: String, modifier: Modifier = Modifier) {
+fun StatusPill(text: String, modifier: Modifier = Modifier, neutral: Boolean = false) {
   val c = Hub.colors
   Row(
-    modifier.defaultMinSize(minHeight = 24.dp).background(c.accentBg, ControlShape).padding(horizontal = 8.dp, vertical = 4.dp),
+    modifier.defaultMinSize(minHeight = 24.dp).background(if (neutral) c.sunk else c.accentBg, ControlShape).padding(horizontal = 8.dp, vertical = 4.dp),
     horizontalArrangement = Arrangement.spacedBy(6.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Box(Modifier.size(6.dp).background(c.accent, CircleShape))
-    Text(text, style = Hub.type.label.copy(letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified, color = c.accent))
+    if (neutral) Box(Modifier.size(8.dp).border(1.5.dp, c.ink2, CircleShape)) else Box(Modifier.size(6.dp).background(c.accent, CircleShape))
+    Text(text, style = Hub.type.label.copy(letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified, color = if (neutral) c.ink else c.accent))
   }
 }
 

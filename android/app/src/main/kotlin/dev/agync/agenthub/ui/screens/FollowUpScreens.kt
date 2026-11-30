@@ -51,7 +51,7 @@ fun ThreadSection(rows: List<ThreadRow>, onCopy: (String) -> Unit, onDrop: (Stri
     rows.forEach { r ->
       HubRow(
         modifier = (if (r.nested) Modifier.background(c.sunk) else Modifier).let { m ->
-          if (r.mark == "↷") m.drawBehind { drawLine(c.lineStrong, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height), 2.dp.toPx()) } else m
+          if (r.mark == "↷" || r.mark == "→") m.drawBehind { drawLine(c.lineStrong, Offset(1.dp.toPx(), 0f), Offset(1.dp.toPx(), size.height), 2.dp.toPx()) } else m
         },
         glyph = { Text(r.mark, style = Hub.type.mono.copy(fontSize = 18.sp, color = c.ink2)) },
         trailing = r.at,
@@ -72,7 +72,7 @@ fun ThreadSection(rows: List<ThreadRow>, onCopy: (String) -> Unit, onDrop: (Stri
               Text(status, style = Hub.type.meta.copy(fontSize = 13.sp, color = if (r.accent) c.accent else c.ink2), modifier = Modifier.padding(top = 2.dp))
               if (r.pendingKey != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                  HubIconButton(G.Copy, "Copy your follow-up", { onCopy(r.text) }, glyphSize = 20.dp)
+                  if ((r.copyText ?: r.text).isNotBlank()) HubIconButton(G.Copy, if (r.mark == "→") "Copy your message to the agent" else "Copy your follow-up", { onCopy(r.copyText ?: r.text) }, glyphSize = 20.dp)
                   TextAction(if (status.startsWith("Not sent")) "Discard" else "Cancel", { onDrop(r.pendingKey) })
                 }
               }

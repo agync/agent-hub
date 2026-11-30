@@ -52,6 +52,9 @@ import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.NowBuilder
 import dev.agync.agenthub.model.RowState
 import dev.agync.agenthub.model.Sent
+import dev.agync.agenthub.model.Respond
+import dev.agync.agenthub.model.NudgeWords
+import dev.agync.agenthub.model.NudgeAsk
 import dev.agync.agenthub.model.SteadyGroup
 import dev.agync.agenthub.model.SteadyHold
 import dev.agync.agenthub.model.SteadyList
@@ -88,6 +91,7 @@ object Frames {
       "pair-welcome", "pair-scan", "pair-confirm", "pair-sas", "pair-sas-slow", "pair-confirmed", "pair-refused", "pair-ran-out", "pair-notify", "pair-manual", "pair-code-failed", "pair-camera-denied", "pair-notify-denied",
       "pair-too-old", "home", "home-top", "home-steady", "home-since", "digest", "digest-open", "digest-seen", "digest-all-seen", "digest-calm", "digest-200", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-sent", "run-undo", "run-later", "run-done", "run-pile", "run-pile-sheet", "run-pile-left", "run-pile-undo", "walk-pile", "walk-pile-sheet", "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4", "walk-v5", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
       "item-question", "item-question-rec", "item-approval", "item-enrol", "item-queued", "item-refused", "item-resolved",
+      "run-nudge-sheet", "run-nudge-undo", "run-nudge-done", "run-ask-updated", "quick-nudge", "home-asked", "home-waiting-agent", "item-waiting", "item-updated",
       "projects", "project-feed", "project-sessions", "session", "artifacts", "artifact-viewer", "artifact-locked",
       "artifact-menu", "artifact-summary-plain", "artifact-summary-protected", "artifact-changes", "artifact-reader", "artifact-headings", "artifact-more", "artifact-versions", "artifact-saved", "artifact-share-warning", "artifact-save-warning", "artifact-offline", "artifact-compose", "artifact-comments",
       "hub", "member", "settings", "hub-page", "hub-page-other", "hub-unpair", "hub-unpair-unreachable", "storage-prune", "tablet", "nav-200", "search",
@@ -143,6 +147,54 @@ object Frames {
   }
 
   private fun opened(rig: Fixtures.Rig) = SteadyList.arrange(null, rig.repo.state.value, Fixtures.now, fmt.zone, emptyMap())
+
+  /** The run's nudge frames: the form over the ask, the bar after a nudge, the done screen with what was asked, and an ask the agent added to. */
+  private fun nudgeRunFrame(name: String, rig: Fixtures.Rig): Frame {
+    rig.repo.unsnooze("DS5REF")
+    val opened = opened(rig)
+    val asks = rig.repo.state.value.snapshot!!.asks.associateBy { it.id }
+    val waiting = asks.values.filter { it.waiting }.mapTo(HashSet()) { it.id }
+    fun nudgeHeld(id: String, kind: NudgeAsk) = held(asks.getValue(id), DecisionKind.of(kind), null, NudgeWords.label(kind))
+    val run0 = FocusRun.start(FocusRun.offer(opened.view)!!, quick = false)
+    return when (name) {
+      "run-nudge-sheet" -> {
+        val view = runView(rig, listOf("7HQ2KD" to "Approved"), emptyMap(), opened = opened)
+        Frame(name) { RunScreen(view, fmt, Fixtures.now, noRun, initialNudge = true) }
+      }
+      "run-nudge-undo" -> {
+        val h = mapOf("DS5REF" to nudgeHeld("DS5REF", NudgeAsk.Context))
+        val state = rig.repo.state.value.copy(held = h, sent = mapOf("DS5REF" to Sent("Asked for more", Fixtures.now, nudge = true)))
+        val run = run0.later("7HQ2KD", Fixtures.now.plusSeconds(3600), waiting).asked("DS5REF", NudgeAsk.Context, waiting - "DS5REF")
+        val view = RunView.of(run, SteadyList.arrange(opened.hold, state, Fixtures.now, fmt.zone, state.sent).view, h, waiting - "DS5REF", sent = state.sent)
+        Frame(name) { RunScreen(view, fmt, Fixtures.now, noRun) }
+      }
+      "run-nudge-done" -> {
+        runBlocking {
+          rig.seeded.nudge("7HQ2KD", NudgeAsk.Context, "Which tables?", "k1")
+          rig.seeded.nudge("DS5REF", NudgeAsk.Relevance, null, "k2")
+          rig.seeded.withdraw("DS5REF", "done in #212", "docs-sweep")
+          rig.repo.refresh()
+        }
+        val latest = rig.repo.state.value.snapshot!!.asks.associateBy { it.id }
+        val run = run0.asked("7HQ2KD", NudgeAsk.Context, emptySet()).asked("DS5REF", NudgeAsk.Relevance, emptySet()).end()
+        val view = RunView.of(run, SteadyList.arrange(null, rig.repo.state.value, Fixtures.now, fmt.zone, emptyMap()).view, emptyMap(), emptySet(), latest = latest)
+        Frame(name) { RunScreen(view, fmt, Fixtures.now, noRun) }
+      }
+      else -> {
+        runBlocking {
+          rig.seeded.nudge("9MX4TB", NudgeAsk.Context, "What does tonight mean?", "k1")
+          rig.seeded.deliverNudges("9MX4TB")
+          rig.seeded.respond("9MX4TB", Respond.Context, "Tonight means 22:00, after the backups finish. The drain takes about 20 minutes a node.")
+          rig.repo.refresh()
+        }
+        val latest = rig.repo.state.value.snapshot!!.asks.associateBy { it.id }
+        val ids = setOf("7HQ2KD", "DS5REF", "9MX4TB")
+        val run = FocusRun(opened.view.rows.map { it.ask }.filter { it.id in ids }, quick = false).later("7HQ2KD", Fixtures.now.plusSeconds(3600), ids).later("DS5REF", Fixtures.now.plusSeconds(3600), ids)
+        val view = RunView.of(run, SteadyList.arrange(opened.hold, rig.repo.state.value, Fixtures.now, fmt.zone, emptyMap()).view, emptyMap(), ids, latest = latest)
+        Frame(name) { RunScreen(view, fmt, Fixtures.now, noRun) }
+      }
+    }
+  }
 
   private val headset = dev.agync.agenthub.model.AudioReport(dev.agync.agenthub.model.MicKind.Bluetooth, true, dev.agync.agenthub.model.AudioSample(-52.0, false), true)
   private val phoneMic = dev.agync.agenthub.model.AudioReport(dev.agync.agenthub.model.MicKind.Phone, false, dev.agync.agenthub.model.AudioSample(-40.0, false), true)
@@ -350,6 +402,41 @@ object Frames {
             }
           }
         Frame(name) { RunScreen(view, fmt, Fixtures.now, noRun, initialLater = name == "run-later", initialContext = name == "run-ask-context") }
+      }
+      "run-nudge-sheet", "run-nudge-undo", "run-nudge-done", "run-ask-updated" -> nudgeRunFrame(name, rig)
+      "quick-nudge" -> {
+        rig.repo.unsnooze("DS5REF")
+        val ask = rig.repo.state.value.snapshot!!.asks.first { it.id == "DS5REF" }
+        Frame(name, nav = 0, badge = 4) {
+          Box(Modifier.fillMaxSize()) {
+            NowScreen(steadyUi(rig), fmt, noNow)
+            QuickSheet(ask, fmt, Fixtures.now, {}, {}, {}, {}, initialNudge = true)
+          }
+        }
+      }
+      "home-asked", "home-waiting-agent" -> {
+        rig.repo.unsnooze("DS5REF")
+        val first = opened(rig)
+        runBlocking {
+          rig.seeded.nudge("9MX4TB", NudgeAsk.Context, "What does tonight mean?", "k1")
+          rig.seeded.deliverNudges("9MX4TB")
+          rig.seeded.nudge("DS5REF", NudgeAsk.Relevance, null, "k2")
+          rig.seeded.respond("DS5REF", Respond.Context, "Reference keeps it beside the CLI pages.")
+          rig.repo.refresh()
+        }
+        Frame(name, nav = 0, badge = 3) {
+          if (name == "home-asked") NowScreen(steadyUi(rig, first.hold), fmt, noNow.copy(onStartRun = {}), initialScrollIndex = 7)
+          else NowScreen(steadyUi(rig), fmt, noNow.copy(onStartRun = {}), initialScrollIndex = 9)
+        }
+      }
+      "item-waiting", "item-updated" -> {
+        runBlocking {
+          rig.seeded.nudge("9MX4TB", NudgeAsk.Context, "What does tonight mean?", "k1")
+          rig.seeded.deliverNudges("9MX4TB")
+          if (name == "item-updated") rig.seeded.respond("9MX4TB", Respond.Context, "Tonight means 22:00, after the backups finish.")
+          rig.repo.refresh()
+        }
+        Frame(name) { ItemScreen(itemVm(rig, "9MX4TB").ui.value, fmt, now, noItem) }
       }
       "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4" -> walkFrame(name, rig)
       "walk-v5" ->

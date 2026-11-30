@@ -210,6 +210,15 @@ class TendrilHubClient(
     mapped { transport.json("POST", "/api/v1/inbox/${enc(askId)}/follow-up", buildJsonObject { put("body", body); put("idempotency_key", idempotencyKey) }) }
   }
 
+  override suspend fun nudge(askId: String, ask: dev.agync.agenthub.model.NudgeAsk, note: String?, idempotencyKey: String): String = mapped {
+    val body = buildJsonObject {
+      put("ask", ask.wire)
+      note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it) }
+      put("idempotency_key", idempotencyKey)
+    }
+    transport.json("POST", "/api/v1/inbox/${enc(askId)}/nudge", body).obj()?.str("event_id").orEmpty()
+  }
+
   override suspend fun thread(askId: String): AskThread = mapped {
     HubJson.thread(transport.json("GET", "/api/v1/inbox/${enc(askId)}/thread").obj() ?: throw HubException.Unreachable("unreadable"), at())
   }

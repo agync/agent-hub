@@ -750,4 +750,33 @@ class TransportTest {
     }
     assertEquals("Old?", client().ask("ev2").sentence)
   }
+
+  @Test fun `a nudge is posted to its ask with the kind, the note and the key, and answers with the event it made`() = runBlocking {
+    respond = { json(201, """{"event_id":"N7"}""") }
+    val id = client().nudge("ev1", dev.agync.agenthub.model.NudgeAsk.Context, "What does 95% mean?", "k-7")
+    assertEquals("N7", id)
+    val r = seen.single()
+    assertEquals("POST", r.method)
+    assertEquals("/api/v1/inbox/ev1/nudge", r.url.encodedPath)
+    assertNull(r.headers["Authorization"])
+    val body = kotlinx.serialization.json.Json.parseToJsonElement(r.body!!.utf8()) as kotlinx.serialization.json.JsonObject
+    assertEquals(setOf("ask", "note", "idempotency_key"), body.keys)
+    assertEquals("context", (body["ask"] as kotlinx.serialization.json.JsonPrimitive).content)
+    assertEquals("What does 95% mean?", (body["note"] as kotlinx.serialization.json.JsonPrimitive).content)
+    assertEquals("k-7", (body["idempotency_key"] as kotlinx.serialization.json.JsonPrimitive).content)
+    seen.clear()
+    client().nudge("ev1", dev.agync.agenthub.model.NudgeAsk.Relevance, "  ", "k-8")
+    val bare = kotlinx.serialization.json.Json.parseToJsonElement(seen.single().body!!.utf8()) as kotlinx.serialization.json.JsonObject
+    assertEquals("a blank note is left out", setOf("ask", "idempotency_key"), bare.keys)
+    assertEquals("relevance", (bare["ask"] as kotlinx.serialization.json.JsonPrimitive).content)
+  }
+
+  @Test fun `a nudge the hub turns down keeps its status and reason, and one a phone may not send is not an error state`() {
+    respond = { json(409, """{"status":409,"code":"conflict","detail":"question ev1 already has a nudge with no reply yet"}""") }
+    val e = assertThrows(HubException.Rejected::class.java) { runBlocking { client().nudge("ev1", dev.agync.agenthub.model.NudgeAsk.Context, null, "k") } }
+    assertEquals(409, e.status)
+    assertEquals("question ev1 already has a nudge with no reply yet", e.detail)
+    respond = { json(403, """{"status":403,"code":"forbidden","details":{"reason":"operator_only"}}""") }
+    assertThrows(HubException.NotAllowed::class.java) { runBlocking { client().nudge("ev1", dev.agync.agenthub.model.NudgeAsk.Context, null, "k") } }
+  }
 }

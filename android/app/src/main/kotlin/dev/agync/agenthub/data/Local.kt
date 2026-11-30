@@ -21,7 +21,20 @@ data class PairedHub(
   val wire: Int = 1,
 )
 
-enum class DecisionKind { Answer, Approve, Decline, Admit, TurnAway, Resolve, Clear }
+enum class DecisionKind {
+  Answer, Approve, Decline, Admit, TurnAway, Resolve, Clear,
+
+  /** Nudges are held like answers, but they are not answers: they are sent by their own route and queued in their own list. */
+  NudgeRelevance, NudgeContext,
+  ;
+
+  val nudge: dev.agync.agenthub.model.NudgeAsk?
+    get() = when (this) { NudgeRelevance -> dev.agync.agenthub.model.NudgeAsk.Relevance; NudgeContext -> dev.agync.agenthub.model.NudgeAsk.Context; else -> null }
+
+  companion object {
+    fun of(ask: dev.agync.agenthub.model.NudgeAsk): DecisionKind = if (ask == dev.agync.agenthub.model.NudgeAsk.Context) NudgeContext else NudgeRelevance
+  }
+}
 
 /** Why a queued decision was not accepted, kept so the text can be copied. */
 @Serializable
@@ -66,6 +79,8 @@ data class QueuedDecision(
       DecisionKind.TurnAway -> "Refuse ${name.orEmpty()}"
       DecisionKind.Resolve -> "Resolve"
       DecisionKind.Clear -> "Clear"
+      DecisionKind.NudgeRelevance -> listOfNotNull("Still relevant?", text?.takeIf { it.isNotBlank() }).joinToString(": ")
+      DecisionKind.NudgeContext -> listOfNotNull("Ask for more", text?.takeIf { it.isNotBlank() }).joinToString(": ")
     }
 }
 
@@ -78,6 +93,24 @@ data class QueuedFollowUp(
   val askId: String,
   val key: String,
   val body: String,
+  val agent: String,
+  val sentence: String,
+  val queuedAtEpochMilli: Long,
+  val refusal: String? = null,
+) {
+  val queuedAt: Instant get() = Instant.ofEpochMilli(queuedAtEpochMilli)
+}
+
+/**
+ * A nudge written while the hub could not be reached. It waits on this phone under the key it will be sent under, so a
+ * send that did land and is repeated returns the first. [refusal] is the hub's reason, in plain words, when it turned it down.
+ */
+@Serializable
+data class QueuedNudge(
+  val askId: String,
+  val key: String,
+  val ask: dev.agync.agenthub.model.NudgeAsk,
+  val note: String? = null,
   val agent: String,
   val sentence: String,
   val queuedAtEpochMilli: Long,

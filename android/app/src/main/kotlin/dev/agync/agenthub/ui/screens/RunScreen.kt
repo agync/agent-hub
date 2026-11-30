@@ -61,6 +61,9 @@ import dev.agync.agenthub.model.FollowTarget
 import dev.agync.agenthub.model.FollowUps
 import dev.agync.agenthub.model.Fmt
 import dev.agync.agenthub.model.LaterOption
+import dev.agync.agenthub.model.NudgeAsk
+import dev.agync.agenthub.model.NudgeWords
+import dev.agync.agenthub.model.Respond
 import dev.agync.agenthub.model.Pile
 import dev.agync.agenthub.model.RunDone
 import dev.agync.agenthub.model.RunView
@@ -68,6 +71,8 @@ import dev.agync.agenthub.model.UndoBar
 import dev.agync.agenthub.ui.components.HubSheet
 import dev.agync.agenthub.ui.components.HubSnackbar
 import dev.agync.agenthub.ui.components.KindMark
+import dev.agync.agenthub.ui.components.AddedContext
+import dev.agync.agenthub.ui.components.NotReadyRows
 import dev.agync.agenthub.ui.components.OpenAnswers
 import dev.agync.agenthub.ui.components.PileOffer
 import dev.agync.agenthub.ui.components.PileSheet
@@ -82,6 +87,7 @@ import dev.agync.agenthub.ui.theme.HubButton
 import dev.agync.agenthub.ui.theme.HubField
 import dev.agync.agenthub.ui.theme.HubIconButton
 import dev.agync.agenthub.ui.theme.SectionLabel
+import dev.agync.agenthub.ui.theme.StatusPill
 import dev.agync.agenthub.ui.theme.SmallTopBar
 import dev.agync.agenthub.ui.theme.TextAction
 import kotlinx.coroutines.launch
@@ -100,6 +106,10 @@ data class RunActions(
   val onAnswerPile: (List<Ask>, String) -> Unit = { _, _ -> },
   /** Sends a follow-up on an answer the run sent: the ask, the text and the key. */
   val onFollowUp: suspend (Ask, String, String) -> SendResult = { _, _, _ -> SendResult.Failed },
+  /** Asks the agent about the ask instead of answering it: what to ask, and the note, if any. Held with an Undo like an answer. */
+  val onNudge: (Ask, NudgeAsk, String?) -> Unit = { _, _, _ -> },
+  /** Copies what an agent added to an ask. */
+  val onCopy: (String) -> Unit = {},
 )
 
 /**
@@ -109,7 +119,7 @@ data class RunActions(
 @Composable
 fun RunScreen(
   view: RunView, fmt: Fmt, now: Instant, actions: RunActions, modifier: Modifier = Modifier, initialLater: Boolean = false, initialContext: Boolean = false,
-  initialPile: Boolean = false, initialLeft: Set<String> = emptySet(),
+  initialPile: Boolean = false, initialLeft: Set<String> = emptySet(), initialNudge: Boolean = false,
 ) {
   val c = Hub.colors
   var following by rememberSaveable { mutableStateOf<String?>(null) }
@@ -123,7 +133,7 @@ fun RunScreen(
     val done = view.done
     val ask = view.current
     if (done != null) DoneScreen(done, view.undo, view.follow, view.targets, open, fmt, now, actions)
-    else if (ask != null) AskScreen(ask, view.position, view.undo, view.follow?.takeIf { it.target.ask.id != dismissedFollow }, open, { dismissedFollow = it }, fmt, now, actions, initialLater, initialContext, hint = view.run.outcomes.isEmpty(), pile = view.pile, initialPile = initialPile, initialLeft = initialLeft)
+    else if (ask != null) AskScreen(ask, view.position, view.undo, view.follow?.takeIf { it.target.ask.id != dismissedFollow }, open, { dismissedFollow = it }, fmt, now, actions, initialLater, initialContext, hint = view.run.outcomes.isEmpty(), pile = view.pile, initialPile = initialPile, initialLeft = initialLeft, initialNudge = initialNudge)
     view.targets[following]?.let { t ->
       FollowUpSheet(
         t.ask.agent, FollowUps.quoteSent(t.ask, t.label, t.at, fmt), t.ask.kind == AskKind.Approval, null, failures, { following = null },
@@ -157,12 +167,16 @@ private fun sentences(text: String): String {
 @Composable
 private fun AskScreen(
   ask: Ask, position: String, undo: UndoBar?, follow: FollowBar?, onFollow: (String) -> Unit, onDismissFollow: (String) -> Unit, fmt: Fmt, now: Instant, a: RunActions, initialLater: Boolean, initialContext: Boolean, hint: Boolean,
-  pile: Pile?, initialPile: Boolean, initialLeft: Set<String>,
+  pile: Pile?, initialPile: Boolean, initialLeft: Set<String>, initialNudge: Boolean,
 ) {
   val c = Hub.colors
+  var nudging by rememberSaveable(ask.id) { mutableStateOf(initialNudge) }
   var pileOpen by rememberSaveable(ask.id) { mutableStateOf(initialPile) }
   var later by rememberSaveable(ask.id) { mutableStateOf(initialLater) }
-  var contextOpen by rememberSaveable(ask.id) { mutableStateOf(initialContext) }
+  // What an agent added opens the Context by itself, once per reply.
+  val agentReply = ask.reply
+  val added = agentReply?.takeIf { it.respond == Respond.Context }
+  var contextOpen by rememberSaveable(ask.id, agentReply?.eventId) { mutableStateOf(initialContext || added != null) }
   var replying by rememberSaveable(ask.id) { mutableStateOf(false) }
   var reply by rememberSaveable(ask.id) { mutableStateOf("") }
   var note by rememberSaveable(ask.id) { mutableStateOf("") }
@@ -190,7 +204,8 @@ private fun AskScreen(
       Text(where, style = Hub.type.mono.copy(color = c.ink2), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp))
       Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         KindMark(ask.kind, accent = false)
-        Text("${AskText.kindLabel(ask.kind)} · ${deadlineWords(ask, fmt, now)}", style = Hub.type.metaStrong.copy(fontSize = 13.sp, color = c.ink2))
+        Text("${AskText.kindLabel(ask.kind)} · ${deadlineWords(ask, fmt, now)}", style = Hub.type.metaStrong.copy(fontSize = 13.sp, color = c.ink2), modifier = Modifier.weight(1f, fill = false))
+        if (agentReply != null) StatusPill(NudgeWords.updated(agentReply, fmt))
       }
       Text(ask.sentence, style = Hub.type.itemTitle.copy(fontSize = 24.sp, lineHeight = 31.sp, color = c.ink), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 8.dp))
       AskText.reLine(ask)?.let { Text(it, style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink2), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 4.dp)) }
@@ -199,7 +214,8 @@ private fun AskScreen(
       if (body != null && ask.kind == AskKind.Approval) {
         Text("What approving does, as ${ask.tool ?: ask.agent} wrote it", style = Hub.type.label.copy(color = c.ink2), modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp))
         Text(body, style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 4.dp))
-      } else if (body != null) {
+        if (added != null) AddedContext(ask.agent, added, ask.nudge, fmt, Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp), a.onCopy)
+      } else if (body != null || added != null) {
         Row(
           Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(top = 8.dp)
             .semantics { stateDescription = if (contextOpen) "Expanded" else "Collapsed" }
@@ -207,18 +223,22 @@ private fun AskScreen(
             .padding(horizontal = 16.dp),
           horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-          Text("More context", style = Hub.type.body.copy(fontWeight = FontWeight.Medium, color = c.ink))
-          Text(sentences(body), style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.weight(1f))
+          Text("Context", style = Hub.type.body.copy(fontWeight = FontWeight.Medium, color = c.ink))
+          Text(listOfNotNull(body?.let(::sentences), if (added != null) "${if (body != null) "+ " else ""}1 added" else null).joinToString(" "), style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.weight(1f))
           Glyph(if (contextOpen) G.ChevU else G.ChevD, size = 20.dp, tint = c.ink2)
         }
-        if (contextOpen) Text(body, style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, bottom = 4.dp))
+        if (contextOpen) {
+          if (body != null) Text(body, style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink), modifier = Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, bottom = 4.dp))
+          if (added != null) AddedContext(ask.agent, added, ask.nudge, fmt, Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp), a.onCopy)
+        }
       }
+      if (agentReply?.respond == Respond.Relevant) AddedContext(ask.agent, agentReply, ask.nudge, fmt, Modifier.widthIn(max = 640.dp).padding(start = 16.dp, end = 16.dp, top = 12.dp), a.onCopy)
       if (ask.kind == AskKind.Question) {
         OpenAnswers(ask.agent, options, { v -> a.onAnswer(ask, v) }, { replying = true }, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).widthIn(max = 640.dp))
         if (replying) {
           Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
             HubField(
-              reply, { reply = it }, Modifier.weight(1f), hint = "Your reply", description = "Reply to ${ask.agent}", focus = replyFocus,
+              reply, { reply = it }, Modifier.weight(1f), hint = "Your answer", description = "Reply to ${ask.agent}", focus = replyFocus,
               keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), onAction = { if (reply.isNotBlank()) a.onAnswer(ask, reply.trim()) },
             )
             Box(Modifier.size(52.dp).border(1.dp, c.lineStrong, ControlShape), contentAlignment = Alignment.Center) {
@@ -234,6 +254,7 @@ private fun AskScreen(
         )
       }
       if (pile != null) PileOffer(pile, { pileOpen = true }, Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp).widthIn(max = 640.dp))
+      if (ask.canNudge) NotReadyRows(ask.agent, ask.sentence, { a.onNudge(ask, NudgeAsk.Relevance, null) }, { nudging = true }, Modifier.widthIn(max = 640.dp))
       // The swipes are named once, on the run's first screen; the buttons do the same on every one.
       if (hint) {
         Text(
@@ -267,6 +288,7 @@ private fun AskScreen(
       LaterPicker(ask, fmt, now, { o -> later = false; a.onLater(ask, o) }) { later = false }
     }
   }
+  if (nudging) NudgeSheet(ask.agent, ask.sentence, { nudging = false }) { note -> nudging = false; a.onNudge(ask, NudgeAsk.Context, note) }
   if (pileOpen && pile != null) PileSheet(pile, { asks, label -> pileOpen = false; a.onAnswerPile(asks, label) }, { pileOpen = false }, initialLeft = initialLeft)
 }
 
@@ -336,6 +358,15 @@ private fun DoneScreen(done: RunDone, undo: UndoBar?, follow: FollowBar?, target
               Text(label, style = Hub.type.body.copy(fontWeight = FontWeight.Medium, color = c.ink), modifier = Modifier.padding(top = 2.dp))
             }
             if (ask.id in targets) TextAction("Follow up", { onFollow(ask.id) }, Modifier.semantics { contentDescription = "Follow up to ${ask.agent}: ${ask.sentence}" })
+          }
+        }
+      }
+      if (done.asked.isNotEmpty()) {
+        SectionLabel("Asked the agent", count = done.asked.size)
+        done.asked.forEach { (ask, line) ->
+          Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 6.dp)) {
+            Text(ask.sentence, style = Hub.type.meta.copy(fontSize = 15.sp, color = c.ink2))
+            Text(line, style = Hub.type.body.copy(fontWeight = FontWeight.Medium, color = c.ink), modifier = Modifier.padding(top = 2.dp))
           }
         }
       }
