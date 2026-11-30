@@ -51,7 +51,11 @@ impl HubServer {
                        human sees \"re: <that ask>\" and the thread shows it in \
                        place. Post a linked ask when you need a decision after \
                        an answer; a reply on the thread asks nothing of the \
-                       human. A linked ask counts toward the limit of 2 agent \
+                       human. The human may nudge an open ask instead of \
+                       answering it, to ask whether it still matters or for \
+                       more context; it arrives as an ask_nudged notification \
+                       on this same id, and you answer it in place with \
+                       ask_respond, never with a new question. A linked ask counts toward the limit of 2 agent \
                        messages in a row on that ask.")]
     async fn question_post(
         &self,
@@ -200,7 +204,108 @@ impl HubServer {
     }
 
     #[tool(
-        description = "Read the human's inbox, newest first. Cursors are exclusive event ids, so since returns items whose own event or the answer or decision that resolved them is newer than the cursor. A page holds 50 by default and 500 at most; the returned next_since continues from here and, when the page is empty, returns the since it was given so a poll keeps its place. An answered item may carry follow_ups: later messages from the human on the same ask, oldest first. They correct or narrow the answer or decision; where they conflict, the newest follow-up wins. A follow-up moves the item's cursor, so since returns the item again. Before an irreversible step that rests on an answer, check its follow_ups. No reply is required. An item linked to an earlier ask carries parent: {event_id, summary}."
+        description = "Reply on an open ask in place, with or without a nudge to \
+                       answer. The human can nudge an open ask without answering \
+                       it: it reaches you as an ask_nudged notification on the \
+                       ask's own id (nudge `relevance` asks whether it still \
+                       matters, `context` asks for more) and as the ask's nudge \
+                       on inbox_read and inbox_wait. Answer with this tool. \
+                       Never post a new question for the same thing, and never \
+                       answer with a plain thread reply: neither puts the ask \
+                       back in front of the human. `response` is `context` \
+                       (body required: the added context, which the human reads \
+                       on the same ask), `relevant` (the ask still matters; body \
+                       optional, one line why) or `withdraw` (body required: \
+                       the reason; the ask is resolved as withdrawn and the \
+                       human is not notified). `context` and `relevant` put the \
+                       ask back on the human and notify them, and the ask keeps \
+                       its id, so an answer already on its way still lands. \
+                       Pass the ask's id, the question_id of question_post or \
+                       the event_id of an approval. A reply counts toward the \
+                       limit of 2 agent messages in a row on an ask, which the \
+                       human's nudge resets; a third is refused as rate_limited. \
+                       An ask the human already answered or that closed at its \
+                       deadline is a conflict, which means the answer exists: \
+                       read it with inbox_read. Returns event_id, the ask's \
+                       url and the ask's status, open or resolved."
+    )]
+    async fn ask_respond(
+        &self,
+        context: RequestContext<RoleServer>,
+        Parameters(params): Parameters<AskRespondParams>,
+    ) -> std::result::Result<CallToolResult, ErrorData> {
+        let principal = self.principal(&context);
+        let ask = events::get(&self.state.db, &params.ask_id)
+            .await
+            .map_err(to_error_data)?
+            .ok_or_else(|| {
+                to_error_data(policy::conceal(
+                    &principal,
+                    Error::NotFound(format!("ask {} not found", params.ask_id)),
+                ))
+            })?;
+        policy::authorize(&self.state.db, &principal, &ask.project_id, Access::Write)
+            .await
+            .map_err(to_error_data)?;
+        let resolved = self
+            .resolve_session(
+                &context,
+                &principal,
+                params.session.as_ref(),
+                Some(&ask.project_id),
+                Mode::Write,
+            )
+            .await
+            .map_err(to_error_data)?;
+        self.state.settle_before_read().await;
+        let replied = questions::respond(
+            &self.state.db,
+            self.state.config.events_per_project.per_project,
+            &principal.writer(resolved.session_id()),
+            &params.ask_id,
+            &params.response,
+            params.body.as_deref(),
+            params.idempotency_key.as_deref(),
+        )
+        .await
+        .map_err(to_error_data)?;
+
+        // A context or relevant reply puts the ask back on the human, so it is
+        // a fresh notice; a withdraw needs nothing from them. A replay wrote
+        // nothing new.
+        if replied.resolved || replied.replayed {
+            self.state.notify();
+        } else {
+            let lead = if params.response == "context" {
+                "Updated"
+            } else {
+                "Still relevant"
+            };
+            self.state.notify_waiting(crate::notify::Notice::reply(
+                &ask.kind,
+                &params.ask_id,
+                &replied.event_id,
+                Some(&ask.project_id),
+                resolved.session_id(),
+                &format!("{lead}: {}", ask.summary),
+            ));
+        }
+        let url = resource_url(
+            &super::guide_origin(&self.state.config, &context),
+            &params.ask_id,
+        );
+        Ok(CallToolResult::structured(with_session(
+            json!({
+                "event_id": replied.event_id,
+                "url": url,
+                "status": if replied.resolved { "resolved" } else { "open" },
+            }),
+            &resolved,
+        )))
+    }
+
+    #[tool(
+        description = "Read the human's inbox, newest first. Cursors are exclusive event ids, so since returns items whose own event or the answer or decision that resolved them is newer than the cursor. A page holds 50 by default and 500 at most; the returned next_since continues from here and, when the page is empty, returns the since it was given so a poll keeps its place. An answered item may carry follow_ups: later messages from the human on the same ask, oldest first. They correct or narrow the answer or decision; where they conflict, the newest follow-up wins. A follow-up moves the item's cursor, so since returns the item again. Before an irreversible step that rests on an answer, check its follow_ups. No reply is required. An open ask carries waiting_on, human or agent; one the human nudged carries nudge: {ask, note, at, reply} and waits on you until you answer it with ask_respond. An ask an agent withdrew carries answer.withdrawn and answer.reason. An item linked to an earlier ask carries parent: {event_id, summary}."
     )]
     async fn inbox_read(
         &self,
@@ -252,7 +357,8 @@ impl HubServer {
     #[tool(
         description = "Wait for the human's answer or a new inbox event, then \
                        return without hand-rolling a poll. Blocks until an \
-                       item you posted is resolved or followed up, a new item \
+                       item you posted is resolved, followed up or nudged by \
+                       the human (answer a nudge with ask_respond), a new item \
                        in scope lands, or `wait_seconds` elapses (30 by \
                        default, 60 at most). A returned item may carry \
                        follow_ups; the newest wins where it conflicts with the \
@@ -355,9 +461,9 @@ const MAX_WAIT_SECONDS: u64 = 60;
 
 /// Whether an item is something a wait at `since` should return.
 ///
-/// With a cursor, an item counts when its own event, the answer or decision
-/// that resolved it, or a follow-up on it is newer than the cursor. Without one, only an already
-/// resolved item counts: a first call after a question is posted must not
+/// With a cursor, an item counts when its own event, a nudge on it, the answer
+/// or decision that resolved it, or a follow-up on it is newer than the cursor.
+/// Without one, only an already resolved item counts: a first call after a question is posted must not
 /// return the question itself and pretend the answer arrived.
 fn matches_cursor(item: &InboxItem, since: Option<&str>) -> bool {
     match since {
@@ -412,6 +518,27 @@ struct AnswerPostParams {
     body: String,
     /// Scoped per project and per operation: a retry with the same value
     /// returns the first answer instead of posting a duplicate.
+    #[serde(default)]
+    idempotency_key: Option<String>,
+    #[serde(default)]
+    session: Option<SessionArg>,
+}
+
+/// Arguments for `ask_respond`.
+#[derive(Debug, Deserialize, JsonSchema)]
+struct AskRespondParams {
+    /// The question or approval to reply on: the question_id of question_post,
+    /// or the event_id of an approval.
+    ask_id: String,
+    /// `context` adds what the human asked for, `relevant` says the ask still
+    /// matters, `withdraw` takes the ask back and resolves it.
+    response: String,
+    /// The added context, or the reason for a withdraw; required for both.
+    /// For `relevant`, one optional line on why. At most 2000 characters.
+    #[serde(default)]
+    body: Option<String>,
+    /// Scoped per project and per operation: a retry with the same value
+    /// returns the first reply instead of posting a duplicate.
     #[serde(default)]
     idempotency_key: Option<String>,
     #[serde(default)]

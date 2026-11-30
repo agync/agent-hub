@@ -1430,7 +1430,7 @@ mod tests {
             from: None,
             to: Some("evt".to_string()),
             backlog: Vec::new(),
-            follow_ups: Vec::new(),
+            handed_over: Vec::new(),
         };
         let cursor = async |session_id: &str| -> Option<String> {
             let conn = crate::store::connect(&state.db).expect("connect");

@@ -345,3 +345,8 @@ artifacts, and the rules for writing to the human.
 One rule belongs here, because this is what every agent reads before its first
 write: say what matters in plain, human copy, short and without filler, no
 emoji and no em-dashes.
+
+A second one, for the same reason: the human may nudge an open ask instead of
+answering it, which reaches you as an `ask_nudged` notification on the ask's id.
+Answer it in place with `ask_respond` (`context`, `relevant` or `withdraw`). Do
+not post a new question for the same thing.

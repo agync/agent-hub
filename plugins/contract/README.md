@@ -46,7 +46,10 @@ trimmed) and has `<agent-hub` and `</agent-hub` rewritten to `<agent_hub` and
 `</agent_hub`, in any letter case; the title is cut afterwards.
 
 A batch holding an item of kind `follow_up` skips the 300 second cooldown;
-`hub_wake` still decides whether it may wake at all.
+`hub_wake` still decides whether it may wake at all. An `ask_nudged` item, the
+human asking about an ask that is still open, is an ordinary direct item: it
+wakes an idle agent and waits out the cooldown like an answer, and a plugin
+needs no code for it, since a line is built from any kind.
 
 Expected: `lines` (a line per input item, in order), `wake` (whether an idle
 agent is woken) and `watch_lines` (what `watch` prints before exiting `2`: every

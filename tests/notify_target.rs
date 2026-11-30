@@ -1131,3 +1131,127 @@ async fn a_project_made_confidential_while_a_notice_waits_is_sent_as_a_ping() {
         "the queued notice named a confidential project"
     );
 }
+
+#[tokio::test]
+async fn an_agents_reply_to_a_nudge_is_a_fresh_notice_and_a_withdraw_is_quiet() {
+    let receiver = Receiver::start().await;
+    let hub = targets_hub("notify-reply").await;
+    hub.add_target(json!({
+        "name": "full", "preset": "webhook",
+        "url": format!("{}/full", receiver.base), "content": "full",
+    }))
+    .await;
+    let session = hub.session().await;
+    let ask_id = hub.ask(&session, SUBJECT).await;
+    receiver.wait_for(1, Duration::from_secs(5)).await;
+
+    let nudge = |kind: &'static str| {
+        let db = hub.state.db.clone();
+        let ask_id = ask_id.clone();
+        async move {
+            agent_hub::store::questions::nudge(
+                &db,
+                0,
+                &common::seed::writer("human"),
+                &ask_id,
+                kind,
+                None,
+                None,
+            )
+            .await
+            .expect("nudge");
+        }
+    };
+
+    nudge("context").await;
+    hub.call(
+        &session,
+        "ask_respond",
+        json!({"ask_id": ask_id, "response": "context", "body": "The bench ran 95% of calls."}),
+    )
+    .await;
+    let hits = receiver.wait_for(2, Duration::from_secs(5)).await;
+    let updated = hits[1].json();
+    assert_eq!(
+        updated["summary"],
+        format!("Updated: {SUBJECT}"),
+        "{updated}"
+    );
+    assert_eq!(updated["kind"], "question");
+    assert_eq!(updated["url"], format!("{PUBLIC_URL}/id/{ask_id}"));
+
+    nudge("relevance").await;
+    hub.call(
+        &session,
+        "ask_respond",
+        json!({"ask_id": ask_id, "response": "relevant"}),
+    )
+    .await;
+    let hits = receiver.wait_for(3, Duration::from_secs(5)).await;
+    assert_eq!(
+        hits[2].json()["summary"],
+        format!("Still relevant: {SUBJECT}")
+    );
+
+    nudge("relevance").await;
+    hub.call(
+        &session,
+        "ask_respond",
+        json!({"ask_id": ask_id, "response": "withdraw", "body": "no longer needed"}),
+    )
+    .await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(
+        receiver.hits().len(),
+        3,
+        "a withdraw needs nothing from the owner"
+    );
+}
+
+#[tokio::test]
+async fn a_replayed_reply_sends_nothing_more() {
+    let receiver = Receiver::start().await;
+    let hub = targets_hub("notify-reply-replay").await;
+    hub.add_target(json!({
+        "name": "first", "preset": "webhook",
+        "url": format!("{}/first", receiver.base), "content": "title",
+    }))
+    .await;
+    let session = hub.session().await;
+    let ask_id = hub.ask(&session, SUBJECT).await;
+    receiver.wait_for(1, Duration::from_secs(5)).await;
+    agent_hub::store::questions::nudge(
+        &hub.state.db,
+        0,
+        &common::seed::writer("human"),
+        &ask_id,
+        "context",
+        None,
+        None,
+    )
+    .await
+    .expect("nudge");
+
+    let args = json!({
+        "ask_id": ask_id, "response": "context", "body": "More.", "idempotency_key": "k-1",
+    });
+    hub.call(&session, "ask_respond", args.clone()).await;
+    receiver.wait_for(2, Duration::from_secs(5)).await;
+
+    // A target added now has remembered no key, so a notice the replay sent
+    // would reach it even though the first target drops it as a repeat.
+    hub.add_target(json!({
+        "name": "second", "preset": "webhook",
+        "url": format!("{}/second", receiver.base), "content": "title",
+    }))
+    .await;
+    hub.call(&session, "ask_respond", args).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(
+        receiver
+            .hits()
+            .iter()
+            .all(|hit| hit.uri.path() != "/second"),
+        "a replay is not a new reply"
+    );
+}

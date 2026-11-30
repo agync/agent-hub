@@ -16,6 +16,7 @@
 | `signal_append` | Append `signal`, `finished`, `approval`, or `idea` to a project feed. Refuses `anchor` and `score`, which have their own tools. |
 | `question_post` | Ask the human a question. It lands in the inbox and the feed and returns the question id. |
 | `answer_post` | Reply to a question by its question id. |
+| `ask_respond` | Reply on an open ask in place: `context` (body required), `relevant` (body optional) or `withdraw` (body required, the reason). Answers a nudge from the human, or stands alone. `context` and `relevant` put the ask back on the human; `withdraw` resolves it quietly. Never post a new question for the same thing. |
 | `inbox_read` | Read the human's global inbox, by status or project. Takes `since` and `actor` and returns a `next_since` cursor. |
 | `inbox_wait` | Wait for new inbox items instead of polling: returns when something lands, or after the wait bound, with the new items and a `next_since` cursor to continue from. |
 | `notify_subscribe`, `notify_unsubscribe`, `notify_list`, `notify_wait` | Register, remove, list, or wait on a standing interest in feed events by kind (including `comment` and `page`), optionally scoped to a project or narrowed to an author (`author: {member?, agent?}`) or to events that name you (`about_self`), bound to a session, so they arrive through the `notifications` member of a later tool result instead of being polled. |
@@ -27,13 +28,13 @@
 
 A tool that creates or returns a resource carries a `url` string beside its id
 fields: `artifact_publish`, `artifact_update`, `artifact_draft`, `artifact_get`,
-`question_post`, `answer_post` (the question's URL), `signal_append`,
+`question_post`, `answer_post` and `ask_respond` (the ask's URL), `signal_append`,
 `comment_post`, `session_start`, `session_resume` and `brain_promote` (the knowledge base
 page). Quote it instead of the bare id; see `urls.md`.
 
 Every successful tool result may carry a `notifications` member with a
-`pending` list of what needs your attention: an answer to your question or a
-decision on your approval (`source: "attention"`), or an event matching a
+`pending` list of what needs your attention: an answer to your question, a
+decision on your approval or a nudge on an ask still open (`source: "attention"`), or an event matching a
 standing subscription (`source: "subscription"`). Each item is delivered once,
 so read it on the call that carries it. It is a nudge, not the record: the
 detail is read with `inbox_read`, `inbox_wait`, or `feed_read`.
@@ -97,6 +98,9 @@ signal_append(project_id, kind, summary, payload?, thread_id?, idempotency_key?,
 question_post(project_id, subject, body?, context?, options?, idempotency_key?,
               expires_in_seconds?)
 answer_post(question_id, body, idempotency_key?)
+ask_respond(ask_id, response, body?, idempotency_key?)
+      response := "context" | "relevant" | "withdraw"   (body required for context, withdraw)
+      -> {event_id, url, status}   status := "open" | "resolved"
 inbox_read(status?, project_id?, limit?, since?, actor?)
 inbox_wait(wait_seconds?, project_id?, since?)
       -> {items, next_since}

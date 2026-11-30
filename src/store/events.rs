@@ -1129,7 +1129,7 @@ pub enum BriefFilter<'a> {
     /// `waiting`.
     Open,
     /// Answers, decisions and follow-ups on the questions and approvals this
-    /// actor posted.
+    /// actor posted, and the unanswered nudge on each of those still open.
     AnswersTo(&'a str),
 }
 
@@ -1153,7 +1153,18 @@ fn brief_clause(
         BriefFilter::AnswersTo(actor) => {
             params.push(Value::Text(actor.to_string()));
             sql.push_str(
-                " AND e.kind IN ('answer', 'follow_up') AND EXISTS (
+                " AND (e.kind IN ('answer', 'follow_up')
+                       OR (e.kind = 'nudge'
+                           AND EXISTS (
+                               SELECT 1 FROM inbox o
+                               WHERE o.event_id = e.thread_id AND o.status IN ('action', 'waiting'))
+                           AND e.id = (SELECT MAX(n.id) FROM events n
+                                       WHERE n.thread_id = e.thread_id AND n.kind = 'nudge')
+                           AND NOT EXISTS (
+                               SELECT 1 FROM events r
+                               WHERE r.thread_id = e.thread_id AND r.kind = 'signal'
+                                 AND r.id > e.id AND r.payload LIKE '%\"respond\":\"%')))
+                  AND EXISTS (
                      SELECT 1 FROM events q WHERE q.id = e.thread_id AND q.actor = ?3
                        AND q.kind IN ('question', 'approval'))",
             );

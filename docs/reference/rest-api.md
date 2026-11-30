@@ -263,8 +263,8 @@ cut by `limit`: the run is returned whole. `cursor` is the id of the last item
 returned, so the next peek with that `after` starts at the item after it and
 nothing behind the `limit` is stepped over; with no items it is `after`, or
 empty. A held request that reaches its time answers with an empty list when
-nothing newer is pending. An attention item is ordered by the answer or
-decision that resolved it, not by the question, so an old question answered
+nothing newer is pending. An attention item is ordered by the answer,
+decision or nudge that resolved or moved it, not by the question, so an old question answered
 late counts as newer than a signal that arrived in between. A peek starts each
 scope's read at the later of the trailer's cursor and `after`, so a backlog
 larger than a page is paged through by the cursor alone, with no trailer

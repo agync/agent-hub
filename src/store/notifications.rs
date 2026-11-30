@@ -93,8 +93,9 @@ pub struct Settle {
     pub to: Option<String>,
     /// Migrated backlog rows the page carried, deleted on settle.
     pub backlog: Vec<String>,
-    /// The follow-ups on the page's items, recorded as handed over on settle.
-    pub follow_ups: Vec<String>,
+    /// The follow-ups and nudges on the page's items, recorded as handed over
+    /// on settle.
+    pub handed_over: Vec<String>,
 }
 
 /// The next attention page: backlog rows first, then the cursor range.
@@ -163,7 +164,7 @@ pub async fn settle(db: &Database, settle: &Settle) -> Result<bool> {
                 if !settle.session_id.is_empty()
                     && !session_is_active(&tx, &settle.session_id).await?
                 {
-                    super::inbox::record_delivered_in_tx(&tx, &settle.follow_ups).await?;
+                    super::inbox::record_delivered_in_tx(&tx, &settle.handed_over).await?;
                     tx.commit().await.map_err(super::engine)?;
                     return Ok(true);
                 }
@@ -187,7 +188,7 @@ pub async fn settle(db: &Database, settle: &Settle) -> Result<bool> {
             return Ok(false);
         }
     }
-    super::inbox::record_delivered_in_tx(&tx, &settle.follow_ups).await?;
+    super::inbox::record_delivered_in_tx(&tx, &settle.handed_over).await?;
     tx.commit().await.map_err(super::engine)?;
     Ok(true)
 }
@@ -276,7 +277,7 @@ async fn select(
     } else {
         AskedIn::Session(session_id)
     };
-    let page = super::inbox::resolved_in(db, scope, start.as_deref(), limit, visible).await?;
+    let page = super::inbox::attention_in(db, scope, start.as_deref(), limit, visible).await?;
 
     // Comment and page events that name the scope's session, or (sessionless)
     // this participant.
@@ -344,10 +345,21 @@ async fn select(
             Entry::Event(event) => event_page.push(*event),
         }
     }
-    let follow_ups = items
+    // A nudge is handed over with the page that tells the agent of it: the
+    // ask is open and no reply has answered it.
+    let handed_over = items
         .iter()
-        .flat_map(|item| item.follow_ups.iter())
-        .map(|follow_up| follow_up.event_id.clone())
+        .flat_map(|item| {
+            let nudged = item
+                .nudge
+                .as_ref()
+                .filter(|_| item.waiting_on == Some("agent"))
+                .map(|nudge| nudge.event_id.clone());
+            item.follow_ups
+                .iter()
+                .map(|follow_up| follow_up.event_id.clone())
+                .chain(nudged)
+        })
         .collect();
     Ok(Attention {
         items,
@@ -359,7 +371,7 @@ async fn select(
             to,
             // A backlog row whose item is no longer readable still settles.
             backlog,
-            follow_ups,
+            handed_over,
         },
     })
 }

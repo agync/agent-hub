@@ -151,7 +151,8 @@ A second watcher for the same session exits at once.
 | `HUB_MEMBER` | unset | selects a member when the machine holds several |
 
 A `direct` item is an answer or decision on the participant's own question or
-approval, or a comment that names its session. There is at most one wake every 5
+approval, the human's nudge on one that is still open, or a comment that names
+its session. There is at most one wake every 5
 minutes per session, and an item that does not wake the agent waits for the next
 prompt.
 

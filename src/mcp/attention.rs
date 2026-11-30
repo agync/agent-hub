@@ -2,8 +2,9 @@
 //!
 //! A participant learns here of an answer to a question it or another
 //! participant of its session posted, a decision on an approval, a follow-up
-//! the human sent on either, and a comment or page edit that names its session
-//! or itself. A server-side cursor per participant and session scope records
+//! the human sent on either, a nudge on one that is still open, an ask another
+//! participant withdrew, and a comment or page edit that names its session or
+//! itself. A server-side cursor per participant and session scope records
 //! the newest id shown, so each item is delivered once and an empty read moves
 //! nothing.
 //!
@@ -16,6 +17,7 @@ use serde_json::{Value, json};
 
 use super::notifications::Entry;
 use crate::app::AppState;
+use crate::author::ParticipantKey;
 use crate::principal::Principal;
 use crate::store::events::Event;
 use crate::store::inbox::{self, InboxItem};
@@ -60,7 +62,11 @@ pub(crate) async fn read(
         } else {
             cursors::peek(&state.db, &key, scope_id, after, PAGE, visible.as_filter()).await?
         };
-        let mut entries: Vec<Entry> = page.items.iter().filter_map(entry).collect();
+        let mut entries: Vec<Entry> = page
+            .items
+            .iter()
+            .filter_map(|item| entry(item, &key))
+            .collect();
         entries.extend(page.events.iter().map(event_entry));
         read.pages.push((page.settle, entries));
     }
@@ -84,10 +90,29 @@ fn event_entry(event: &Event) -> Entry {
     }
 }
 
-/// The trailer line for one resolved item, when it is one an agent hears of.
-fn entry(item: &InboxItem) -> Option<Entry> {
+/// The trailer line for one item, when it is one an agent hears of. `reader`
+/// is the participant the line is for.
+fn entry(item: &InboxItem, reader: &ParticipantKey) -> Option<Entry> {
+    if item.waiting_on.is_some() {
+        return nudge_entry(item);
+    }
     if let Some(line) = follow_up_entry(item) {
         return Some(line);
+    }
+    // An ask an agent withdrew is told to the other participants of its
+    // session; the one that withdrew it knows.
+    if let Some(answer) = item.answer.as_ref().filter(|answer| answer.withdrawn) {
+        let author = &answer.author;
+        let member = match author.kind {
+            crate::author::AuthorKind::Local => Some(crate::author::LOCAL_MEMBER),
+            _ => author.member.as_deref(),
+        };
+        let same_agent = author.kind == crate::author::AuthorKind::Local
+            || author.agent.as_deref() == Some(reader.agent.as_str());
+        if member == Some(reader.member.as_str()) && same_agent {
+            return None;
+        }
+        return Some(withdrawn_entry(item, answer));
     }
     // A resolution the hub made at a deadline arrives under the same kind
     // as a human's, so an agent handles both on one path, and says it
@@ -177,4 +202,67 @@ fn follow_up_entry(item: &InboxItem) -> Option<Entry> {
         item: line,
         key: inbox::item_effective_id(item).to_string(),
     })
+}
+
+/// The trailer line for an open ask the human nudged and the agent has not yet
+/// answered. It carries the ask's own id and what the human wants, with the ask
+/// first in the title so a line cut short keeps it. An ask whose nudge a reply
+/// already answered says nothing: the cursor passes it.
+fn nudge_entry(item: &InboxItem) -> Option<Entry> {
+    if item.waiting_on != Some("agent") {
+        return None;
+    }
+    let nudge = item.nudge.as_ref()?;
+    let quoted = crate::store::questions::quoted_ask(&item.summary);
+    let mut title = match nudge.ask.as_str() {
+        "relevance" => format!("still relevant? \"{quoted}\""),
+        _ => format!("more context wanted on \"{quoted}\""),
+    };
+    if nudge.ask == "context"
+        && let Some(note) = &nudge.note
+    {
+        title.push_str(": ");
+        title.push_str(note);
+    }
+    Some(Entry {
+        item: json!({
+            "source": "attention",
+            "kind": "ask_nudged",
+            "id": item.event_id,
+            "project_id": item.project_id,
+            "nudge": nudge.ask,
+            "title": title,
+            "at": nudge.at,
+            "direct": true,
+        }),
+        key: inbox::item_effective_id(item).to_string(),
+    })
+}
+
+/// The trailer line for an ask another participant withdrew: its own kind, so
+/// it is never read as the human's answer, with the reason in the title.
+fn withdrawn_entry(item: &InboxItem, answer: &inbox::Answer) -> Entry {
+    let kind = if item.kind == "approval" {
+        "approval_withdrawn"
+    } else {
+        "question_withdrawn"
+    };
+    let mut title = format!("withdrawn: {}", item.summary);
+    if let Some(reason) = &answer.reason {
+        title.push_str(": ");
+        title.push_str(reason);
+    }
+    Entry {
+        item: json!({
+            "source": "attention",
+            "kind": kind,
+            "id": item.event_id,
+            "project_id": item.project_id,
+            "title": title,
+            "at": answer.answered_at,
+            "direct": true,
+            "withdrawn": true,
+        }),
+        key: inbox::item_effective_id(item).to_string(),
+    }
 }

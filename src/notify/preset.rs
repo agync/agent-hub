@@ -193,6 +193,9 @@ pub struct Facts {
     pub session: Option<String>,
     pub summary: Option<String>,
     pub due_in_mins: Option<i64>,
+    /// The agent's reply that made this a fresh notice about an ask the human
+    /// already heard of, so it is not one with the ask's own.
+    pub revision: Option<String>,
     /// A project that needs a grant: its notices go out with no content.
     pub confidential: bool,
     /// How many notices this one stands for, after coalescing.
@@ -201,13 +204,18 @@ pub struct Facts {
 }
 
 impl Facts {
-    /// The key a target dedupes on: one notice per event and subject.
+    /// The key a target dedupes on: one notice per event and subject, and one
+    /// per reply on an ask.
     pub fn key(&self) -> String {
-        format!(
+        let key = format!(
             "{}:{}",
             self.event.as_str(),
             self.id.as_deref().unwrap_or("")
-        )
+        );
+        match &self.revision {
+            Some(revision) => format!("{key}:{revision}"),
+            None => key,
+        }
     }
 }
 
@@ -588,6 +596,7 @@ mod tests {
             session: Some("nightly".to_string()),
             summary: Some("Ship the nightly build?".to_string()),
             due_in_mins: None,
+            revision: None,
             confidential: false,
             count: 1,
             at: "2026-11-26T10:00:00Z".to_string(),
