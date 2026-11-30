@@ -87,7 +87,7 @@ fun AddedContext(agent: String, reply: NudgeReply, asked: Nudge?, fmt: Fmt, modi
       // The copy control sits on the row that holds the string.
       if (onCopy != null && !reply.body.isNullOrBlank()) HubIconButton(G.Copy, "Copy what $agent added", { onCopy(reply.body) }, glyphSize = 20.dp)
     }
-    reply.body?.takeIf { it.isNotBlank() }?.let { Text(it, style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink)) }
+    reply.body?.takeIf { it.isNotBlank() }?.let { MarkdownText(it, style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink)) }
     asked?.note?.takeIf { it.isNotBlank() }?.let { Text("You asked: $it · ${fmt.time(asked.at)}", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2)) }
   }
 }

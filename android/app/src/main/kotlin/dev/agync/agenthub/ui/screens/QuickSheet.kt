@@ -37,6 +37,7 @@ import dev.agync.agenthub.model.NudgeAsk
 import dev.agync.agenthub.model.NudgeWords
 import dev.agync.agenthub.ui.components.HubSheet
 import dev.agync.agenthub.ui.components.AddedContext
+import dev.agync.agenthub.ui.components.MarkdownText
 import dev.agync.agenthub.ui.components.NotReadyRows
 import dev.agync.agenthub.ui.components.OpenAnswers
 import dev.agync.agenthub.ui.theme.ButtonKind
@@ -106,7 +107,7 @@ private fun Layers(ask: Ask, fmt: Fmt, onVerb: (String) -> Unit, onOpen: () -> U
       if (ask.kind == AskKind.Approval) "What approving does, as ${ask.agent} wrote it" else "Context",
       style = Hub.type.label.copy(color = c.ink2), modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp),
     )
-    Text(body, style = Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink), maxLines = 8, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp))
+    MarkdownText(body, Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp), Hub.type.body.copy(fontSize = 15.sp, lineHeight = 22.sp, color = c.ink), maxLines = 8)
   }
   if (reply != null) AddedContext(ask.agent, reply, ask.nudge, fmt, Modifier.padding(start = 24.dp, end = 24.dp, top = 12.dp))
   Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)) {

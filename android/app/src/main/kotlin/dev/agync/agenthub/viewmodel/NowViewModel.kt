@@ -6,6 +6,7 @@ import dev.agync.agenthub.data.Connection
 import dev.agync.agenthub.data.HubRepository
 import dev.agync.agenthub.data.SendResult
 import dev.agync.agenthub.data.SeenMark
+import dev.agync.agenthub.model.AgentMarkdown
 import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
@@ -236,7 +237,7 @@ class NowViewModel(
           return@collect
         }
         val decision = r.decision.kind != dev.agync.agenthub.data.DecisionKind.Answer
-        val named = r.group?.let { g -> together.getOrPut("$g|${r.result::class}") { mutableListOf() }.also { it += "“${r.decision.sentence}”" } }
+        val named = r.group?.let { g -> together.getOrPut("$g|${r.result::class}") { mutableListOf() }.also { it += "“${AgentMarkdown.title(r.decision.sentence)}”" } }
         val many = named != null && named.size > 1
         // One answer of a pile that did not go says which, since the others went.
         val what = if (named != null) "answer to ${named.last()}" else if (decision) "decision" else "answer"

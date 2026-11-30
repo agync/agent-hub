@@ -67,7 +67,8 @@ object NudgeWords {
     if (kind == NudgeAsk.Context) "Asked $agent for more on “${clip(sentence)}”" else "Asked $agent if “${clip(sentence)}” still matters"
 
   /** The ask cut at a word, so a bar never ends in half of one. */
-  private fun clip(s: String, max: Int = 36): String {
+  private fun clip(raw: String, max: Int = 36): String {
+    val s = AgentMarkdown.title(raw)
     if (s.length <= max) return s
     val cut = s.take(max - 1)
     return cut.substringBeforeLast(' ', cut).trimEnd() + "…"

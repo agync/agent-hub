@@ -125,12 +125,12 @@ object ThreadRows {
       ThreadRole.Nudge -> asked(e.nudgeAsk, e.text)
       ThreadRole.Reply ->
         when (e.respond) {
-          Respond.Context -> "added context" + e.text.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
-          Respond.Relevant -> "says it still matters" + e.text.takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()
-          null -> e.text
+          Respond.Context -> "added context" + AgentMarkdown.plain(e.text).takeIf { it.isNotEmpty() }?.let { ": $it" }.orEmpty()
+          Respond.Relevant -> "says it still matters" + AgentMarkdown.plain(e.text).takeIf { it.isNotEmpty() }?.let { ": $it" }.orEmpty()
+          null -> AgentMarkdown.plain(e.text)
         }
-      ThreadRole.Ask -> "asked: ${e.text}"
-      ThreadRole.LinkedAsk -> "asks: ${e.text}"
+      ThreadRole.Ask -> "asked: ${AgentMarkdown.title(e.text)}"
+      ThreadRole.LinkedAsk -> "asks: ${AgentMarkdown.title(e.text)}"
       // An answer is read as it was chosen, without the agent's mark on it.
       ThreadRole.Answer -> AnswerOptions.of(listOf(e.text)).first().label
       else -> e.text

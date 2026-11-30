@@ -16,6 +16,7 @@ import dev.agync.agenthub.R
 import dev.agync.agenthub.data.DevicePrefs
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
+import dev.agync.agenthub.model.AgentMarkdown
 import dev.agync.agenthub.model.AskText
 import dev.agync.agenthub.model.FeedEvent
 
@@ -125,7 +126,7 @@ class SystemAlertPoster(private val context: Context, private val prefs: () -> D
     if (!allowed()) return
     val n =
       NotificationCompat.Builder(context, Channels.FINISHED).setSmallIcon(R.drawable.ic_notification)
-        .setContentTitle("${event.who} ${event.text}").setSubText(if (hubCount() > 1) "Finished work · $hubName" else "Finished work")
+        .setContentTitle("${event.who} ${AgentMarkdown.title(event.text)}").setSubText(if (hubCount() > 1) "Finished work · $hubName" else "Finished work")
         .setContentIntent(open(hubId, "")).setSilent(true).setAutoCancel(true).build()
     nm.notify(id(hubId, event.id), n)
   }

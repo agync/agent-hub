@@ -116,9 +116,9 @@ object Readout {
     return null
   }
 
-  /** Markdown and paths, said as words. */
+  /** Markdown and paths, said as words: no asterisk, backtick or pipe is read out. */
   fun spoken(text: String): String =
-    text.replace(Regex("""(?<=\w)[/_](?=\w)"""), " ").replace(Regex("""[`*_#>]"""), "").replace(Regex("""\s+"""), " ").trim()
+    AgentMarkdown.title(text).replace(Regex("""(?<=\w)[/_](?=\w)"""), " ").replace(Regex("""[`*_#>|~]"""), "").replace(Regex("""\s+"""), " ").trim()
 
   /** The ask's sentence as a phrase of its own, ending in a stop so the voice pauses after it. */
   private fun titled(text: String): String = spoken(text).let { if (it.isEmpty() || it.last() in ".?!") it else "$it." }
@@ -155,10 +155,10 @@ object Readout {
   }
 
   /** The folded context, for "more context". */
-  fun context(ask: Ask): String = AskText.contextAfterWhy(ask)?.let(::spoken) ?: "There is no more context."
+  fun context(ask: Ask): String = AskText.contextAfterWhy(ask)?.let(AgentMarkdown::plain)?.let(::spoken) ?: "There is no more context."
 
   private fun firstSentence(prose: String?): String? =
-    prose?.trim()?.takeIf { it.isNotEmpty() && needsScreenText(it) == null }?.split(Regex("""(?<=[.!?])\s+"""))?.firstOrNull()?.let(::spoken)?.takeIf { it.isNotEmpty() }
+    prose?.trim()?.takeIf { it.isNotEmpty() && needsScreenText(it) == null }?.let(AgentMarkdown::firstSentence)?.let(::spoken)?.takeIf { it.isNotEmpty() }
 
   private fun needsScreenText(t: String): String? = needsScreen(Ask("", AskKind.Question, "", "", prose = t, askedAt = Instant.EPOCH))
 

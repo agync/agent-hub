@@ -174,6 +174,16 @@ class SeededHub(
     )
   }
 
+  /** A question whose body is markdown, as agents write them: a bold lead, a table and a closing line. Not on the default list. */
+  fun addMarkdownAsk() {
+    asks += Ask(
+      id = "MD1", kind = AskKind.Question, agent = "claude-b2be859f", sentence = "#1780 stall move, Q10/10: --to equal to the source node",
+      prose = MARKDOWN_BODY, project = "Roundhouse", tool = "rmcp", machine = "nibbler", askedAt = ago(3),
+      answers = listOf("a: refuse, point at rollout / place --device (recommended)", "b: allow a same-node card move"),
+      receipts = Receipts("claude-b2be859f", 12, null, null, null, "MD1", "claude-b2be859f"),
+    )
+  }
+
   /** The follow-ups the phone sent, as the hub got them: ask, body and key. */
   val followUpsPosted = mutableListOf<Triple<String, String, String>>()
 
@@ -664,3 +674,11 @@ class SeededHub(
     """.trimIndent()
   }
 }
+
+/** An agent's body as written: bold, inline code, a three-column table, then a closing line. */
+const val MARKDOWN_BODY: String =
+  "**What:** the operator names the node the stall is already on (e.g. to change cards).\n\n" +
+    "| Option | Behaviour | Trade-off |\n|---|---|---|\n" +
+    "| a | Refuse; point at `rh rollout` (same cards, new spec) or `rh model place --device` (other cards) | Clear; a move is always between nodes |\n" +
+    "| b | Allow a same-node card move | Both copies compete for one node's memory, so it's really a replace and usually won't fit |\n\n" +
+    "**Recommend (a).**"
