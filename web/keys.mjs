@@ -25,7 +25,7 @@ const BEHAVIOUR = {
 // item to item there and through the rows everywhere else. A toast that
 // offers a next step names its key the same way, and is pressed by it while it
 // stands and the screen has nothing of its own on that key.
-const ROW_KEYS = /^[1-9adefjkrsq]$|^E$/;
+const ROW_KEYS = /^[1-9adefjkmrsvq]$|^E$/;
 
 // The screens the selection moves through. The other screens are fields and
 // cards rather than a list, so a selection there would have nothing to mean.
@@ -51,6 +51,8 @@ const SHORTCUTS = [
   ["e", "Mark the selected idea done"],
   ["s", "Snooze the selected ask for an hour, or bring it back"],
   ["f", "Follow up on an answered item, or on the ask the toast names"],
+  ["v", "Ask the agent on an opened ask whether it is still relevant"],
+  ["m", "Ask the agent on an opened ask for more"],
   ["q", "Show or hide the quiet tier on Now"],
   ["E", "Mark everything since you looked as seen"],
   ["c", "Toggle the comments aside"],

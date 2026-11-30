@@ -293,6 +293,9 @@ export function formatEventSummary(event) {
     if (event.payload && event.payload.expired === true) {
       return `expired: ${summary.replace(/^re:\s*/i, "")}`;
     }
+    if (event.payload && event.payload.withdrawn === true) {
+      return `withdrawn: ${summary.replace(/^re:\s*/i, "")}`;
+    }
     if (/^re:\s*/i.test(summary)) return `answered ${summary.replace(/^re:\s*/i, "")}`;
     if (/^answered\s+/i.test(summary)) return `answered ${summary.replace(/^answered\s+/i, "")}`;
     return `answered ${summary}`;
@@ -507,9 +510,15 @@ function dayHead(group) {
 }
 
 // The kinds a feed row sets in under the ask whose thread they are on: an
-// answer, the reader's follow-up on it, and an idea's addendum.
-const NESTED = new Set(["answer", "follow_up", "idea"]);
+// answer, the reader's follow-up on it, the reader's nudge, and an idea's
+// addendum.
+const NESTED = new Set(["answer", "follow_up", "nudge", "idea"]);
 const nested = (item) => NESTED.has(item.kind) && item.thread_id && item.thread_id !== item.id;
+
+// An answer, a follow-up or a nudge is a reply on an ask's thread, not an entry
+// of its own: it is read under its ask, so it neither counts nor opens alone.
+const REPLY_KINDS = new Set(["answer", "follow_up", "nudge"]);
+const isThreadReply = (event) => REPLY_KINDS.has(event.kind);
 
 function dayGroups(groups, baseline, selectedId = "") {
   // One reply map for the whole loaded set, so a reply and its root are
@@ -662,13 +671,13 @@ export async function feedSection(current, stats = null, { chips = true } = {}) 
     counts = { total: 0 };
     for (const k of FEED_KINDS) counts[k.kind] = 0;
     for (const event of allEvents) {
-      if (event.kind === "answer" || event.kind === "follow_up") continue;
+      if (isThreadReply(event)) continue;
       counts.total++;
     }
     for (const event of allEvents) {
       // An answer or a follow-up is a reply on a thread: it is not an entry of
       // its own, so it neither counts nor feeds the "All" total.
-      if (event.kind === "answer" || event.kind === "follow_up") continue;
+      if (isThreadReply(event)) continue;
       if (counts[event.kind] != null) counts[event.kind]++;
     }
   }
@@ -730,6 +739,7 @@ const KIND_WORD = {
   question: "Question",
   answer: "Answer",
   follow_up: "Follow-up",
+  nudge: "Nudge",
   approval: "Approval",
   artifact: "Artifact",
   session: "Session",
@@ -788,7 +798,7 @@ function scoreDetail(event, projectId) {
 // event the stage shows is the thread's root, and the control row names that
 // one too.
 export function stageRoot(event, projectId) {
-  if (!event || (event.kind !== "answer" && event.kind !== "follow_up") || !event.thread_id) return event;
+  if (!event || !isThreadReply(event) || !event.thread_id) return event;
   const visit = feedVisit(projectId);
   const found = visit?.events?.find((candidate) => candidate.id === event.thread_id || candidate.event_id === event.thread_id);
   return found || event;
@@ -800,7 +810,7 @@ export async function eventStage(event, projectId) {
   }
   const visit = feedVisit(projectId);
   event = stageRoot(event, projectId);
-  const rootId = (event.kind === "answer" || event.kind === "follow_up") && event.thread_id ? event.thread_id : event.id || event.event_id;
+  const rootId = isThreadReply(event) && event.thread_id ? event.thread_id : event.id || event.event_id;
   // The thread is every event that names this one as its root: the answer,
   // the reader's follow-ups and the agent's replies on an ask.
   const threadReplies = visit?.events

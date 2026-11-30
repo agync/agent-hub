@@ -66,6 +66,9 @@ const MARKS = {
   // The reader's later word on an ask they answered: an arrow that turns over
   // and comes down ahead, where an answer's turns back.
   follow_up: mark("M 5 16a7 7 0 0 1 13.4-3 M 19 8v5h-5"),
+  // The reader's word to an agent on an ask that stays open: an arrow that
+  // goes on ahead.
+  nudge: mark("M 5 12h13 M 13 6l6 6-6 6"),
   approval: "!",
   artifact: mark("M 6 3h9l4 4v14H6z M 8 12h8 M 8 16h8"),
   session: mark("M 12 3a9 9 0 1 0 0 18z", true),
@@ -88,6 +91,7 @@ const NAMES = {
   question: "Question",
   answer: "Answer",
   follow_up: "Follow-up",
+  nudge: "Nudge",
   approval: "Approval",
   artifact: "Artifact",
   session: "Session",

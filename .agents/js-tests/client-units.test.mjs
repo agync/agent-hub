@@ -9,7 +9,7 @@ import { displayTitle, terms, wikiPreview } from "../../web/search.mjs";
 import { anchorQuote } from "../../web/comments.mjs";
 import { answerOptions, answerLabel, kindMark, kindName, optionsAttr, optionsFrom, questionOptions } from "../../web/dom.mjs";
 import { composer } from "../../web/composer.mjs";
-import { eventRow } from "../../web/now.mjs";
+import { askRow, eventRow } from "../../web/now.mjs";
 
 // The report a finished event carries, the one the browser invariant seeded to
 // hold the subject and message split. Both stages read it: the inbox detail
@@ -215,6 +215,15 @@ describe("a follow-up's kind", () => {
     expect(kindName("follow_up")).toBe("Follow-up");
     expect(kindMark("follow_up")).not.toBe(kindMark("signal").replace('data-kind="signal"', 'data-kind="follow_up"'));
     expect(kindMark("follow_up")).not.toBe(kindMark("answer").replace('data-kind="answer"', 'data-kind="follow_up"'));
+  });
+});
+
+describe("a nudge's kind", () => {
+  it("has its own glyph and word, not the generic ones", () => {
+    expect(kindName("nudge")).toBe("Nudge");
+    for (const other of ["signal", "answer", "follow_up"]) {
+      expect(kindMark("nudge")).not.toBe(kindMark(other).replace(`data-kind="${other}"`, 'data-kind="nudge"'));
+    }
   });
 });
 
@@ -620,5 +629,63 @@ describe("wikiPreview", () => {
     }).not.toThrow();
     expect(text.startsWith("---")).toBe(false);
     expect(text).toContain("title: Quokka plan");
+  });
+});
+
+// A nudged ask keeps its place and its height on Now, and says in words who it
+// waits on. It carries no verbs of its own: nudging is done on the opened ask.
+describe("a nudged ask on Now", () => {
+  const item = (fields) => ({
+    event_id: "01J0000000000000000000ABCD",
+    project_id: "checks",
+    kind: "question",
+    status: "action",
+    summary: "Use balance fallback?",
+    created_at: "2026-11-21T10:00:00Z",
+    actor: "claude-roundhouse",
+    author: { kind: "participant", member: "laptop", agent: "claude-roundhouse", session: { id: "s1", name: "claude-roundhouse" } },
+    payload: { options: ["Yes", "No"] },
+    ...fields,
+  });
+  const row = (fields, later) => {
+    const box = document.createElement("div");
+    box.innerHTML = askRow(item(fields), {}, later);
+    return box;
+  };
+  const today = (clock) => {
+    const date = new Date();
+    const [hours, minutes] = clock.split(":").map(Number);
+    date.setHours(hours, minutes, 0, 0);
+    return date.toISOString();
+  };
+  const nudge = { event_id: "n1", ask: "context", note: null, at: today("14:02"), delivered_at: null, reply: null };
+
+  it("shows a neutral pill and the words, and no control for the nudge", () => {
+    const box = row({ waiting_on: "agent", nudge }, true);
+    const state = box.querySelector(".now-state");
+    expect(state.textContent).toContain("Waiting on claude-roundhouse");
+    expect(state.textContent).toContain("asked for more 14:02");
+    expect(state.querySelector(".is-agent")).not.toBeNull();
+    expect(state.querySelector(".is-updated")).toBeNull();
+    expect(box.textContent).not.toMatch(/Still relevant\?|Ask for more/);
+  });
+
+  it("shows a copper Updated pill once the agent replied", () => {
+    const box = row({ waiting_on: "human", nudge: { ...nudge, reply: { respond: "context", body: "x", at: today("14:20"), event_id: "r1" } } }, false);
+    const state = box.querySelector(".now-state");
+    expect(state.textContent).toContain("Updated 14:20");
+    expect(state.textContent).toContain("claude-roundhouse added context");
+    expect(state.querySelector(".is-updated")).not.toBeNull();
+  });
+
+  it("draws nothing for an ask nobody nudged", () => {
+    expect(row({ waiting_on: "human" }, false).querySelector(".now-state")).toBeNull();
+  });
+});
+
+describe("the feed words a nudge", () => {
+  it("words a nudge and a withdrawn answer", () => {
+    expect(formatEventSummary({ kind: "nudge", summary: 'still relevant? "x"' })).toBe('still relevant? "x"');
+    expect(formatEventSummary({ kind: "answer", summary: "re: Cut it?", payload: { withdrawn: true, reason: "done" } })).toBe("withdrawn: Cut it?");
   });
 });

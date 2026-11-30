@@ -4,6 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  addedContext,
   askQueue,
   askStateWords,
   canFollowUp,
@@ -18,6 +19,7 @@ import {
   lastTold,
   needsYou,
   needsYouCount,
+  nudgeState,
   parentLine,
   queuePlace,
   readSnoozes,
@@ -630,5 +632,162 @@ describe("a linked ask's line", () => {
     expect(parentLine({ event_id: "e01", summary: "Cut 1.4 today?" })).toBe("re: Cut 1.4 today?");
     expect(parentLine({ event_id: "e01", summary: null })).toBe("re: an ask that was pruned");
     expect(parentLine(undefined)).toBe("");
+  });
+});
+
+// An open ask the reader nudged: the hub derives who it waits on from the
+// thread, and the newest nudge carries the agent's reply once there is one.
+const nudged = (fields = {}, nudge = {}) =>
+  ask("rh", "Use balance fallback?", {
+    author: { kind: "participant", member: "laptop", agent: "claude-roundhouse", session: { id: "s-rh", name: "claude-roundhouse" } },
+    waiting_on: "agent",
+    nudge: { event_id: "n1", ask: "context", note: "What does 95% mean?", at: at(2), actor: "human", delivered_at: null, reply: null, ...nudge },
+    ...fields,
+  });
+
+describe("an ask that waits on its agent", () => {
+  it("can wait: it leaves Needs you and the count until the agent replies", () => {
+    const item = nudged();
+    expect(canWait(item, { now: NOW })).toBe(true);
+    const split = needsYou({ waiting: 2, waiting_items: [item, ask("b", "Now?")] }, { now: NOW });
+    expect(split.now.map((each) => each.summary)).toEqual(["Now?"]);
+    expect(split.later).toEqual([item]);
+    expect(needsYouCount({ waiting: 2, waiting_items: [item, ask("b", "Now?")] }, { now: NOW })).toBe(1);
+  });
+
+  it("returns to Needs you once the agent has replied", () => {
+    const item = nudged({ waiting_on: "human" }, { reply: { respond: "context", body: "95% of calls", at: at(20), event_id: "r1" } });
+    expect(canWait(item, { now: NOW })).toBe(false);
+  });
+
+  it("says who it waits on, what was asked and when, in words and a neutral pill", () => {
+    expect(nudgeState(nudged(), { now: Date.parse(at(30)) })).toEqual({
+      tone: "agent",
+      pill: "Waiting on claude-roundhouse",
+      words: `asked for more ${clockTime(Date.parse(at(2)))}`,
+    });
+  });
+
+  it("names the relevance question and when the agent was given it", () => {
+    const item = nudged({}, { ask: "relevance", note: null, delivered_at: at(3) });
+    expect(nudgeState(item, { now: Date.parse(at(30)) }).words).toBe(`asked if still relevant ${clockTime(Date.parse(at(2)))} \u00b7 given ${clockTime(Date.parse(at(3)))}`);
+  });
+
+  it("is a copper Updated pill once the agent added context", () => {
+    const item = nudged({ waiting_on: "human" }, { reply: { respond: "context", body: "x", at: at(20), event_id: "r1" } });
+    expect(nudgeState(item, { now: Date.parse(at(30)) })).toEqual({
+      tone: "updated",
+      pill: `Updated ${clockTime(Date.parse(at(20)))}`,
+      words: "claude-roundhouse added context",
+    });
+  });
+
+  it("is Still relevant once the agent confirmed it", () => {
+    const item = nudged({ waiting_on: "human" }, { reply: { respond: "relevant", body: null, at: at(20), event_id: "r1" } });
+    expect(nudgeState(item, { now: Date.parse(at(30)) })).toEqual({
+      tone: "updated",
+      pill: `Still relevant ${clockTime(Date.parse(at(20)))}`,
+      words: "claude-roundhouse says it still matters",
+    });
+  });
+
+  it("says nothing for an ask nobody nudged, and for one already answered", () => {
+    expect(nudgeState(ask("a", "Plain?"))).toBeNull();
+    expect(nudgeState(nudged({ status: "resolved", waiting_on: undefined }))).toBeNull();
+  });
+});
+
+describe("a nudge in an ask's thread", () => {
+  const nudgeRows = () =>
+    threadRows(
+      family([
+        entry("e07", "nudge", { kind: "nudge", ask_id: "e01", summary: "more context wanted", body: "What does 95% mean?", payload: { ask: "context", note: "What does 95% mean?" }, author: YOU, actor: "human", delivered_at: at(8) }),
+        entry("e08", "reply", { respond: "context", body: "95% of calls", summary: "context added" }),
+        entry("e09", "nudge", { kind: "nudge", ask_id: "e01", summary: "still relevant?", payload: { ask: "relevance" }, author: YOU, actor: "human" }),
+      ]),
+      { now: Date.parse(at(30)) },
+    ).filter((row) => ["e07", "e08", "e09"].includes(row.id));
+
+  it("reads the nudge as the reader's own word and the reply as added context", () => {
+    expect(nudgeRows().map((row) => text(row.html))).toEqual([
+      "you asked for more: What does 95% mean?",
+      "release-1-4 added context: 95% of calls",
+      "you asked if it is still relevant",
+    ]);
+  });
+
+  it("marks the nudge row and gives it the delivery a follow-up has", () => {
+    const [first, reply, second] = nudgeRows();
+    expect(first.nudge).toBe(true);
+    expect(first.glyph).toBe("nudge");
+    expect(first.note).toBe("Delivered 14:08, given to the agent");
+    expect(reply.nudge).toBeFalsy();
+    expect(reply.glyph).toBe("signal");
+    expect(second.note).toBe("Sent, not yet given to the agent");
+  });
+
+  it("says the agent replied when a reply follows a nudge the hub never marked given", () => {
+    const rows = threadRows(
+      family([
+        entry("e07", "nudge", { kind: "nudge", payload: { ask: "context" }, author: YOU, actor: "human" }),
+        entry("e08", "reply", { respond: "context", body: "x" }),
+      ]),
+      { now: Date.parse(at(30)) },
+    );
+    expect(rows.find((row) => row.id === "e07").note).toBe("The agent replied");
+  });
+
+  it("reads a confirmation that carries no words", () => {
+    const rows = threadRows(family([entry("e08", "reply", { respond: "relevant", body: null, summary: "still relevant" })]), { now: Date.parse(at(30)) });
+    expect(text(rows.find((row) => row.id === "e08").html)).toBe("release-1-4 says it still matters");
+  });
+
+  it("escapes what the reader and the agent wrote", () => {
+    const rows = threadRows(
+      family([
+        entry("e07", "nudge", { kind: "nudge", body: "<img src=x>", author: YOU, actor: "human", payload: { ask: "context", note: "<img src=x>" } }),
+        entry("e08", "reply", { respond: "context", body: "<b>x</b>" }),
+      ]),
+    );
+    expect(rows.find((row) => row.id === "e07").html).not.toContain("<img");
+    expect(rows.find((row) => row.id === "e08").html).not.toContain("<b>x</b>");
+  });
+
+  it("reads a withdrawn ask as an outcome in ink, with the agent's reason", () => {
+    const rows = threadRows(
+      family([entry("e07", "answer", { ask_id: "e01", summary: "re: Cut 1.4 today?", body: null, payload: { withdrawn: true, reason: "done in #212" } })]),
+    );
+    expect(text(rows.find((row) => row.id === "e07").html)).toBe("Withdrawn by release-1-4: done in #212");
+  });
+
+  it("reads a nudge on Now's stream as the reader nudging an ask", () => {
+    const html = feedSentenceHTML({ kind: "nudge", actor: "human", author: YOU, summary: 'still relevant? "Bump the pin?"', payload: { ask: "relevance" } });
+    expect(text(html)).toBe('you nudged an ask: still relevant? "Bump the pin?"');
+  });
+
+  it("reads the same sentences on the project's feed", () => {
+    expect(text(replySentenceHTML({ kind: "nudge", actor: "human", author: YOU, summary: "x", payload: { ask: "context", note: "why 95%?" } }))).toBe("you asked for more: why 95%?");
+    expect(text(replySentenceHTML({ kind: "nudge", actor: "human", author: YOU, summary: "x", payload: { ask: "relevance" } }))).toBe("you asked if it is still relevant");
+    expect(text(replySentenceHTML({ kind: "answer", author: BOT, summary: "re: x", payload: { withdrawn: true, reason: "done" } }))).toBe("Withdrawn by release-1-4: done");
+  });
+});
+
+describe("the context an agent added", () => {
+  it("lists each added body under who added it and when, oldest first", () => {
+    const thread = family([
+      entry("e07", "reply", { respond: "context", body: "95% of calls" }),
+      entry("e08", "reply", { respond: "relevant", body: "still matters" }),
+      entry("e09", "reply", { respond: "context", body: "and the rest", ask_id: "e03" }),
+      entry("e10", "reply", { respond: "context", body: "second note" }),
+    ]);
+    expect(addedContext(thread, "e01").map((each) => [each.id, each.by, each.at, each.body])).toEqual([
+      ["e07", "release-1-4", at(7), "95% of calls"],
+      ["e10", "release-1-4", at(10), "second note"],
+    ]);
+  });
+
+  it("is empty when nothing was added", () => {
+    expect(addedContext(family(), "e01")).toEqual([]);
+    expect(addedContext(null, "e01")).toEqual([]);
   });
 });
