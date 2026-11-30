@@ -109,7 +109,8 @@ ask with `Ask.canNudge`, which needs the hub to say `waiting_on`, so a hub from 
 
 An ask the agent has not replied to (`Ask.waitingOnAgent`) leaves Needs you for Can wait, and out of runs and alerts.
 Its reply (`Ask.reply`) brings it back with a copper "Updated" and what the agent added, which a run, the sheet and the
-opened ask draw under the "Context" in place. `model/Nudges.kt` holds the types and the words. Walk mode does not offer a nudge yet.
+opened ask draw under the "Context" in place. `model/Nudges.kt` holds the types and the words; `AlertEngine` keeps what
+the shade was told by ask and reply id, so a reply is one notice. Walk mode does not offer a nudge yet.
 
 ## Updates
 

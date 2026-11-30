@@ -41,6 +41,8 @@ object AlertPlanner {
     val queued = state.outbox.filter { !it.refused }.map { it.askId }.toSet()
     return state.snapshot?.asks.orEmpty().filter { ask ->
       ask.waiting &&
+        // An ask the agent was nudged about does not need the person until it replies, and its notice goes.
+        !ask.waitingOnAgent &&
         ask.id !in queued &&
         state.snoozes[ask.id]?.isAfter(now) != true &&
         when (ask.kind) {
@@ -52,12 +54,14 @@ object AlertPlanner {
     }
   }
 
+  /** The agent's reply an ask carries, which makes the notice for it a new one: an ask is told once per reply. */
+  fun replyKey(ask: Ask): String? = ask.reply?.eventId
+
   /**
-   * [notified] is what the shade already holds. [finishedSeen] is the finished-work events
-   * already announced, or null on the first fetch, when they are taken as known and not posted.
-   * [summarized] is the count the group's summary shows now, or null when the shade holds no group.
+   * [notified] is what the shade already holds, by ask and the id of the reply it was told with (null when it had none): a
+   * reply the shade has not been told yet is a fresh notice, and the same one is never told twice.
    */
-  fun plan(notified: Set<String>, state: HubState, now: Instant, prefs: DevicePrefs, finishedSeen: Set<String>?, summarized: Int? = null): AlertPlan {
+  fun plan(notified: Map<String, String?>, state: HubState, now: Instant, prefs: DevicePrefs, finishedSeen: Set<String>?, summarized: Int? = null): AlertPlan {
     val active = active(state, now, prefs)
     val activeIds = active.map { it.id }.toSet()
     // Once grouped the asks stay grouped until none is left: moving a child out of a group and cancelling its summary
@@ -69,12 +73,20 @@ object AlertPlanner {
       if (finishedSeen == null || !prefs.alertFinished) emptyList()
       else state.snapshot?.recent.orEmpty().filter { it.kind == EventKind.Published && it.id !in finishedSeen }
     return AlertPlan(
-      post = active.filter { regroup || it.id !in notified }.sortedBy { it.askedAt },
-      cancel = notified - activeIds,
+      post = active.filter { regroup || it.id !in notified || notified[it.id] != replyKey(it) }.sortedBy { it.askedAt },
+      cancel = notified.keys - activeIds,
       finished = finished,
       groupKey = key,
       summary = key?.takeIf { summarized != active.size }?.let { AskSummary(it, active.size, active.map { a -> a.kind }.toSet()) },
       dropSummary = key == null && summarized != null,
     )
   }
+
+  /**
+   * As the map form, for asks the shade was told of with no reply. [finishedSeen] is the finished-work events already
+   * announced, or null on the first fetch, when they are taken as known and not posted. [summarized] is the count the
+   * group's summary shows now, or null when the shade holds no group.
+   */
+  fun plan(notified: Set<String>, state: HubState, now: Instant, prefs: DevicePrefs, finishedSeen: Set<String>?, summarized: Int? = null): AlertPlan =
+    plan(notified.associateWith { null }, state, now, prefs, finishedSeen, summarized)
 }
