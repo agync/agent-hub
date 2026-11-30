@@ -61,6 +61,7 @@ import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.AudioCheck
 import dev.agync.agenthub.model.AudioQuality
 import dev.agync.agenthub.model.HeardWord
+import dev.agync.agenthub.model.NudgeAsk
 import dev.agync.agenthub.model.ReadMode
 import dev.agync.agenthub.model.Readout
 import dev.agync.agenthub.model.RunView
@@ -119,6 +120,8 @@ data class WalkActions(
   val onResume: () -> Unit = {},
   val onAgain: () -> Unit = {},
   val onLater: () -> Unit = {},
+  /** Still relevant? or Ask for more context: puts the ask to its agent, held for the undo window. No note in walk mode. */
+  val onNudge: (NudgeAsk) -> Unit = {},
   val onFixWord: (Int, String) -> Unit = { _, _ -> },
   val onUndo: (String) -> Unit = {},
   val onOpenAsk: (Ask) -> Unit = {},
@@ -494,6 +497,17 @@ private fun SmallVerbs(walk: WalkState, a: WalkActions) {
   }
 }
 
+/** Still relevant? and Ask for more context, 64 dp text buttons, only on an ask that can be put to its agent. A tap goes through the undo hold. */
+@Composable
+private fun NudgeVerbs(walk: WalkState, ask: Ask, a: WalkActions) {
+  if (!ask.canNudge) return
+  val of = if (walk.confidential) "" else ": ${ask.sentence}"
+  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    HubButton("Still relevant?", { a.onNudge(NudgeAsk.Relevance) }, Modifier.weight(1f), kind = ButtonKind.Text, size = ButtonSize.Walk, contentDescription = "Ask ${ask.agent} if this still matters$of")
+    HubButton("Ask for more context", { a.onNudge(NudgeAsk.Context) }, Modifier.weight(1f), kind = ButtonKind.Text, size = ButtonSize.Walk, contentDescription = "Ask ${ask.agent} for more context$of")
+  }
+}
+
 /** D2 and D4: voice first. The captions, the answers as big rows or Approve and Decline, then Answer by voice. */
 @Composable
 private fun VoiceAsk(walk: WalkState, ask: Ask, run: RunView?, a: WalkActions, hold: () -> Unit, initialPile: Boolean) {
@@ -522,6 +536,7 @@ private fun VoiceAsk(walk: WalkState, ask: Ask, run: RunView?, a: WalkActions, h
       }
       TalkButton(a, hold)
       SmallVerbs(walk, a)
+      NudgeVerbs(walk, ask, a)
     }
   }
   if (pileOpen && pile != null) PileSheet(pile, { asks, label -> pileOpen = false; a.onPile(asks, label) }, { pileOpen = false }, big = true)
@@ -586,6 +601,7 @@ private fun ButtonsAsk(walk: WalkState, ask: Ask, run: RunView?, a: WalkActions,
     }
     UndoLine(run, walk, a.onUndo)
     Dock {
+      NudgeVerbs(walk, ask, a)
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HubButton("Later", a.onLater, size = ButtonSize.Walk, contentDescription = "Later, on this phone, for an hour")
         when {
@@ -631,9 +647,10 @@ private fun HeardScreen(walk: WalkState, transcript: Transcript, said: Said?, le
             is Said.Choose -> said.option.label to said.option.recommended
             Said.Approve -> "Approve" to false
             Said.Decline -> "Decline" to false
+            is Said.Nudge -> (if (said.ask == NudgeAsk.Context) "Ask ${ask?.agent} for more context" else "Ask ${ask?.agent} if this still matters") to false
             else -> "Nothing matched" to false
           }
-        val matched = said is Said.Choose || said == Said.Approve || said == Said.Decline
+        val matched = said is Said.Choose || said == Said.Approve || said == Said.Decline || said is Said.Nudge
         Row(
           Modifier.fillMaxWidth().background(if (rec) c.accentBg else androidx.compose.ui.graphics.Color.Transparent)
             .drawBehind { if (matched) drawRect(c.accent, size = androidx.compose.ui.geometry.Size(3.dp.toPx(), size.height)) }
@@ -669,6 +686,7 @@ private fun HeardScreen(walk: WalkState, transcript: Transcript, said: Said?, le
             is Said.Choose -> "Send: ${pick.option.label}" to pick.option.recommended
             Said.Approve -> "Send: Approve" to false
             Said.Decline -> "Send: Decline" to false
+            is Said.Nudge -> (if (pick.ask == NudgeAsk.Context) "Send: Ask for more" else "Send: Still relevant?") to false
             else -> "Send" to false
           }
         HubButton(text, a.onSend, Modifier.weight(1f), kind = ButtonKind.Primary, size = ButtonSize.Walk, glyph = if (rec) G.Star else null, enabled = pick != null, contentDescription = if (rec) "$text, recommended" else text)
@@ -734,17 +752,18 @@ private fun FixWord(w: HeardWord, onClose: () -> Unit, onReplace: (String) -> Un
 private fun EndedScreen(walk: WalkState, run: RunView?, a: WalkActions) {
   val answered = run?.done?.answered?.size ?: 0
   val decisions = run?.done?.decisions ?: answered
+  val asked = run?.done?.asked?.size ?: 0
   val back = walk.handedBack
   Column(Modifier.fillMaxSize()) {
     SmallTopBar("Walk mode ended", titleMuted = true, onBack = a.onLeave, backDescription = "Close walk mode", leadGlyph = G.Close)
     Body(Modifier.weight(1f)) {
-      Lede(
+      val said =
         when {
-          answered == 0 -> "Nothing answered. You can stop here."
-          decisions < answered -> "$answered answered in $decisions ${if (decisions == 1) "decision" else "decisions"}. You can stop here."
-          else -> "$answered answered. You can stop here."
-        },
-      )
+          answered == 0 -> "Nothing answered"
+          decisions < answered -> "$answered answered in $decisions ${if (decisions == 1) "decision" else "decisions"}"
+          else -> "$answered answered"
+        }
+      Lede("$said${if (asked > 0) ", $asked asked the agent" else ""}. You can stop here.")
       when (back.size) {
         0 -> Unit
         1 -> Para("One ask needs a screen: ${back[0].second}. It is waiting on Now.", Hub.colors.ink)

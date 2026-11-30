@@ -67,6 +67,9 @@ sealed interface WalkEffect {
 
   data class Later(val ask: Ask) : WalkEffect
 
+  /** Puts [ask] to its agent, held for the undo window like an answer. */
+  data class Nudge(val ask: Ask, val kind: NudgeAsk) : WalkEffect
+
   data class Skip(val ask: Ask) : WalkEffect
 
   /** Takes back the newest answer still held on the phone. */
@@ -111,6 +114,8 @@ data class WalkState(
   /** Whether a mic button is offered at all. */
   val canTalk: Boolean get() = voice && quality?.listens == true
 }
+
+private const val CANNOT_NUDGE = "This ask cannot be put to its agent now."
 
 /**
  * Walk mode: the focus run, read aloud. It never sends on its own: a voice answer is shown first and goes only on
@@ -297,13 +302,21 @@ class WalkMachine(
     val heard = VoiceCommands.parse(t.text, ask)
     val said = heard.said
     if (fixing && said !is Said.Choose && said !is Said.Approve && said !is Said.Decline) {
-      set(state.copy(phase = WalkPhase.Confirm(t, Heard(Said.Unknown))))
+      set(state.copy(phase = WalkPhase.Confirm(t, Heard(Said.Unknown)), picked = null))
       return emptyList()
     }
     return when (said) {
       is Said.Choose, Said.Approve, Said.Decline -> {
         set(state.copy(phase = WalkPhase.Confirm(t, heard), picked = heard, notice = null))
         say("Heard ${spokenLabel(heard)}. Say send, or tap Send.")
+      }
+      is Said.Nudge -> {
+        if (ask?.canNudge != true) {
+          set(state.copy(phase = WalkPhase.Reading(null), picked = null, notice = CANNOT_NUDGE))
+          return say(CANNOT_NUDGE)
+        }
+        set(state.copy(phase = WalkPhase.Confirm(t, heard), picked = heard, notice = null))
+        say("Heard ${nudgeHeard(said.ask, ask)}. Say send, or tap Send.")
       }
       Said.Send -> sendPicked(byVoice = true)
       Said.Undo -> { set(state.copy(phase = WalkPhase.Reading(null))); listOf(WalkEffect.Undo) }
@@ -330,7 +343,20 @@ class WalkMachine(
     return label(h)
   }
 
-  private fun sentLine(h: Heard): String = "Sent, ${spokenLabel(h)}." + if (last) " Undo is on screen." else " Say undo to take it back."
+  private fun sentLine(h: Heard): String = "Sent, ${spokenLabel(h)}." + undoLine()
+
+  private fun undoLine(): String = if (last) " Undo is on screen." else " Say undo to take it back."
+
+  /** What a nudge is heard as. In a confidential project it is the kind of nudge, never the ask's words or its agent. */
+  private fun nudgeHeard(kind: NudgeAsk, ask: Ask): String {
+    val agent = if (state.confidential) "the agent" else Readout.spoken(ask.agent)
+    return if (kind == NudgeAsk.Context) "ask $agent for more context" else "ask $agent if this still matters"
+  }
+
+  private fun nudgeSent(kind: NudgeAsk, ask: Ask): String {
+    val agent = if (state.confidential) "" else " ${Readout.spoken(ask.agent)}"
+    return (if (kind == NudgeAsk.Context) "Asked$agent for more." else "Asked$agent if it still matters.") + undoLine()
+  }
 
   private fun label(h: Heard): String =
     when (val s = h.said) {
@@ -352,6 +378,7 @@ class WalkMachine(
       set(state.copy(phase = WalkPhase.Reading(null), notice = want))
       return if (byVoice) say(want) else emptyList()
     }
+    (pick.said as? Said.Nudge)?.let { return nudged(it.ask, byVoice) }
     val wasListening = state.phase is WalkPhase.Listening
     set(state.copy(phase = WalkPhase.Reading(null), picked = null, notice = null))
     val sent = (if (wasListening) listOf(WalkEffect.CancelListening) else emptyList()) + say(sentLine(pick))
@@ -361,6 +388,18 @@ class WalkMachine(
       Said.Decline -> sent + WalkEffect.Decide(ask, false, pick.note)
       else -> emptyList()
     }
+  }
+
+  /** A nudge shown as picked, or tapped: held for the undo window, with the same spoken Undo as an answer. */
+  fun nudged(kind: NudgeAsk, byVoice: Boolean = false): List<WalkEffect> {
+    val ask = state.ask ?: return emptyList()
+    if (!ask.canNudge) {
+      set(state.copy(phase = WalkPhase.Reading(null), picked = null, notice = CANNOT_NUDGE))
+      return if (byVoice) say(CANNOT_NUDGE) else emptyList()
+    }
+    val wasListening = state.phase is WalkPhase.Listening
+    set(state.copy(phase = WalkPhase.Reading(null), picked = null, notice = null))
+    return listOf(WalkEffect.StopSpeaking) + (if (wasListening) listOf(WalkEffect.CancelListening) else emptyList()) + say(nudgeSent(kind, ask)) + WalkEffect.Nudge(ask, kind)
   }
 
   /** A tap on an answer row or on Approve or Decline sends it, as in the run. */

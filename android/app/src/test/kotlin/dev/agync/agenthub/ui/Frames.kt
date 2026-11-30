@@ -89,7 +89,7 @@ object Frames {
   val names =
     listOf(
       "pair-welcome", "pair-scan", "pair-confirm", "pair-sas", "pair-sas-slow", "pair-confirmed", "pair-refused", "pair-ran-out", "pair-notify", "pair-manual", "pair-code-failed", "pair-camera-denied", "pair-notify-denied",
-      "pair-too-old", "home", "home-top", "home-steady", "home-since", "digest", "digest-open", "digest-seen", "digest-all-seen", "digest-calm", "digest-200", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-sent", "run-undo", "run-later", "run-done", "run-pile", "run-pile-sheet", "run-pile-left", "run-pile-undo", "walk-pile", "walk-pile-sheet", "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4", "walk-v5", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
+      "pair-too-old", "home", "home-top", "home-steady", "home-since", "digest", "digest-open", "digest-seen", "digest-all-seen", "digest-calm", "digest-200", "home-steady-200", "home-held", "home-new", "home-done", "home-holding", "run-offer", "run-approval", "run-ask", "run-ask-context", "run-sent", "run-undo", "run-later", "run-done", "run-pile", "run-pile-sheet", "run-pile-left", "run-pile-undo", "walk-pile", "walk-pile-sheet", "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-nudge-heard", "walk-nudge-undo", "walk-nudge-ended", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4", "walk-v5", "quick-sheet", "quick-sheet-rec", "quick-approval", "quick-later", "home-live", "home-rec", "home-empty", "home-offline", "unreachable", "unpaired", "home-200",
       "item-question", "item-question-rec", "item-approval", "item-enrol", "item-queued", "item-refused", "item-resolved",
       "run-nudge-sheet", "run-nudge-undo", "run-nudge-done", "run-ask-updated", "quick-nudge", "home-asked", "home-waiting-agent", "item-waiting", "item-updated",
       "projects", "project-feed", "project-sessions", "session", "artifacts", "artifact-viewer", "artifact-locked",
@@ -226,6 +226,16 @@ object Frames {
           machine().apply { open(true, true); checked(headset); start(); shown(asks.getValue("9MX4TB").copy(prose = "Compare:\n\n| node | now |\n|---|---|\n| a | 1.30 |"), false); runDone() }
         }
         "walk-d6" -> machine().apply { open(false, false) }
+        "walk-nudge-heard" -> machine().apply { open(true, true); checked(headset); start(); shown(ref, false); talk(); heard(listOf("ask for more context")) }
+        "walk-nudge-undo" -> {
+          held = mapOf("DS5REF" to held(ref, DecisionKind.of(NudgeAsk.Context), null, NudgeWords.label(NudgeAsk.Context)))
+          run = run.asked("DS5REF", NudgeAsk.Context, waiting - "DS5REF")
+          machine().apply { open(true, true); checked(headset); start(); shown(approve, false); phraseStarted(1) }
+        }
+        "walk-nudge-ended" -> {
+          run = run.answered("DS5REF", "Reference", waiting).asked("7HQ2KD", NudgeAsk.Context, waiting).end()
+          machine().apply { open(true, true); checked(headset); start(); shown(asks.getValue("9MX4TB"), false); runDone() }
+        }
         "walk-v1" -> machine().apply { open(true, true); checked(headset.copy(sample = dev.agync.agenthub.model.AudioSample(-40.0, false))); start(); shown(ref, false) }
         "walk-v2" -> machine().apply { open(true, true); checked(headset.copy(mic = dev.agync.agenthub.model.MicKind.Phone, sample = dev.agync.agenthub.model.AudioSample(-29.0, false))) }
         "walk-v3" -> machine(remembered = null).apply { open(true, true); checked(phoneMic) }
@@ -438,7 +448,7 @@ object Frames {
         }
         Frame(name) { ItemScreen(itemVm(rig, "9MX4TB").ui.value, fmt, now, noItem) }
       }
-      "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4" -> walkFrame(name, rig)
+      "walk-d1", "walk-d2", "walk-d3", "walk-d4", "walk-d5", "walk-d6", "walk-nudge-heard", "walk-nudge-undo", "walk-nudge-ended", "walk-v1", "walk-v2", "walk-v3", "walk-v3b", "walk-v4" -> walkFrame(name, rig)
       "walk-v5" ->
         Frame(name) {
           dev.agync.agenthub.ui.screens.VoiceSettingsScreen(

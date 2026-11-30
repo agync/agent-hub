@@ -105,7 +105,7 @@ or `NudgeContext` in the same held map, so flush on leaving and recovery after a
 `POST /inbox/{id}/nudge` under a key made from the held record. It never enters the answers' outbox: offline it waits in
 `HubState.nudges` (kept under `nudges.<hub>`, like follow-ups), the ask reads as waiting on its agent meanwhile, and one
 the hub refuses keeps its text with the reason in plain words (`NudgeWords.refused`). The controls are drawn only for an
-ask with `Ask.canNudge`, which needs the hub to say `waiting_on`, so a hub from before nudges shows none.
+ask with `Ask.canNudge`, which needs the hub to say `waiting_on`, so a hub from before nudges shows none. Walk mode puts an ask to its agent by voice ("still relevant", "ask for more context": `Said.Nudge`, shown as Heard as and sent only on "send" or a tap) or with two 64 dp buttons, through the same `runNudge` hold; "more context" is still `Said.MoreContext`, told apart by the word "ask".
 
 An ask the agent has not replied to (`Ask.waitingOnAgent`) leaves Needs you for Can wait, and out of runs and alerts.
 Its reply (`Ask.reply`) brings it back with a copper "Updated" and what the agent added, which a run, the sheet and the

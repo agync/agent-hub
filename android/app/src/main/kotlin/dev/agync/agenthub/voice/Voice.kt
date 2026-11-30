@@ -3,6 +3,7 @@ package dev.agync.agenthub.voice
 import dev.agync.agenthub.model.AnswerOption
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AudioReport
+import dev.agync.agenthub.model.NudgeAsk
 import dev.agync.agenthub.model.SpeakerReads
 import dev.agync.agenthub.model.WalkEffect
 import dev.agync.agenthub.model.WalkMachine
@@ -84,6 +85,9 @@ interface WalkHost {
   fun decide(ask: Ask, approve: Boolean, note: String?)
 
   fun later(ask: Ask)
+
+  /** Puts [ask] to its agent without answering it. Held for the undo window like an answer, and the run moves on. */
+  fun nudge(ask: Ask, kind: NudgeAsk)
 
   fun skip(ask: Ask)
 
@@ -168,6 +172,7 @@ class WalkController(
       is WalkEffect.AnswerPile -> host.answerPile(e.asks, e.label)
       is WalkEffect.Decide -> host.decide(e.ask, e.approve, e.note)
       is WalkEffect.Later -> host.later(e.ask)
+      is WalkEffect.Nudge -> host.nudge(e.ask, e.kind)
       is WalkEffect.Skip -> host.skip(e.ask)
       WalkEffect.Undo -> host.undo()
       WalkEffect.EndRun -> host.endRun()

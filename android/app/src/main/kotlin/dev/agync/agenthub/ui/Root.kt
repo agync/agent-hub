@@ -626,6 +626,8 @@ private fun WalkRoute(
 
       override fun later(ask: Ask) = nowVm.runLater(ask, container.clock.instant().plus(HubRepository.SNOOZE))
 
+      override fun nudge(ask: Ask, kind: dev.agync.agenthub.model.NudgeAsk) = nowVm.runNudge(ask, kind, null)
+
       override fun skip(ask: Ask) = nowVm.runSkip(ask)
 
       override fun undo(): Boolean = nowVm.undoLatest()
@@ -702,6 +704,7 @@ private fun WalkRoute(
       onResume = { controller.on { resume() } },
       onAgain = { controller.on { again() } },
       onLater = { controller.on { later() } },
+      onNudge = { kind -> controller.on { nudged(kind) } },
       onFixWord = { i, w -> controller.on { fixWord(i, w) } },
       // Taken back from the end screen, the answer stays unsent and walk mode stays ended: the ask waits on Now.
       onUndo = { id -> if (nowVm.undo(id) && walk.phase == dev.agync.agenthub.model.WalkPhase.Ended) nowVm.endRun() },

@@ -22,6 +22,7 @@ import dev.agync.agenthub.data.SeededHub
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.AskStatus
+import dev.agync.agenthub.model.NudgeAsk
 import dev.agync.agenthub.model.Receipts
 import dev.agync.agenthub.model.AudioSample
 import dev.agync.agenthub.model.MicKind
@@ -171,6 +172,119 @@ class WalkFlowsTest {
     waitFor("Listening")
     compose.onNode(hasTestTag("Walk")).performTouchInput { up() }
     compose.waitUntil(5_000) { app.kit.listener!!.stops == 1 }
+  }
+
+  private fun heldNudge(app: WalkApp, id: String) = app.repo.state.value.held[id]?.decision?.kind?.nudge
+
+  @Test fun `ask for more context is heard as, shown before it goes, and held with the run's undo on send`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1))
+    startReading(app)
+    talk()
+    app.kit.listener!!.say("ask for more context")
+    waitFor("HEARD AS")
+    compose.onNodeWithText("Ask feat-invoices for more context").assertExists()
+    assertTrue("nothing is held before send", app.repo.state.value.held.isEmpty())
+    tap("Send: Ask for more")
+    waitFor("Reading 2 of 3")
+    waitFor("Say undo.")
+    assertEquals(NudgeAsk.Context, heldNudge(app, "7HQ2KD"))
+    assertTrue(app.kit.said.toString(), "Asked feat-invoices for more. Say undo to take it back." in app.kit.said)
+    assertTrue("nothing is sent to the hub while it is held", app.hub.nudgesPosted.isEmpty())
+  }
+
+  @Test fun `is this still relevant is heard as, and a spoken send holds it`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1))
+    startReading(app)
+    talk()
+    app.kit.listener!!.say("is this still relevant")
+    waitFor("Ask feat-invoices if this still matters")
+    assertTrue(app.repo.state.value.held.isEmpty())
+    tap("Send: Still relevant?")
+    waitFor("Reading 2 of 3")
+    assertEquals(NudgeAsk.Relevance, heldNudge(app, "7HQ2KD"))
+  }
+
+  @Test fun `more context still reads the context and holds nothing`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1))
+    startReading(app)
+    val before = app.kit.said.size
+    talk()
+    app.kit.listener!!.say("more context")
+    compose.waitUntil(5_000) { app.kit.said.size > before }
+    assertTrue(app.repo.state.value.held.isEmpty())
+    compose.onNodeWithText("Reading 1 of 3").assertExists()
+    compose.onNodeWithText("HEARD AS").assertDoesNotExist()
+  }
+
+  @Test fun `Say undo takes a nudge back and the ask is read again`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1))
+    startReading(app)
+    tap("Still relevant?")
+    waitFor("Reading 2 of 3")
+    assertEquals(NudgeAsk.Relevance, heldNudge(app, "7HQ2KD"))
+    talk()
+    app.kit.listener!!.say("undo")
+    waitFor("Reading 1 of 3")
+    assertTrue(app.repo.state.value.held.isEmpty())
+    assertTrue(app.hub.nudgesPosted.isEmpty())
+  }
+
+  @Test fun `the two buttons put the ask to its agent, with the undo, and name the ask`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1))
+    startReading(app)
+    compose.onNodeWithContentDescription("Ask feat-invoices if this still matters: Run the migration on staging").assertExists()
+    compose.onNodeWithContentDescription("Ask feat-invoices for more context: Run the migration on staging").performClick()
+    waitFor("Reading 2 of 3")
+    assertEquals(NudgeAsk.Context, heldNudge(app, "7HQ2KD"))
+    assertTrue(app.kit.said.toString(), "Asked feat-invoices for more. Say undo to take it back." in app.kit.said)
+  }
+
+  @Test fun `the buttons are drawn only for an ask that can be put to its agent`() {
+    val report = dev.agync.agenthub.model.AudioReport(MicKind.Bluetooth, true, AudioSample(-52.0, false), true)
+    val ask = Ask("Q9", AskKind.Question, "docs-sweep", "Which section?", askedAt = Fixtures.now, answers = listOf("Guides", "Reference"))
+    fun walk(a: Ask) = dev.agync.agenthub.model.WalkMachine(dev.agync.agenthub.model.SpeakerReads.Titles, zone = java.time.ZoneOffset.UTC, now = { Fixtures.now }).apply { open(true, true); checked(report); start(); shown(a, false) }.state
+    val shown = androidx.compose.runtime.mutableStateOf(walk(ask.copy(waitingOn = dev.agync.agenthub.model.WaitingOn.Human)))
+    compose.setContent { PhoneFrame(false) { dev.agync.agenthub.ui.screens.WalkScreen(shown.value, null, 1, 0f, dev.agync.agenthub.ui.screens.WalkActions()) } }
+    compose.onNodeWithText("Still relevant?").assertExists()
+    compose.onNodeWithText("Ask for more context").assertExists()
+    shown.value = walk(ask.copy(waitingOn = dev.agync.agenthub.model.WaitingOn.Agent))
+    compose.waitForIdle()
+    compose.onNodeWithText("Still relevant?").assertDoesNotExist()
+    compose.onNodeWithText("Ask for more context").assertDoesNotExist()
+  }
+
+  @Test fun `the end screen counts what was answered and what was put to the agent`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1))
+    startReading(app)
+    compose.onNodeWithContentDescription("Approve feat-invoices: Run the migration on staging").performClick()
+    waitFor("Reading 2 of 3")
+    tap("Still relevant?")
+    waitFor("Reading 3 of 3")
+    compose.onNodeWithContentDescription("End walk mode").performClick()
+    waitFor("Walk mode ended")
+    waitFor("1 answered, 1 asked the agent. You can stop here.")
+  }
+
+  @Test fun `with only nudges the end screen says nothing answered and how many were asked`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1))
+    startReading(app)
+    tap("Ask for more context")
+    waitFor("Reading 2 of 3")
+    compose.onNodeWithContentDescription("End walk mode").performClick()
+    waitFor("Nothing answered, 1 asked the agent. You can stop here.")
+  }
+
+  @Test fun `in a confidential project a nudge is said by its kind, never the ask's words`() {
+    val app = WalkApp(hold = Duration.ofMinutes(1), confidential = setOf("billing-svc"))
+    startReading(app)
+    talk()
+    app.kit.listener!!.say("ask for more")
+    waitFor("HEARD AS")
+    tap("Send: Ask for more")
+    waitFor("Reading 2 of 3")
+    assertEquals(NudgeAsk.Context, heldNudge(app, "7HQ2KD"))
+    assertTrue(app.kit.said.toString(), "Asked for more. Say undo to take it back." in app.kit.said)
+    assertTrue(app.kit.said.toString(), app.kit.said.none { "migration" in it || "staging" in it || "feat-invoices" in it })
   }
 
   @Test fun `Undo on the end screen takes the answer back and walk mode stays ended`() {

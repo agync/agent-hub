@@ -288,4 +288,87 @@ class WalkMachineTest {
     assertTrue(m.state.typing)
     assertFalse(m.state.voice)
   }
+
+  private val askable = branch.copy(waitingOn = WaitingOn.Human)
+
+  @Test fun `still relevant is shown as heard and goes only on send, then through the undo with a spoken Say undo`() {
+    val m = walking(askable)
+    m.talk()
+    val e = m.heard(listOf("is this still relevant"))
+    assertEquals(listOf(WalkEffect.Speak(listOf("Heard ask claude if this still matters. Say send, or tap Send."), flush = true)), e)
+    val phase = m.state.phase as WalkPhase.Confirm
+    assertEquals(Said.Nudge(NudgeAsk.Relevance), phase.heard.said)
+    assertEquals(phase.heard, m.state.picked)
+    m.talk()
+    val sent = m.heard(listOf("send"))
+    assertEquals(WalkEffect.Nudge(askable, NudgeAsk.Relevance), sent.last())
+    assertTrue(sent.toString(), WalkEffect.Speak(listOf("Asked claude if it still matters. Say undo to take it back."), flush = true) in sent)
+    assertNull(m.state.picked)
+  }
+
+  @Test fun `ask for more context is shown as heard, takes no note, and is held only on send`() {
+    val m = walking(askable)
+    m.talk()
+    assertEquals(listOf(WalkEffect.Speak(listOf("Heard ask claude for more context. Say send, or tap Send."), flush = true)), m.heard(listOf("ask for more context please")))
+    assertTrue(m.state.picked != null && m.state.picked!!.note == null)
+    val sent = m.sendPicked()
+    assertEquals(WalkEffect.Nudge(askable, NudgeAsk.Context), sent.last())
+  }
+
+  @Test fun `more context still reads the context aloud and sends nothing`() {
+    val m = walking(askable.copy(prose = "The release job is paused. It needs a branch to build from."))
+    m.talk()
+    val e = m.heard(listOf("more context"))
+    assertEquals(WalkEffect.Speak(listOf("It needs a branch to build from."), flush = true), e.last())
+    assertTrue(e.none { it is WalkEffect.Nudge })
+    assertNull(m.state.picked)
+  }
+
+  @Test fun `a tap on a nudge button holds it at once, without a Heard as`() {
+    val m = walking(askable)
+    val e = m.nudged(NudgeAsk.Context)
+    assertEquals(WalkEffect.Nudge(askable, NudgeAsk.Context), e.last())
+    assertEquals(WalkPhase.Reading(null), m.state.phase)
+  }
+
+  @Test fun `on the run's last ask a nudge says the Undo is on screen`() {
+    val m = machine().apply { open(true, true); checked(good); start(); shown(askable, confidential = false, last = true) }
+    val e = m.nudged(NudgeAsk.Relevance)
+    assertTrue(e.toString(), WalkEffect.Speak(listOf("Asked claude if it still matters. Undo is on screen."), flush = true) in e)
+  }
+
+  @Test fun `an ask that cannot be nudged says so and nothing goes`() {
+    for (ask in listOf(branch, askable.copy(waitingOn = WaitingOn.Agent), askable.copy(status = AskStatus.Answered))) {
+      val m = walking(ask)
+      m.talk()
+      val e = m.heard(listOf("ask for more context"))
+      assertTrue(e.toString(), e.none { it is WalkEffect.Nudge })
+      assertNull(m.state.picked)
+      assertEquals("This ask cannot be put to its agent now.", m.state.notice)
+      assertTrue(m.nudged(NudgeAsk.Context).none { it is WalkEffect.Nudge })
+    }
+  }
+
+  @Test fun `a confidential project's nudge is said by its kind, never the ask's words or its agent`() {
+    val m = machine().apply { open(true, true); checked(good); start(); shown(askable, confidential = true) }
+    m.talk()
+    val heard = m.heard(listOf("ask for more context")).filterIsInstance<WalkEffect.Speak>().single().phrases.single()
+    assertEquals("Heard ask the agent for more context. Say send, or tap Send.", heard)
+    val sent = m.sendPicked().filterIsInstance<WalkEffect.Speak>().single().phrases.single()
+    assertEquals("Asked for more. Say undo to take it back.", sent)
+    val relevance = machine().apply { open(true, true); checked(good); start(); shown(askable, confidential = true) }.nudged(NudgeAsk.Relevance).filterIsInstance<WalkEffect.Speak>().single().phrases.single()
+    assertEquals("Asked if it still matters. Say undo to take it back.", relevance)
+    for (said in listOf(heard, sent, relevance)) assertTrue(said, "claude" !in said && "branch" !in said && "1.22" !in said)
+  }
+
+  @Test fun `a fixed word never turns into a nudge`() {
+    val m = walking(askable)
+    m.talk()
+    m.heard(listOf("main"))
+    val e = m.fixWord(0, "ask for more context")
+    assertTrue(e.none { it is WalkEffect.Nudge })
+    assertEquals(Said.Unknown, (m.state.phase as WalkPhase.Confirm).heard.said)
+    assertNull("what the screen no longer shows is not what send sends", m.state.picked)
+    assertTrue(m.sendPicked().none { it is WalkEffect.Nudge })
+  }
 }

@@ -6,6 +6,15 @@ software release notes and the repository changelog.
 
 ## 2026-11-30
 
+### Walk mode can nudge an open ask
+
+* **Update**: [Inbox and questions](/guides/human/inbox-and-questions.md) says
+  that walk mode takes "still relevant" and "ask for more context" as spoken
+  commands, and two buttons for the same, to put an ask to its agent. A spoken
+  nudge is shown under "Heard as" and goes only on "send" or a tap, then waits
+  the 5 second undo; "more context" still reads the context aloud. The end
+  screen counts what was asked of the agent.
+
 ### An agent answers a nudge with `ask_respond`
 
 * **Update**: [MCP tools](/reference/mcp-tools.md) lists `ask_respond` and a
