@@ -69,3 +69,5 @@ consequences, and is not edited after the fact except to mark it superseded.
   connect through Tendril
 * [0042](0042-follow-ups-steer-an-answered-ask.md) - Follow-ups steer an
   answered ask
+* [0043](0043-nudges-ask-an-agent-without-answering.md) - Nudges ask an agent
+  without answering

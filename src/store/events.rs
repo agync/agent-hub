@@ -23,6 +23,7 @@ pub const KINDS: &[&str] = &[
     "comment",
     "page",
     "follow_up",
+    "nudge",
 ];
 
 /// The kinds written for agents and left out of the human's feed. A comment
@@ -461,16 +462,18 @@ async fn append_in_tx_capped(
         }
     }
 
-    // A question roots its own thread, whichever tool wrote it. An answer or a
-    // follow-up must name the question or the approval it replies to, and an
-    // approval may sit inside a thread. Anything else names a root, so a thread
-    // is read by one id and never forks under one of its own replies.
-    let names_its_ask = event.kind == "answer" || event.kind == "follow_up";
+    // A question roots its own thread, whichever tool wrote it. An answer, a
+    // follow-up or a nudge must name the question or the approval it replies
+    // to, and an approval may sit inside a thread. Anything else names a root,
+    // so a thread is read by one id and never forks under one of its own
+    // replies.
+    let names_its_ask =
+        event.kind == "answer" || event.kind == "follow_up" || event.kind == "nudge";
     if names_its_ask && event.thread_id.is_none() {
-        let what = if event.kind == "answer" {
-            "an answer"
-        } else {
-            "a follow-up"
+        let what = match event.kind.as_str() {
+            "answer" => "an answer",
+            "follow_up" => "a follow-up",
+            _ => "a nudge",
         };
         return Err(Error::InvalidArgument(format!(
             "{what} must name the question it replies to"

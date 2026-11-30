@@ -58,9 +58,9 @@ The event id is a time-ordered ULID, which makes feed paging and addressable
 lookups cheap. Indexes support paging a project feed newest first and
 ordering the inbox by action and time. The `events` table carries a JSON
 payload, so structured detail rides along without a second schema. The event
-kind is a closed set of the thirteen design families (`signal`, `finished`,
+kind is a closed set of the fourteen design families (`signal`, `finished`,
 `question`, `answer`, `approval`, `artifact`, `session`, `idea`, `anchor`,
-`score`, `comment`, `page`, `follow_up`) plus `system`;
+`score`, `comment`, `page`, `follow_up`, `nudge`) plus `system`;
 sub-actions such as an artifact publish or update ride in the payload.
 An `anchor` payload carries `phase`, `summary`, `next_steps` and the optional
 `source_ids` it rests on, with the server-set actor as its owner. A `score`
@@ -77,6 +77,14 @@ A question or an approval may name the earlier ask it follows from in
 `parent_id` always names the first ask of the family, so the family of an ask,
 the ask, its linked asks and every event on their threads, is read by indexed
 lookups alone.
+A `nudge` sits on the thread of an open question or approval: the human asking
+the agent whether it still matters, or for more context. Its payload carries
+`ask` and an optional `note`. It has no inbox row and resolves nothing. Who an
+open ask waits on is derived from the thread and stored nowhere: the agent
+while the newest nudge has no reply after it, the human otherwise. A reply is a
+`signal` whose payload carries `respond`, and a withdraw is an `answer` whose
+payload carries `withdrawn`, so a store written before nudges reads as having
+none and needs no migration.
 An agent's reply on an ask is an ordinary `signal` on the ask's thread.
 
 An event also names the session it was written during, indexed, so a session

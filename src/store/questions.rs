@@ -601,6 +601,351 @@ pub async fn follow_up(
     Ok(id)
 }
 
+/// Nudge an open ask: the human asks the agent whether the ask still matters
+/// (`relevance`) or for more context (`context`), and the ask stays open. The
+/// nudge is appended to the ask's own thread and returns its event id.
+///
+/// A nudge is not an answer. It never enters the inbox and resolves nothing;
+/// the human may still answer the ask at any time. While no reply follows it
+/// the ask waits on the agent, derived from the thread and stored nowhere. The
+/// note is trimmed, a blank one is no note, and one over
+/// [`crate::limits::DECISION_NOTE_CHARS_MAX`] characters is refused.
+///
+/// The ask must be open, so a resolved ask is a conflict. An enrolment approval
+/// is refused, since there is no agent to read it. An ask asked in a session
+/// that has since been pruned is refused too, because nothing would read it,
+/// and so is one past its deadline, which has closed whether or not the sweep
+/// has recorded it. One nudge is open per ask: a second while the first has no
+/// reply is a conflict. The project's event ceiling applies.
+pub async fn nudge(
+    db: &Database,
+    events_per_project: i64,
+    actor: &crate::author::Writer,
+    ask_id: &str,
+    kind: &str,
+    note: Option<&str>,
+    idempotency_key: Option<&str>,
+) -> Result<String> {
+    if kind != "relevance" && kind != "context" {
+        return Err(Error::InvalidArgument(format!(
+            "ask must be relevance or context, got '{kind}'"
+        )));
+    }
+    let note = note.map(str::trim).filter(|note| !note.is_empty());
+    if let Some(note) = note {
+        crate::limits::check_nudge_note(note)?;
+    }
+
+    let tx = super::begin_write(db).await?;
+    let ask = events::get_in_tx(&tx, ask_id)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("ask {ask_id} not found")))?;
+    if ask.kind != "question" && ask.kind != "approval" {
+        return Err(Error::InvalidArgument(format!(
+            "event {ask_id} is a {} and cannot be nudged",
+            ask.kind
+        )));
+    }
+
+    if let Some(key) = idempotency_key
+        && let Some(entry) = crate::store::idempotency::lookup_entry(
+            &tx,
+            &ask.project_id,
+            crate::store::idempotency::OP_NUDGE,
+            key,
+        )
+        .await?
+        && let Some(event_id) = entry.event_id
+    {
+        if entry.target_id.as_deref() != Some(ask_id) {
+            return Err(Error::InvalidArgument(
+                "idempotency key was used for a different ask".to_string(),
+            ));
+        }
+        return Ok(event_id);
+    }
+
+    if is_enrolment(&ask) {
+        return Err(Error::InvalidArgument(format!(
+            "approval {ask_id} is an enrolment and has no agent to nudge"
+        )));
+    }
+    match inbox::status_in_tx(&tx, ask_id).await?.as_deref() {
+        Some("resolved") => {
+            return Err(Error::Conflict(format!(
+                "{} {ask_id} is already resolved; nothing waits on a nudge",
+                ask.kind
+            )));
+        }
+        Some(_) => {}
+        None => {
+            return Err(Error::NotFound(format!(
+                "{} {ask_id} is not tracked in the inbox",
+                ask.kind
+            )));
+        }
+    }
+    if inbox::due_in_tx(&tx, ask_id, time::OffsetDateTime::now_utc())
+        .await?
+        .is_some()
+    {
+        return Err(Error::Conflict(format!(
+            "{} {ask_id} reached its deadline and is closing",
+            ask.kind
+        )));
+    }
+    if let Some(session_id) = ask_session_in_tx(&tx, ask_id).await?
+        && !session_kept_in_tx(&tx, &session_id).await?
+    {
+        return Err(Error::Conflict(format!(
+            "the session {ask_id} was asked in was pruned; nothing would read this"
+        )));
+    }
+    if inbox::open_nudge_in_tx(&tx, ask_id).await?.is_some() {
+        return Err(Error::Conflict(format!(
+            "{} {ask_id} already has a nudge with no reply yet",
+            ask.kind
+        )));
+    }
+
+    let quoted = quoted_ask(&ask.summary);
+    let mut summary = match kind {
+        "relevance" => format!("still relevant? \"{quoted}\""),
+        _ => format!("more context wanted on \"{quoted}\""),
+    };
+    if kind == "context"
+        && let Some(note) = note
+    {
+        summary.push_str(": ");
+        summary.push_str(note);
+    }
+    let summary: String = summary
+        .chars()
+        .take(crate::limits::EVENT_SUMMARY_CHARS_MAX)
+        .collect();
+    let mut payload = serde_json::json!({ "ask": kind });
+    if let Some(note) = note {
+        payload["note"] = serde_json::Value::String(note.to_string());
+    }
+    let id = events::append_in_tx(
+        &tx,
+        events_per_project,
+        actor,
+        None,
+        NewEvent {
+            project_id: ask.project_id.clone(),
+            kind: "nudge".to_string(),
+            summary,
+            payload: Some(payload),
+            needs_action: false,
+            thread_id: Some(ask_id.to_string()),
+            session_id: None,
+        },
+    )
+    .await?;
+
+    if let Some(key) = idempotency_key {
+        crate::store::idempotency::record_nudge(
+            &tx,
+            &ask.project_id,
+            key,
+            &id,
+            ask_id,
+            &crate::store::now_rfc3339(),
+        )
+        .await?;
+    }
+    tx.commit().await.map_err(crate::store::engine)?;
+    Ok(id)
+}
+
+/// What an agent's reply to an ask left behind.
+#[derive(Debug, Clone)]
+pub struct Responded {
+    /// The event the reply appended to the ask's thread.
+    pub event_id: String,
+    /// True when the reply resolved the ask, which only a withdraw does.
+    pub resolved: bool,
+}
+
+/// An agent's reply on an open ask, with or without a nudge to answer:
+/// `context` adds to what the human reads, `relevant` says the ask still
+/// matters, and `withdraw` takes the ask back.
+///
+/// `context` and `withdraw` need a body, which is trimmed; `relevant` takes an
+/// optional one. A reply is a `signal` on the ask's thread whose payload names
+/// the `respond`, the `body` and the nudge it answers, if one was open, and it
+/// puts the ask back on the human. An agent run limit applies to it as to any
+/// agent message on an ask family, and the human's nudge ends a run. A withdraw
+/// is an `answer` by the agent with `withdrawn` set and the `reason`, so it
+/// resolves the ask the way a deadline does, without an answer's words.
+///
+/// A resolved ask is a conflict, which tells an agent whose ask the human
+/// answered meanwhile that the answer exists. An enrolment approval is refused.
+pub async fn respond(
+    db: &Database,
+    events_per_project: i64,
+    actor: &crate::author::Writer,
+    ask_id: &str,
+    response: &str,
+    body: Option<&str>,
+    idempotency_key: Option<&str>,
+) -> Result<Responded> {
+    if !matches!(response, "context" | "relevant" | "withdraw") {
+        return Err(Error::InvalidArgument(format!(
+            "response must be context, relevant or withdraw, got '{response}'"
+        )));
+    }
+    let body = body.map(str::trim).filter(|body| !body.is_empty());
+    if body.is_none() && response != "relevant" {
+        return Err(Error::InvalidArgument(format!(
+            "a {response} reply needs a body"
+        )));
+    }
+    if let Some(body) = body {
+        crate::limits::check_ask_reply(body)?;
+    }
+
+    let tx = super::begin_write(db).await?;
+    let ask = events::get_in_tx(&tx, ask_id)
+        .await?
+        .ok_or_else(|| Error::NotFound(format!("ask {ask_id} not found")))?;
+    if ask.kind != "question" && ask.kind != "approval" {
+        return Err(Error::InvalidArgument(format!(
+            "event {ask_id} is a {} and cannot be replied to",
+            ask.kind
+        )));
+    }
+
+    if let Some(key) = idempotency_key
+        && let Some(entry) = crate::store::idempotency::lookup_entry(
+            &tx,
+            &ask.project_id,
+            crate::store::idempotency::OP_RESPOND,
+            key,
+        )
+        .await?
+        && let Some(event_id) = entry.event_id
+    {
+        if entry.target_id.as_deref() != Some(ask_id) {
+            return Err(Error::InvalidArgument(
+                "idempotency key was used for a different ask".to_string(),
+            ));
+        }
+        let resolved = events::get_in_tx(&tx, &event_id)
+            .await?
+            .is_some_and(|event| event.kind == "answer");
+        return Ok(Responded { event_id, resolved });
+    }
+
+    if is_enrolment(&ask) {
+        return Err(Error::InvalidArgument(format!(
+            "approval {ask_id} is an enrolment and takes no reply"
+        )));
+    }
+    match inbox::status_in_tx(&tx, ask_id).await?.as_deref() {
+        Some("resolved") => {
+            return Err(Error::Conflict(format!(
+                "{} {ask_id} was already answered or closed",
+                ask.kind
+            )));
+        }
+        Some(_) => {}
+        None => {
+            return Err(Error::NotFound(format!(
+                "{} {ask_id} is not tracked in the inbox",
+                ask.kind
+            )));
+        }
+    }
+    if inbox::due_in_tx(&tx, ask_id, time::OffsetDateTime::now_utc())
+        .await?
+        .is_some()
+    {
+        return Err(Error::Conflict(format!(
+            "{} {ask_id} reached its deadline and is closing",
+            ask.kind
+        )));
+    }
+
+    let quoted = quoted_ask(&ask.summary);
+    let (kind, summary, payload, needs_resolve) = match response {
+        "withdraw" => (
+            "answer",
+            format!("re: {}", ask.summary),
+            serde_json::json!({ "withdrawn": true, "reason": body }),
+            true,
+        ),
+        _ => {
+            let nudge_id = inbox::open_nudge_in_tx(&tx, ask_id).await?;
+            let mut line = if response == "context" {
+                format!("context added on \"{quoted}\"")
+            } else {
+                format!("still relevant: \"{quoted}\"")
+            };
+            if let Some(body) = body {
+                line.push_str(": ");
+                line.push_str(body);
+            }
+            (
+                "signal",
+                line,
+                serde_json::json!({ "respond": response, "body": body, "nudge_id": nudge_id }),
+                false,
+            )
+        }
+    };
+    let summary: String = summary
+        .chars()
+        .take(crate::limits::EVENT_SUMMARY_CHARS_MAX)
+        .collect();
+    let id = events::append_in_tx(
+        &tx,
+        events_per_project,
+        actor,
+        None,
+        NewEvent {
+            project_id: ask.project_id.clone(),
+            kind: kind.to_string(),
+            summary,
+            payload: Some(payload),
+            needs_action: false,
+            thread_id: Some(ask_id.to_string()),
+            session_id: None,
+        },
+    )
+    .await?;
+
+    if let Some(key) = idempotency_key {
+        crate::store::idempotency::record_respond(
+            &tx,
+            &ask.project_id,
+            key,
+            &id,
+            ask_id,
+            &crate::store::now_rfc3339(),
+        )
+        .await?;
+    }
+    if needs_resolve {
+        inbox::set_status_in_tx(&tx, ask_id, "resolved").await?;
+    }
+    tx.commit().await.map_err(crate::store::engine)?;
+    Ok(Responded {
+        event_id: id,
+        resolved: needs_resolve,
+    })
+}
+
+/// Whether an approval is a machine's self-enrolment request.
+fn is_enrolment(ask: &events::Event) -> bool {
+    ask.payload
+        .as_ref()
+        .and_then(|payload| payload.get("action"))
+        .and_then(serde_json::Value::as_str)
+        == Some("enrol_request")
+}
+
 /// The most characters of an ask a follow-up line quotes. A line is often cut
 /// at 120 characters, so the quote is kept short enough for the human's words
 /// that follow it to survive the cut.

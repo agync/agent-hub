@@ -427,7 +427,7 @@ from a proxy, and a number that cannot be measured is absent rather than zero.
 
 | Route | Carries |
 |---|---|
-| `GET /api/v1/home` | `unread`, `waiting`, `waiting_items` (the newest hundred of the items that wait, newest first, each shaped as an inbox entry with its `project_display_name`; `waiting` stays the size of the whole queue), `node` (`host`, `mode`, the same datum Storage carries), `sessions_live` (live top-level sessions) and `subagents_live` (live subagents, counted apart), `last_event_at`, `recent` (the newest fifty events across every project), `unseen` (per project, the feed events above its cursor), each `recent` event and each `unseen` row with its `project_display_name` beside `project_id`, `storage` (`used_bytes`, `capacity_bytes`, `free_bytes`) and `prunable` (`sessions`, `bytes`), so Now makes one request |
+| `GET /api/v1/home` | `unread`, `waiting`, `waiting_items` (the newest hundred of the items that wait, newest first, each shaped as an inbox entry with its `project_display_name`, `waiting_on` and `nudge`; `waiting` stays the size of the whole queue), `node` (`host`, `mode`, the same datum Storage carries), `sessions_live` (live top-level sessions) and `subagents_live` (live subagents, counted apart), `last_event_at`, `recent` (the newest fifty events across every project), `unseen` (per project, the feed events above its cursor), each `recent` event and each `unseen` row with its `project_display_name` beside `project_id`, `storage` (`used_bytes`, `capacity_bytes`, `free_bytes`) and `prunable` (`sessions`, `bytes`), so Now makes one request |
 | `GET /api/v1/projects` and `GET /api/v1/projects/:id` | each project with its `id`, `display_name`, `owner_member`, `created_at` and `unseen_events`; the list also carries `sessions_live` and `subagents_live`, the live top-level sessions and live subagents of each project |
 | `GET /api/v1/projects/:id/feed` | `events`, `next_since`, `next_before`, and `last_seen`, the newest event the human has seen, so a client draws the unread dot on an event whose id is above it. The `comment` and `page` kinds are written for agents and are not on the human feed: a `kinds` filter naming either is refused with `invalid_argument` |
 | `POST /api/v1/projects/:id/feed/seen` | `project_id`, the resulting `last_seen`, and `advanced`, false when the cursor did not move, as it does not for a `comment` or `page` event |
@@ -445,9 +445,10 @@ from a proxy, and a number that cannot be measured is absent rather than zero.
 | `GET /api/v1/sessions/:id/brain?path=` | `entries[]` with `path`, `type` (`key`, `file` or `dir`) and `size_bytes`, one directory level per request, with `path` echoed and `truncated` when the level held more |
 | `GET /api/v1/sessions/:id/brain/entry?path=` | one entry's `path`, `type` (`key` or `file`), `size_bytes`, `content` as text, and `written_at` (null when unrecorded). Refuses directory paths with 409 and non-UTF-8 bytes with 422 |
 | `GET /api/v1/search` | `count`, the hits on this page before grouping, `truncated` when the limit cut the result, `took_ms` around the store call, `backend` (the recall backend that served the page), and `groups[]` each with its own `count`; every hit carries its `project_display_name` beside `project_id`, and by family: `event_kind` and `actor` on a feed hit, `version` and `size_bytes` (the current version's) on an artifact hit, `session_name` and `session_status` on a session brain hit. They are read after the ranked fetch, one query per family on the page, and never change the order. The human's search leaves out `comment` and `page` feed events before it ranks and counts. `mode=semantic` asks for semantic recall; when no embedding model is configured the hub falls back to the lexical index and reports `fts-fallback` |
-| `GET /api/v1/inbox` | `items[]`, each with `event_id`, `project_id` and its `project_display_name` (null for an id no project row carries), `kind`, `actor`, `summary`, `payload`, `status`, `created_at` and `updated_at`; `session_id`, the session the item was posted in, when one was in scope; a decided approval also carries `decision` (`decision`, `approved` or `declined`; `note`, null when none was left; `actor`; `event_id`, the answer that records it; `decided_at`); a resolved question carries `answer` (`body`, what was written in reply; `actor`; `event_id`, the answer that records it; `answered_at`); a linked ask carries `parent` (`event_id`, the first ask of its family; `summary`, null when that ask is no longer held) |
+| `GET /api/v1/inbox` | `items[]`, each with `event_id`, `project_id` and its `project_display_name` (null for an id no project row carries), `kind`, `actor`, `summary`, `payload`, `status`, `created_at` and `updated_at`; `session_id`, the session the item was posted in, when one was in scope; a decided approval also carries `decision` (`decision`, `approved` or `declined`; `note`, null when none was left; `actor`; `event_id`, the answer that records it; `decided_at`); a resolved question carries `answer` (`body`, what was written in reply; `actor`; `event_id`, the answer that records it; `answered_at`; `withdrawn` and `reason` instead of a `body` when the asking agent took the ask back, which an approval it withdrew carries too, with no `decision`); an open ask carries `waiting_on`, `agent` while its newest nudge has no reply and `human` otherwise, and an ask the human nudged carries `nudge` (`event_id`, `ask`, `note`, `at`, `actor`, `delivered_at`, and `reply`, null or `respond`, `body`, `at` and `event_id`). A row written before nudges has no `nudge` and waits on the human. A linked ask carries `parent` (`event_id`, the first ask of its family; `summary`, null when that ask is no longer held) |
 | `GET /api/v1/inbox/:id` | one entry shaped as in the listing, however long ago it was resolved, so an old answered ask can still be opened; an event with no inbox entry, a follow-up among them, is a `404` |
 | `POST /api/v1/inbox/:id/follow-up` | takes `body` and an optional `idempotency_key`; answers with `event_id`, the `follow_up` event appended to the ask's thread. See [Follow-ups](#follow-ups) |
+| `POST /api/v1/inbox/:id/nudge` | takes `ask` (`relevance` or `context`), an optional `note` and an optional `idempotency_key`; answers `201` with `event_id`, the `nudge` event appended to the open ask's thread. See [Nudges](#nudges) |
 | `GET /api/v1/inbox/:id/thread` | the family of an ask: `event_id`, the first ask, `project_id`, and `entries[]` in event id order. See [An ask's thread](#an-asks-thread) |
 | `POST /api/v1/approvals/:id/decision` | takes `decision` (`approve` or `decline`), an optional `note` and an optional `idempotency_key`; answers with `event_id`, the answer appended to the approval's thread, whose payload holds `body`, `decision` and, when one was left, `note` |
 | `POST /api/v1/inbox/:id/read` and `.../unread` | `event_id`, the `status` the entry carries now, and `changed`, false when the entry was already there or carries no read state |
@@ -516,6 +517,41 @@ one is a `400`, and one over 2000 characters is a `413`. The project's event
 ceiling applies. A retry with the same `idempotency_key` returns the first
 follow-up, and the key bound to another ask is a `400`.
 
+### Nudges
+
+On an open question or approval the human can nudge the agent without
+answering: `ask` is `relevance` ("is this still relevant?") or `context` ("tell
+me more"), and the optional `note` is a few words of the human's own. It is a
+`nudge` event on the ask's thread whose payload holds `ask` and, when one was
+left, `note`. It never enters the inbox and resolves nothing: the ask stays
+open and can be answered at any time, nudged or not. The route answers `201`
+with the `event_id`.
+
+Nothing is stored beside the event. An open ask waits on the agent while its
+newest nudge has no reply after it, and the inbox entry says so with
+`waiting_on` and `nudge`; it waits on the human again once the agent replies.
+An agent replies with a `signal` on the ask's thread whose payload holds
+`respond` (`context` or `relevant`), an optional `body` and the `nudge_id` it
+answers. The reply is a `reply` entry of the thread that carries `respond`.
+An agent may also withdraw the ask, as an `answer` whose payload holds
+`withdrawn` and a `reason`; it resolves the ask and the entry's `answer` says
+`withdrawn`. A reply and a withdraw are the agent's own writes and are not on
+the REST surface.
+
+The answers are `201` on success and:
+
+| Status | When |
+|---|---|
+| `400` | `ask` is blank or neither word, `note` is over 2000 characters, the event is not a question or an approval, or the approval is an enrolment |
+| `401` | no valid token |
+| `404` | the id names nothing, or the ask is not tracked in the inbox |
+| `409` | the ask is resolved, an earlier nudge has no reply yet, the session it was asked in was pruned, or its deadline has passed |
+
+An ended session is fine: the nudge waits on the thread. The note is
+trimmed and a blank one is no note. The project's event ceiling applies. A retry
+with the same `idempotency_key` returns the first nudge, and the key bound to
+another ask is a `400`. A phone may call the route.
+
 ### An ask's thread
 
 An agent may reply on an ask's thread with a `signal` that names the ask as
@@ -525,11 +561,11 @@ the first ask, so a family is one level deep. `GET /api/v1/inbox/:id/thread`
 takes the first ask or any of its linked asks and returns the whole family:
 the first ask, its linked asks, and every event on their threads, oldest
 first. Each entry carries `event_id`, `kind`, `role` (`ask`, `linked_ask`,
-`answer`, `decision`, `follow_up` or `reply`), `ask_id` (the ask the entry
+`answer`, `decision`, `follow_up`, `nudge` or `reply`), `ask_id` (the ask the entry
 belongs to: its own id for an ask, otherwise the ask whose thread it sits on),
 `summary`, `payload`, `actor`, `author`, `origin` and `created_at`. An ask
 carries its inbox `status`, a linked ask its `parent_id`, an answer, a decision
-or a follow-up its `body`, a decision its `decision`, and a follow-up handed to
+or a follow-up its `body`, a nudge its `note` as `body`, an agent's reply to a nudge its `respond`, a decision its `decision`, and a follow-up handed to
 an agent its `delivered_at`. An event that is not a question or an approval is
 a `404`.
 

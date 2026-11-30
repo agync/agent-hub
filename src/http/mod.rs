@@ -168,6 +168,7 @@ fn routes() -> Vec<(&'static str, MethodRouter<AppState>)> {
         ("/api/v1/inbox/{event_id}", get(inbox::item)),
         ("/api/v1/inbox/{event_id}/read", post(inbox::read)),
         ("/api/v1/inbox/{event_id}/follow-up", post(inbox::follow_up)),
+        ("/api/v1/inbox/{event_id}/nudge", post(inbox::nudge)),
         ("/api/v1/inbox/{event_id}/thread", get(inbox::thread)),
         ("/api/v1/inbox/{event_id}/unread", post(inbox::unread)),
         ("/api/v1/stream", get(stream::stream)),

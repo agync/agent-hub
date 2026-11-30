@@ -408,6 +408,30 @@ pub fn check_follow_up(body: &str) -> Result<()> {
     Ok(())
 }
 
+/// Reject a nudge note over [`DECISION_NOTE_CHARS_MAX`] characters. A note is
+/// a few words for the agent, so it is held to the length of a decision note.
+/// It is a malformed request rather than an oversized payload, so it reads as
+/// an invalid argument.
+pub fn check_nudge_note(note: &str) -> Result<()> {
+    if note.chars().count() > DECISION_NOTE_CHARS_MAX {
+        return Err(Error::InvalidArgument(format!(
+            "nudge note exceeds {DECISION_NOTE_CHARS_MAX} characters limit={DECISION_NOTE_CHARS_MAX}"
+        )));
+    }
+    Ok(())
+}
+
+/// Reject an agent's reply to a nudge over [`DECISION_NOTE_CHARS_MAX`]
+/// characters.
+pub fn check_ask_reply(body: &str) -> Result<()> {
+    if body.chars().count() > DECISION_NOTE_CHARS_MAX {
+        return Err(Error::PayloadTooLarge(format!(
+            "reply exceeds {DECISION_NOTE_CHARS_MAX} characters limit={DECISION_NOTE_CHARS_MAX}"
+        )));
+    }
+    Ok(())
+}
+
 /// The suggested answers of a question, trimmed, or the reason they are
 /// refused.
 ///
