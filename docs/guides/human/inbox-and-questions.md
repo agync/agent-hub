@@ -73,9 +73,10 @@ field, "What do you need to know?". Neither answers the ask, and it stays open.
 Like an answer, a nudge waits 5 seconds with an **Undo**, and a run moves on to
 the next ask. The ask then waits under **Can wait** as "Waiting on" the agent,
 with when it was asked and when the agent was given it. When the agent replies,
-it is back in **Needs you** as "Updated", with what the agent added under
-the ask's **Context**, labelled with who added it and when. If the agent
-withdraws the ask instead, the ask closes with its reason.
+it is back in **Needs you** as "Updated", with what the agent added in
+the ask, under its context, labelled with who added it and when, and a notice reaches
+you as it does for a new ask. If the agent withdraws the ask instead, the ask
+closes with its reason and nothing alerts you.
 
 On a wide screen the margin beside the item holds its receipts (the event, the
 session it was asked in with its event count, the artifact, commit or brain

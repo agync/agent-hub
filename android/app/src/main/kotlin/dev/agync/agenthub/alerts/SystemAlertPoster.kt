@@ -74,7 +74,7 @@ class SystemAlertPoster(private val context: Context, private val prefs: () -> D
         .setSmallIcon(R.drawable.ic_notification).setColor(accent)
         .setContentTitle(AskText.notificationTitle(ask)).setContentText(AskText.notificationBody(ask))
         .setStyle(NotificationCompat.BigTextStyle().bigText(AskText.notificationBody(ask)))
-        .setSubText(subText).setWhen(ask.askedAt.toEpochMilli()).setShowWhen(true)
+        .setSubText(subText).setWhen((ask.reply?.at ?: ask.askedAt).toEpochMilli()).setShowWhen(true)
         .setContentIntent(open(hubId, ask.id)).setAutoCancel(false).setOnlyAlertOnce(true)
         .setCategory(NotificationCompat.CATEGORY_MESSAGE)
         .setVisibility(if (p.hideOnLockScreen) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC)

@@ -39,7 +39,8 @@ class AlertEngine(
   private val clock: Clock = Clock.systemDefaultZone(),
   private val foreground: StateFlow<Boolean> = ForegroundTracker.app.state,
 ) {
-  private val notified = mutableSetOf<String>()
+  /** What the shade holds, by ask and the id of the reply it was told with. */
+  private val notified = mutableMapOf<String, String?>()
   private val finishedPosted = mutableSetOf<String>()
   private var finishedSeen: MutableSet<String>? = null
   private var summarized: Int? = null
@@ -69,8 +70,10 @@ class AlertEngine(
       notified.remove(id)
     }
     for (ask in plan.post) {
+      // A new reply is a fresh notice: the old one goes first, so the post alerts, and every other re-post stays silent.
+      if (ask.id in notified && notified[ask.id] != AlertPlanner.replyKey(ask) && AlertPlanner.replyKey(ask) != null) poster.cancel(repo.hub.id, ask.id)
       poster.post(repo.hub.id, repo.hub.name, ask, plan.groupKey)
-      notified.add(ask.id)
+      notified[ask.id] = AlertPlanner.replyKey(ask)
     }
     // A summary the system refused is not remembered, so the next apply posts it.
     plan.summary?.let { if (poster.summary(repo.hub.id, repo.hub.name, it)) summarized = it.count }
@@ -105,7 +108,7 @@ class AlertEngine(
   /** Takes this hub's alerts out of the shade, as when the hub is forgotten, and forgets that they were posted. */
   @Synchronized
   fun clearShade() {
-    for (id in notified + finishedPosted) poster.cancel(repo.hub.id, id)
+    for (id in notified.keys + finishedPosted) poster.cancel(repo.hub.id, id)
     finishedPosted.clear()
     poster.cancelSummary(repo.hub.id)
     reset()

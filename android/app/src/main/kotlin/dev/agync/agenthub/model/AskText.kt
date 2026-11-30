@@ -25,18 +25,26 @@ object AskText {
     }
 
   /** The notification title. Names the agent, because the shade shows the user's own device. */
-  fun notificationTitle(ask: Ask): String =
-    when (ask.kind) {
+  fun notificationTitle(ask: Ask): String {
+    // An agent's reply to a nudge reads as a fresh ask, led by what it did, since the ask is the one the person left.
+    ask.reply?.let { return (if (it.respond == Respond.Context) "Updated: " else "Still relevant: ") + ask.sentence }
+    return when (ask.kind) {
       AskKind.Approval -> "${ask.agent} wants a decision"
       AskKind.Question -> "${ask.agent} asks"
       AskKind.Joining -> "${ask.agent} wants to join"
       AskKind.Idea -> "An idea of yours waits"
     }
+  }
 
   /** The notification that stands for a hub's asks when there are many. */
   fun summaryTitle(count: Int): String = if (count == 1) "One ask waits on you" else "${word(count)} asks wait on you"
 
-  fun notificationBody(ask: Ask): String =
+  fun notificationBody(ask: Ask): String {
+    ask.reply?.let { r -> return if (r.respond == Respond.Context) "${ask.agent}: ${r.body ?: "added context."}" else "${ask.agent} says it still matters." + r.body?.let { " $it" }.orEmpty() }
+    return notificationBodyOf(ask)
+  }
+
+  private fun notificationBodyOf(ask: Ask): String =
     when (ask.kind) {
       AskKind.Approval -> buildString {
         append(ask.sentence)
