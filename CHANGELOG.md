@@ -4,6 +4,13 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.27.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.26.0...agent-hub-v1.27.0) (2026-11-30)
+
+
+### Bug Fixes
+
+* **android:** draw agent text as markdown ([4e9d7ed](https://github.com/agync/agent-hub/commit/4e9d7ed7c7a69f6cbfb68e1a18dc3282ec9a1929))
+
 ## [1.26.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.25.0...agent-hub-v1.26.0) (2026-11-30)
 
 
