@@ -82,6 +82,35 @@ test.describe("an opened item", () => {
     }
   });
 
+  test("a mouse reads the quick answers as one list of full-width rows", async ({ hub, page }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop", "the coarse pointer's list is checked under forms");
+    const long = "Refuse; point at rollout for the same cards or place for others";
+    const id = await oneOffQuestion(hub, hub.projectId, "item answer list", { options: [`${long} (recommended)`, "Allow it"] });
+    expect(id, "the answer list question was not posted").toBeTruthy();
+    try {
+      await page.goto(item(hub, id));
+      await expect(title(page, "item answer list")).toBeVisible();
+      const group = page.getByRole("group", { name: "Quick answers" });
+      const box = await group.boundingBox();
+      const rows = group.locator("button.composer-option:visible");
+      await expect(rows).toHaveCount(2);
+      let top = -1;
+      for (const row of await rows.all()) {
+        const r = await row.boundingBox();
+        expect(Math.abs(r.width - (box.width - 2)), "a row is not as wide as the list").toBeLessThanOrEqual(1);
+        expect(r.y, "the rows are not stacked").toBeGreaterThan(top);
+        top = r.y;
+      }
+      await expect(rows.first()).toHaveClass(/is-pick/);
+      expect(await rows.first().evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(
+        await rows.nth(1).evaluate((el) => getComputedStyle(el).backgroundColor),
+      );
+      await expect(page.getByRole("textbox", { name: /./ }).last()).toHaveAttribute("placeholder", "Your answer");
+    } finally {
+      await api(hub, "POST", `/api/v1/questions/${id}/answer`, { body: "listed" }).catch(() => {});
+    }
+  });
+
   test("a phone reads the item as a sheet with one thumb bar", async ({ hub, page }, testInfo) => {
     test.skip(testInfo.project.name !== "phone", "the sheet is a phone's");
     const summary = "item sheet approval";

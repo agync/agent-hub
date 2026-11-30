@@ -786,17 +786,17 @@ structure, not to line length.
     carries words only, because the answer and comment routes take a body and
     nothing else, so it has no attachment control.
 - **Quick answers.** When a question suggests answers, the composer carries
-  them above its field as a group named "Quick answers": one secondary button
-  per option, at the pointer's button size, its label the option's own words in
-  sentence case as the agent wrote them, wrapping onto a second line rather
-  than past the pane's edge. A press sends that text as the answer, through the
+  them above its field as a group named "Quick answers": one bordered list with
+  a full-width row per option, its label the option's own words in sentence
+  case as the agent wrote them, wrapping inside the row rather than past the
+  pane's edge. A press sends that text as the answer, through the
   composer's own send, so it is refused, reported and kept the same way a typed
   reply is. There is no confirmation: a typed reply has none, and an answer is
   not a decision with a blast radius the way an approval is. While an answer
   is on its way the options, the field and the send control are all disabled,
   which is the one-answer guarantee; a refusal is said in the composer and the
-  options come back. The composer's placeholder, "Or type a reply", reads
-  under them as the free-text path.
+  options come back. The composer's placeholder, "Your answer", the
+  phone's words, reads under them as the free-text path.
   On an opened item each quick answer names its number key, 1 to 9, on the
   button, hidden from assistive technology so the button is named by the
   answer alone; a row's composer on the feed stage names none. Now's Reply opens
@@ -808,11 +808,12 @@ structure, not to line length.
   the agent wrote it, suffix included, since the agent compares the answer with
   the options it posted. Only the first option that carries the suffix is the
   pick, and the pick is listed first, so it is answer 1, with the other options
-  after it in the agent's order. Under a coarse pointer the quick answers are one bordered list of
-  full-width rows at the 44px target: the number at the left, the words, the
-  mark at the right, the pick tinted in `--action-bg` and first,
-  the others in the order the agent gave, and a last row, "Reply in my own words", that moves the
-  focus to the field. A fine pointer keeps the buttons and draws no such row.
+  after it in the agent's order. Each row holds the number at the left, the
+  words, and the mark at the right, the pick tinted in `--action-bg` and first,
+  the others in the order the agent gave, as on the phone. Under a coarse
+  pointer each row is the 44px target and a last row, "Reply in my own words",
+  moves the focus to the field; a fine pointer has the field in view right
+  under the list and draws no such row.
 - **Copy control.** A control whose whole job is to put a string on the
   clipboard is a `--ctl`, 32px, icon button with a `--tap` hit area under a
   coarse pointer, sitting on the row that owns the string. Never a text
@@ -966,10 +967,10 @@ Projects register, Members and access, Connect, and the knowledge base.
     and nothing floats over the code.
   - **The answer block.** Under a darker rule: an approval's Approve (`a`),
     Decline (`d`) and Snooze 1h (`s`); an idea's Resolve (`e`), Clear and
-    Snooze 1h; a question's composer with its quick answers numbered (under a
-    coarse pointer, the one list of rows described under Quick answers, the
-    pick tinted and first as answer 1, the others in the order given), and
-    Snooze 1h in a row under it. Then one line names what opens
+    Snooze 1h; a question's composer with its quick answers numbered (the
+    one list of rows described under Quick answers, the pick tinted and first
+    as answer 1, the others in the order given), and Snooze 1h in a row under
+    it. Then one line names what opens
     once this is answered: "After you answer, the next item opens: Keep the old
     CSV export?", or "you go back to Now" when nothing else waits. Answering,
     deciding, resolving, clearing and snoozing all open that item, replacing

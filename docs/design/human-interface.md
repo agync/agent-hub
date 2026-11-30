@@ -322,8 +322,8 @@ body as markdown, then the answer block and the thread.
 
 The answer block holds the verbs with their keys (Approve `a`, Decline `d`,
 Snooze 1h `s` for an approval; a question's quick answers numbered 1, 2 and so
-on above its composer, with the agent's pick first as 1; on a phone one list
-of rows with the pick tinted) and one line naming the item that opens once this
+on above its composer as one list of rows, the agent's pick first as 1 and
+tinted) and one line naming the item that opens once this
 one is answered. Answering, deciding or snoozing opens it, so a reader works
 through what needs them without going back to Now. A code block in the body
 carries the copy glyph on a row of its own above it. The thread lists the ask's
