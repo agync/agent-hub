@@ -131,4 +131,43 @@ class VoiceTest {
   @Test fun `spoken text drops markdown and reads a path as words`() {
     assertEquals("release 1.21 with backports", Readout.spoken("`release/1.21` with **backports**"))
   }
+
+  @Test fun `still relevant and ask for more context are their own commands`() {
+    fun said(text: String, ask: Ask? = branch) = VoiceCommands.parse(text, ask).said
+    for (t in listOf("still relevant", "is this still relevant", "is it still relevant", "Is this still relevant?", "is this still relevant please")) {
+      assertEquals(t, Said.Nudge(NudgeAsk.Relevance), said(t))
+    }
+    for (t in listOf("ask for more context", "ask for context", "ask for more", "ask the agent for more context", "Ask for more context.", "please ask for more")) {
+      assertEquals(t, Said.Nudge(NudgeAsk.Context), said(t))
+    }
+    assertEquals(Said.Nudge(NudgeAsk.Relevance), said("is this still relevant", approval))
+    assertEquals(Said.Nudge(NudgeAsk.Context), said("ask for more context", null))
+  }
+
+  @Test fun `more context still reads the context, and is never taken for ask for more context`() {
+    fun said(text: String) = VoiceCommands.parse(text, branch).said
+    assertEquals(Said.MoreContext, said("more context"))
+    assertEquals(Said.MoreContext, said("more"))
+    assertEquals(Said.MoreContext, said("give me more context"))
+    assertEquals(Said.Nudge(NudgeAsk.Context), said("ask for more context"))
+    assertEquals("asking is what makes it a nudge", Said.Nudge(NudgeAsk.Context), said("ask more context"))
+  }
+
+  @Test fun `the recogniser's asked, asks and asking still make it a nudge`() {
+    for (t in listOf("asked for more context", "asking for more", "asks for context")) assertEquals(t, Said.Nudge(NudgeAsk.Context), VoiceCommands.parse(t, branch).said)
+  }
+
+  @Test fun `a negated or cancelled nudge never nudges`() {
+    fun said(text: String) = VoiceCommands.parse(text, branch).said
+    for (t in listOf("don't ask for more context", "do not ask for more", "never ask for context", "cancel ask for more context", "undo ask for more context", "stop, is this still relevant")) {
+      assertTrue(t, said(t) !is Said.Nudge)
+    }
+    assertEquals(Said.Unknown, said("don't ask for more context"))
+    assertEquals(Said.Undo, said("undo ask for more context"))
+  }
+
+  @Test fun `a nudge word never sends, and send never nudges`() {
+    assertTrue(VoiceCommands.parse("is this still relevant send", branch).said is Said.Nudge)
+    assertEquals(Said.Send, VoiceCommands.parse("send", branch).said)
+  }
 }

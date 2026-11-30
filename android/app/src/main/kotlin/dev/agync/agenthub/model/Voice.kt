@@ -251,7 +251,11 @@ sealed interface Said {
 
   data object Again : Said
 
+  /** Reads the folded context aloud. "Ask for more context" is [Nudge], not this. */
   data object MoreContext : Said
+
+  /** Puts the ask to its agent instead of answering it. Shown under "Heard as" and sent only on "send" or a tap. */
+  data class Nudge(val ask: NudgeAsk) : Said
 
   data object Pause : Said
 
@@ -297,14 +301,28 @@ object VoiceCommands {
         joined == "cancel" || joined == "try again" || (short && "cancel" in w) -> Said.Cancel
         joined == "stop" || joined.startsWith("stop walk") || (short && "stop" in w && "send" !in w) -> Said.Stop
         plain == listOf("send") && !negated -> Said.Send
+        !negated && nudge(w) != null -> Said.Nudge(nudge(w)!!)
         joined == "later" || (short && "later" in w) -> Said.Later
         joined == "next" || joined == "skip" || (short && ("next" in w || "skip" in w)) -> Said.Next
-        joined.contains("more context") || joined == "more" -> Said.MoreContext
+        (joined.contains("more context") && w.none { it in setOf("ask", "asks", "asked", "asking") }) || joined == "more" -> Said.MoreContext
         joined.contains("read again") || joined == "again" || joined == "repeat" || (short && ("again" in w || "repeat" in w)) -> Said.Again
         joined == "pause" || (short && "pause" in w) -> Said.Pause
         else -> Said.Unknown
       },
     )
+  }
+
+  /**
+   * "still relevant" asks if it still matters; "ask for more" or "ask for context" asks for more. The word "ask" is what
+   * tells "ask for more context" from "more context", which reads the context aloud.
+   */
+  private fun nudge(w: List<String>): NudgeAsk? {
+    val joined = w.joinToString(" ")
+    return when {
+      "still relevant" in joined || "still matter" in joined -> NudgeAsk.Relevance
+      w.any { it in setOf("ask", "asks", "asked", "asking") } && ("for more" in joined || "for context" in joined || "more context" in joined) -> NudgeAsk.Context
+      else -> null
+    }
   }
 
   /** The answer the words pick, with what follows the answer word as a note, or null when they pick none. */

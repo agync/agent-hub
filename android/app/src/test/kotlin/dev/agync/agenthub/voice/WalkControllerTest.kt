@@ -4,7 +4,9 @@ import dev.agync.agenthub.model.AnswerOption
 import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
+import dev.agync.agenthub.model.NudgeAsk
 import dev.agync.agenthub.model.SpeakerReads
+import dev.agync.agenthub.model.WaitingOn
 import dev.agync.agenthub.model.WalkMachine
 import dev.agync.agenthub.model.WalkPhase
 import java.time.Instant
@@ -35,6 +37,8 @@ class WalkControllerTest {
     override fun decide(ask: Ask, approve: Boolean, note: String?) { calls += "decide $approve" }
 
     override fun later(ask: Ask) { calls += "later" }
+
+    override fun nudge(ask: Ask, kind: NudgeAsk) { calls += "nudge ${kind.wire}" }
 
     override fun skip(ask: Ask) { calls += "skip" }
 
@@ -78,6 +82,31 @@ class WalkControllerTest {
     kit.listener!!.say("send")
     assertEquals("answer main", host.calls.last())
     assertTrue(kit.said.toString(), "Sent, main. Say undo to take it back." in kit.said)
+  }
+
+  @Test fun `a nudge by voice is shown first, reaches the run only after send, and is spoken with Say undo`() {
+    val (c, kit, host) = rig()
+    c.on { open(true, kit.allowed) }
+    c.on { start() }
+    c.on { shown(ask.copy(waitingOn = WaitingOn.Human), false) }
+    c.on { talk() }
+    kit.listener!!.say("ask for more context")
+    assertFalse(host.calls.toString(), host.calls.any { it.startsWith("nudge") })
+    assertTrue(kit.said.toString(), "Heard ask claude for more context. Say send, or tap Send." in kit.said)
+    c.on { talk() }
+    kit.listener!!.say("send")
+    assertEquals("nudge context", host.calls.last())
+    assertTrue(kit.said.toString(), "Asked claude for more. Say undo to take it back." in kit.said)
+    assertFalse(host.calls.any { it.startsWith("answer") })
+  }
+
+  @Test fun `a tap on Still relevant reaches the run at once`() {
+    val (c, kit, host) = rig()
+    c.on { open(true, kit.allowed) }
+    c.on { start() }
+    c.on { shown(ask.copy(waitingOn = WaitingOn.Human), false) }
+    c.on { nudged(NudgeAsk.Relevance) }
+    assertEquals("nudge relevance", host.calls.last())
   }
 
   @Test fun `a tap on a pile reaches the run once, and the confirmation is spoken`() {

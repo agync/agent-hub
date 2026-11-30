@@ -226,7 +226,12 @@ is read with its options numbered, the agent's pick first, and the words show on
 read. Hold **Answer by voice** and say "one", "two", "the recommended one", "approve" or "decline":
 what was heard is shown under "Heard as", and nothing goes until you say "send" or tap **Send**.
 Then the answer waits 5 seconds, as any other, and "undo" takes it back. "Later", "next", "read
-again", "more context", "pause" and "stop" do what they say. Speech is recognised and spoken by the
+again", "more context", "pause" and "stop" do what they say. To put an ask to its agent
+instead of answering it, say "still relevant" or "ask for more context", or tap **Still relevant?**
+or **Ask for more context**; a spoken one is shown under "Heard as" and goes only on "send" or a
+tap, then waits 5 seconds with "undo" as an answer does, and there is no note in walk mode. "More
+context" is different: it reads the ask's context aloud. The end screen counts what was answered
+and what was asked of the agent. Speech is recognised and spoken by the
 phone itself, never by a cloud service; only your answer goes to the hub. With no headphones the
 first walk asks what to read on the speaker (titles only, everything, or nothing but captions) and
 remembers it; **Change** in the audio check and **Settings**, **Voice** change it. A confidential
