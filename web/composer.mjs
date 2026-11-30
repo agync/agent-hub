@@ -41,7 +41,7 @@ const TOUCH = () => Boolean(globalThis.matchMedia?.("(pointer: coarse)").matches
 export function composer({
   label,
   options = [],
-  placeholder = options.length ? "Or type a reply" : "Write a reply",
+  placeholder = options.length ? "Your answer" : "Write a reply",
   action = "Send",
   empty = "Write a reply to send it.",
   numbered = false,

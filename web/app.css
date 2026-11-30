@@ -1561,35 +1561,32 @@ button.composer-send:not([disabled]):not([aria-disabled="true"]):hover {
   }
   .composer-send { width: var(--tap); height: var(--tap); min-height: var(--tap); margin-bottom: 0; }
 }
-/* The answers the asker suggested, above the field. Each is an ordinary
-   secondary button at the pointer's button size, wrapping onto lines of its
-   own rather than running past a phone's edge, and its words are the whole
-   answer. */
-.composer-options { display: flex; flex-wrap: wrap; gap: var(--s-2); margin: 0 0 var(--s-2); }
-.composer-option {
-  padding: var(--s-2) var(--s-4);
+/* The answers the asker suggested, above the field: one bordered list of
+   full-width rows, the number, the words, and the pick's mark at the right,
+   with the pick's row tinted. Long answers wrap inside their row rather than
+   breaking a line of buttons unevenly. Under a coarse pointer each row is the
+   touch size and the last row is the way to answer in words; a fine pointer
+   has the field in view right under the list and no such row. */
+.composer-options {
+  display: flex; flex-direction: column; margin: 0 0 var(--s-2);
+  border: 1px solid var(--line-strong); border-radius: var(--r-1);
+}
+.item .composer-option, .composer-option {
+  display: flex; align-items: center; justify-content: flex-start; gap: var(--s-3);
+  width: 100%; padding: var(--s-2) var(--s-3);
+  border: 0; border-top: 1px solid var(--line); border-radius: 0;
   white-space: normal; overflow-wrap: anywhere; text-align: left; line-height: 1.3;
 }
-/* Under a coarse pointer the answers are one bordered list of full-width rows
-   at the touch size: the number, the words, and the pick's mark at the right,
-   tinted. The last row is the way to answer in words. A fine pointer keeps the
-   buttons and has no such row. */
-.composer-options .composer-option.composer-own { display: none; }
-.composer-option-label { min-width: 0; }
+.composer-option:first-child { border-top: 0; }
+.composer-options .composer-option kbd { order: -1; height: auto; opacity: 1; width: 20px; min-width: 20px; justify-content: center; border: 0; background: transparent; color: var(--ink-3); font-family: var(--font-mono); font-size: var(--t-12); }
+.composer-option .composer-option-label { flex: 1; min-width: 0; }
 .composer-option .opt-mark { margin-left: var(--s-2); }
+.composer-option.is-pick { background: var(--action-bg); }
+.composer-options button.composer-option.is-pick:not([disabled]):hover { background: var(--action-bg); }
+.composer-option:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); outline: none; }
+.composer-options .composer-option.composer-own { display: none; }
 @media (pointer: coarse) {
-  .composer-options { flex-direction: column; flex-wrap: nowrap; gap: 0; border: 1px solid var(--line-strong); border-radius: var(--r-1); }
-  .item .composer-option, .composer-option {
-    display: flex; align-items: center; justify-content: flex-start; gap: var(--s-3);
-    width: 100%; min-height: var(--tap); padding: var(--s-2) var(--s-3);
-    border: 0; border-top: 1px solid var(--line); border-radius: 0;
-  }
-  .composer-option:first-child { border-top: 0; }
-  .composer-option kbd { order: -1; width: 20px; min-width: 20px; justify-content: center; border: 0; background: transparent; color: var(--ink-3); font-family: var(--font-mono); font-size: var(--t-12); }
-  .composer-option .composer-option-label { flex: 1; }
-  .composer-option.is-pick { background: var(--action-bg); }
-  .composer-options button.composer-option.is-pick:not([disabled]):hover { background: var(--action-bg); }
-  .composer-option:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); outline: none; }
+  .item .composer-option, .composer-option { min-height: var(--tap); }
   .composer-options .composer-option.composer-own { display: flex; color: var(--ink-2); }
 }
 .composer-error { margin: var(--s-1) 0 0; color: var(--ink); font-size: var(--t-13); }
