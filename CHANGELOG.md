@@ -4,6 +4,13 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.28.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.27.0...agent-hub-v1.28.0) (2026-12-01)
+
+
+### Features
+
+* **web:** list a question's quick answers as rows on every pointer ([719564e](https://github.com/agync/agent-hub/commit/719564ea8f3593cd8a8ab53af4b7844ff42c4a1e))
+
 ## [1.27.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.26.0...agent-hub-v1.27.0) (2026-11-30)
 
 
