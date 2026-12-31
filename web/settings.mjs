@@ -223,7 +223,7 @@ export async function settingsScreen(gen) {
     // screen. The reserved 40px control row carries the data path once with
     // the copy glyph on the row that owns the string; no footer repeats it.
     const desktopForm = `
-    <form class="settings" data-action="prefs" onsubmit="event.preventDefault();">
+    <form class="settings" data-action="prefs">
       <style>
         .settings .settings-btn-row {
           width: 100%;
@@ -371,7 +371,7 @@ export async function settingsScreen(gen) {
   }
 
   const form = `
-    <form class="settings" data-action="prefs" onsubmit="event.preventDefault();">
+    <form class="settings" data-action="prefs">
       <div class="settings-flat-group">
         <div class="settings-group-title">This browser</div>
         <div class="settings-flat-row row">
@@ -472,6 +472,10 @@ function setupDesktopSettingsEvents() {
   });
   const root = document.querySelector(".settings");
   if (!root) return;
+  root.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
 
   root.addEventListener("click", async (event) => {
     // Theme segment click
@@ -560,6 +564,10 @@ function setupDesktopSettingsEvents() {
 function setupSettingsEvents() {
   const root = document.querySelector(".settings");
   if (!root) return;
+  root.addEventListener("submit", (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  });
 
   root.addEventListener("click", async (event) => {
     // Theme segment click
