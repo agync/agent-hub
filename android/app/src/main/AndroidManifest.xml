@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-  xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
   <uses-permission android:name="android.permission.INTERNET" />
   <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -12,9 +11,6 @@
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
   <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
-  <!-- The held session is ours, with the specialUse type. Tendril's own dataSync service and
-       permission are for hosts and are not used here. -->
-  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" tools:node="remove" />
 
   <uses-feature android:name="android.hardware.camera" android:required="false" />
   <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -40,8 +36,7 @@
     android:enableOnBackInvokedCallback="true"
     android:networkSecurityConfig="@xml/network_security_config"
     android:supportsRtl="true"
-    android:theme="@style/Theme.AgentHub"
-    tools:replace="android:allowBackup,android:fullBackupContent,android:dataExtractionRules">
+    android:theme="@style/Theme.AgentHub">
 
     <activity
       android:name=".MainActivity"

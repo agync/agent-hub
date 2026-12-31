@@ -6,6 +6,7 @@ import dev.agync.agenthub.pairing.PairOffer
 import dev.agync.agenthub.pairing.Pairing
 import dev.agync.agenthub.pairing.PairingException
 import dev.tendril.TendrilEndpoint
+import dev.tendril.TendrilPairingException
 import dev.tendril.TendrilRefusedException
 import java.net.URLDecoder
 import java.time.Clock
@@ -335,25 +336,32 @@ class TendrilPairing(
 
   /**
    * Whether a failed Wire v2 try says the hub does not serve Wire v2, and so a Wire v1 try is worth
-   * making. Tendril 0.3.0 gives a pairing failure no type and no code: every one is an
-   * IllegalStateException whose text starts "tendril ffi error (-6)", and only a refusal has a
-   * class of its own. So this is a closed list of the transport failures a hub that does not serve
-   * Wire v2 produces (nothing listening, the stream closed on the first bytes, the handshake never
-   * answered), and anything else, a refusal, a wrong or spent code, a protocol error or a message
-   * not on the list, is not a reason to try again: the hub spoke, or it is not known that it did not.
+   * making. Tendril 0.6+ throws [TendrilPairingException] with a stable `code` for coded pairing
+   * failures; transport failures carry `io`, `closed` or `timeout`, and untyped failures remain
+   * plain [IllegalStateException]. Only the closed list of transport failures a hub that does not
+   * serve Wire v2 produces (nothing listening, the stream closed on the first bytes, the handshake
+   * never answered) allows a Wire v1 try. Anything else, a refusal, a wrong or spent code, a
+   * protocol error or a message not on the list, is not a reason to try again: the hub spoke, or it
+   * is not known that it did not.
    */
   private fun hubServesNoWireV2(e: Exception): Boolean {
     if (e is TendrilRefusedException) return false
+    if (e is TendrilPairingException && e.code !in NO_WIRE_V2_CODES) return false
     val m = e.message.orEmpty().lowercase()
     return NO_WIRE_V2.any { it in m }
   }
 
   /**
-   * Tendril names a failure only in words. What the hub said about the code or the pin is a
-   * [PairingException.CodeFailed]; the rest (refused, closed, timed out, no route) says nothing
+   * Maps a pairing failure to [PairingException]. Tendril 0.6+ throws [TendrilPairingException]
+   * with a stable `code`, so coded failures are matched on `code` rather than message text. Untyped
+   * failures fall back to the words in the message. What the hub said about the code or the pin is
+   * a [PairingException.CodeFailed]; the rest (refused, closed, timed out, no route) says nothing
    * reached the hub's pairing, and is [PairingException.Unreachable].
    */
   private fun map(e: Exception): PairingException {
+    if (e is TendrilPairingException) {
+      return if (e.code in CODE_FAILURE_CODES) PairingException.CodeFailed(e) else PairingException.Unreachable(e)
+    }
     val m = e.message.orEmpty().lowercase()
     return when {
       CODE_FAILURE.any { it in m } -> PairingException.CodeFailed(e)
@@ -362,7 +370,19 @@ class TendrilPairing(
   }
 
   companion object {
+    private val NO_WIRE_V2_CODES = setOf("io", "closed", "timeout")
     private val NO_WIRE_V2 = listOf("transport i/o failed:", "transport stream closed", "pre-auth v2 pairing handshake timed out")
+    private val CODE_FAILURE_CODES =
+      setOf(
+        "pairing_auth_failed",
+        "pairing_code_invalid",
+        "pairing_code_expired",
+        "pairing_code_burned",
+        "pairing_sas_mismatch",
+        "pairing_sas_required",
+        "invalid_pairing_uri",
+        "incomplete_pin",
+      )
     private val CODE_FAILURE = listOf("invalid", "code", "pin", "unauthorized", "authentication", "expired", "burned")
     private val CODE = Regex("TND-[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}")
 

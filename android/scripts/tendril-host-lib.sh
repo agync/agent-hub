@@ -4,7 +4,7 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-ref="${TENDRIL_REF:-v0.3.0}"
+ref="${TENDRIL_REF:-v0.8.0}"
 dir="${TENDRIL_DIR:-}"
 if [ -z "$dir" ] || [ ! -d "$dir/.git" ]; then
   printf 'android/test-hub: set TENDRIL_DIR to a Tendril git checkout.\n' >&2

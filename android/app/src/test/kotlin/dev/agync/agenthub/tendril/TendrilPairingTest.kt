@@ -1,6 +1,7 @@
 package dev.agync.agenthub.tendril
 
 import dev.agync.agenthub.pairing.PairingException
+import dev.tendril.TendrilPairingException
 import dev.tendril.TendrilRefusedException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -346,6 +347,49 @@ class TendrilPairingTest {
       assertThrows(reason, PairingException::class.java) { kotlinx.coroutines.runBlocking { p.pair(offer, "pixel-phone") } }
       assertEquals(reason, listOf("pairV2Initiate"), ops.calls)
     }
+  }
+
+  @Test fun `a coded pairing failure is classified by code, not message text, and never falls back to Wire v1`() = runTest {
+    for (code in listOf(
+      "pairing_auth_failed",
+      "pairing_code_invalid",
+      "pairing_code_expired",
+      "pairing_code_burned",
+      "pairing_sas_mismatch",
+      "pairing_sas_required",
+      "invalid_pairing_uri",
+      "incomplete_pin",
+    )) {
+      val ops = FakeOps().also { it.v2Failure = TendrilPairingException(code, "transport stream closed") }
+      val p = TendrilPairing(ops)
+      val offer = p.readTyped("TND-4F9K-22XQ-8N3P", "hub.example.ts.net")!!
+      assertThrows(code, PairingException.CodeFailed::class.java) { kotlinx.coroutines.runBlocking { p.pair(offer, "pixel-phone") } }
+      assertEquals(code, listOf("pairV2Initiate"), ops.calls)
+    }
+    val protocol = FakeOps().also { it.v2Failure = TendrilPairingException("protocol_violation", "invalid tcp endpoint <redacted>") }
+    val p = TendrilPairing(protocol)
+    val offer = p.readTyped("TND-4F9K-22XQ-8N3P", "hub.example.ts.net")!!
+    assertThrows(PairingException.Unreachable::class.java) { kotlinx.coroutines.runBlocking { p.pair(offer, "pixel-phone") } }
+    assertEquals(listOf("pairV2Initiate"), protocol.calls)
+  }
+
+  @Test fun `a coded transport failure falls back to Wire v1 only for the known Wire v2 absences`() = runTest {
+    for ((code, reason) in listOf(
+      "io" to "tendril ffi error (-6): transport i/o failed: Connection refused (os error 111)",
+      "closed" to "tendril ffi error (-6): transport stream closed",
+      "timeout" to "tendril ffi error (-6): operation timed out: pre-auth v2 pairing handshake timed out",
+    )) {
+      val ops = FakeOps().also { it.v2Failure = TendrilPairingException(code, reason) }
+      val p = TendrilPairing(ops)
+      val h = p.pair(p.readTyped("TND-4F9K-22XQ-8N3P", "hub.example.ts.net")!!, "pixel-phone")
+      assertEquals("$code: $reason", listOf("pairV2Initiate", "pairInitiate"), ops.calls)
+      assertEquals("$code: $reason", 1, h.wire)
+    }
+    val relayTimeout = FakeOps().also { it.v2Failure = TendrilPairingException("timeout", "tendril ffi error (-6): operation timed out: relay dial timed out") }
+    val p = TendrilPairing(relayTimeout)
+    val offer = p.readTyped("TND-4F9K-22XQ-8N3P", "hub.example.ts.net")!!
+    assertThrows(PairingException.Unreachable::class.java) { kotlinx.coroutines.runBlocking { p.pair(offer, "pixel-phone") } }
+    assertEquals(listOf("pairV2Initiate"), relayTimeout.calls)
   }
 
   @Test fun `when both wires cannot be reached the person hears the hub is unreachable`() = runTest {

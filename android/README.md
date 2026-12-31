@@ -6,7 +6,7 @@ Kotlin and Jetpack Compose app. `DESIGN.md` has the Android rules it is held to.
 
 | Target | What it does |
 |---|---|
-| `make android/tendril` | Downloads Tendril's release AAR into `android/build/tendril/` and checks its pinned SHA-256; with `TENDRIL_DIR=path` it builds the binding from a checkout instead (`TENDRIL_REF` picks the tag or commit, default `v0.3.0`) |
+| `make android/tendril` | Downloads Tendril's release AAR into `android/build/tendril/` and checks its pinned SHA-256; with `TENDRIL_DIR=path` it builds the binding from a checkout instead (`TENDRIL_REF` picks the tag or commit, default `v0.8.0`) |
 | `make android/build` | Debug APK |
 | `make android/test` | Unit tests, Compose UI tests and a render of every screen |
 | `make android/screenshots` | Writes every screen, light and dark, to `android/app/build/screenshots` |

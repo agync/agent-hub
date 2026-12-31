@@ -8,18 +8,18 @@
 # With TENDRIL_DIR set to a Tendril git checkout it builds the binding from source instead
 # (the JNI shim and the Rust engine, arm64 only), for a Tendril that is not released yet.
 #
-#   TENDRIL_VERSION     the release to download (default 0.3.0)
+#   TENDRIL_VERSION     the release to download (default 0.8.0)
 #   TENDRIL_AAR_SHA256  the expected hash, for a version other than the pinned one
 #   TENDRIL_DIR         a Tendril git checkout; builds from source instead of downloading
-#   TENDRIL_REF         the commit or tag to build from TENDRIL_DIR (default v0.3.0)
+#   TENDRIL_REF         the commit or tag to build from TENDRIL_DIR (default v0.8.0)
 #
 # Build output lands under android/build, which is git-ignored. Nothing is installed.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-version="${TENDRIL_VERSION:-0.3.0}"
-pinned_version="0.3.0"
-pinned_sha256="ff2b93c4e57d3e4a355b1f52dc3802a8c60da5f8c9812a953888728c40f0dee7"
+version="${TENDRIL_VERSION:-0.8.0}"
+pinned_version="0.8.0"
+pinned_sha256="bc9155982709e426d6941368d3435cd3fb4c8b480fd18a8d7f58cb6a75a9d37c"
 out="$here/build/tendril/tendril-android.aar"
 dir="${TENDRIL_DIR:-}"
 
@@ -47,7 +47,7 @@ if [ -z "$dir" ]; then
   exit 0
 fi
 
-ref="${TENDRIL_REF:-v0.3.0}"
+ref="${TENDRIL_REF:-v0.8.0}"
 if [ ! -d "$dir/.git" ]; then
   printf 'android/tendril: TENDRIL_DIR is not a Tendril git checkout: %s\n' "$dir" >&2
   exit 1
