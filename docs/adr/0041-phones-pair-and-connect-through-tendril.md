@@ -112,10 +112,13 @@ the `iroh://v2` hint and over Wire v1 when it does not, so a hub with no relay
 route pairs scanned phones on Wire v1. A typed code carries no hint, so the app
 tries Wire v2 first and falls back to Wire v1 only on the failures a hub without
 Wire v2 produces (connection refused, the stream closed on the first bytes, the
-handshake unanswered for ten seconds); Tendril 0.3.0 gives a pairing failure no
+handshake unanswered for ten seconds); Tendril 0.3.0 gave a pairing failure no
 type or code, so the app matches a closed list of its transport messages and
 treats any other failure, a refusal and a code the hub turned down as final,
-since a second try would only burn the code. The app keeps the wire it paired on
+since a second try would only burn the code. Tendril 0.6 and later add
+`PairingSasRequired` and `PairingSasMismatch` for confirmation SAS failures in
+Rust, and typed pairing errors with stable codes (`TendrilPairingException`) in
+the Android binding. The app keeps the wire it paired on
 for each hub and dials that hub on it only. The hub drains the Wire v2 pairing and session queues next
 to the Wire v1 ones, with one pairing manager, and one session type stands for
 both wires in the bridge, the live map and the close path. A refused or
@@ -235,9 +238,12 @@ cleartext `http` URL that is not loopback, stops the host from starting.
 
 ### Version
 
-The dependency is Tendril 0.3.0 from crates.io, with the `auto-advertise` and
+The dependency is Tendril 0.8.0 from crates.io, with the `auto-advertise` and
 `p2p-iroh` features, so a container build fetches no Tendril source from git.
-Phones are not available on Windows hubs yet: the dependency is declared for
+Tendril 0.8.0 requires cryptographic proof of possession for every host signing
+key presented during the handshake (`HostHello.key_proof`) and for every
+incoming key in a rotation chain (`RotationRecord.new_sig`), on both Wire v1
+and Wire v2. Phones are not available on Windows hubs yet: the dependency is declared for
 Unix only, and a Windows build behaves as one without the `phones` feature
 until the Windows build of the p2p-iroh stack is verified.
 
@@ -270,6 +276,13 @@ until the Windows build of the p2p-iroh stack is verified.
 - A phone on Wire v2 does not fall back to Wire v1, on any route. Rolling the
   hub back to a build without Wire v2 strands every phone that paired over it;
   each pairs again.
+- Tendril 0.8.0 breaks wire compatibility with 0.7.x and earlier peers because
+  `HostHello.key_proof` is required and the Wire v2 `msg2` minimum envelope
+  rises from 4096 to 8192 bytes; the hub and its phones upgrade together.
+  Existing unrotated pairings reload unchanged once both sides upgrade.
+  Persisted identities with pre-0.8 `RotationRecord` entries lack `new_sig`
+  and fail to load, and single-frame `HostHello.rotation` chains hold at most
+  3 links on both Wire v1 and Wire v2.
 - A Wire v2 handshake carries a timestamp, and a phone whose clock differs from
   the hub's by more than five minutes is answered as a decoy on every route,
   the LAN included. The hub shows no reason; the phone's clock is the thing to

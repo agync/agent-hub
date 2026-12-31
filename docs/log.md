@@ -4,6 +4,18 @@ This log tracks the evolution of the knowledge base: page additions,
 deprecations, and structural refactors. It is deliberately decoupled from
 software release notes and the repository changelog.
 
+## 2026-12-31
+
+### Phones move to Tendril 0.8.0
+
+* **Update**: [ADR 0041](/adr/0041-phones-pair-and-connect-through-tendril.md)
+  now names Tendril 0.8.0 from crates.io in place of 0.3.0. It records the
+  0.8.0 proof-of-possession wire changes (`HostHello.key_proof` and
+  `RotationRecord.new_sig`), the need to upgrade the hub and phones together,
+  the 8192-byte Wire v2 `msg2` envelope floor, the 3-link single-frame rotation
+  cap, and that Tendril 0.6 and later raise typed pairing errors with stable
+  codes.
+
 ## 2026-11-30
 
 ### The Android app reads an ask's body as markdown
