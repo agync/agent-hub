@@ -2080,17 +2080,6 @@ fn server_runtime(mode: daemon::lock::Mode) -> Result<(Config, Hold, tokio::runt
         ));
     }
 
-    // The embedded tailnet sits behind the library's own experimental guard.
-    // Opt into it here, before the runtime starts, so enabling the feature is
-    // the operator's acknowledgement and no extra variable is needed.
-    if config.tailnet_requested() {
-        // SAFETY: the sync start of the process, before the runtime and any
-        // other thread start.
-        unsafe {
-            agent_hub::net::acknowledge_unstable();
-        }
-    }
-
     agent_hub::config::private_dir(&config.data_dir)?;
     let lock = daemon::lock::HubLock::acquire(&config.data_dir, daemon::lock::ACQUIRE_WAIT, mode)
         .map_err(|err| match err {

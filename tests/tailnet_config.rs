@@ -187,18 +187,6 @@ async fn a_tailnet_without_a_key_is_refused() {
 }
 
 #[cfg(feature = "tailnet")]
-#[test]
-fn acknowledge_unstable_sets_experiment_env() {
-    unsafe {
-        agent_hub::net::acknowledge_unstable();
-    }
-    assert_eq!(
-        std::env::var("TS_RS_EXPERIMENT").ok(),
-        Some("this_is_unstable_software".to_string())
-    );
-}
-
-#[cfg(feature = "tailnet")]
 #[tokio::test]
 async fn state_dir_permissions_and_keys_file() {
     let dir = TempDir::new("tailnet-state");
