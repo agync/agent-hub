@@ -103,7 +103,7 @@ jobs:
           GOBIN="$RUNNER_TEMP/bin" GOTOOLCHAIN=auto \
             go install github.com/okfcli/okf/cmd/okf@latest
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-          python -m pip install --upgrade pip pre-commit==4.6.2
+          python -m pip install --upgrade pip pre-commit==4.7.0
       - run: make lint lint/engine fmt/check
 
   web:
