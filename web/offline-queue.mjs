@@ -81,7 +81,7 @@ export async function remove(id) {
     const tx = db.transaction(STORE, "readwrite");
     const store = tx.objectStore(STORE);
     const req = store.delete(id);
-    req.onsuccess = () => resolve();
+    req.onsuccess = () => resolve(undefined);
     req.onerror = () => reject(req.error);
   });
 }
