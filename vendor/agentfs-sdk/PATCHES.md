@@ -14,12 +14,15 @@ links exactly one database engine version.
 ## Changes from upstream
 
 1. `turso` is pinned to the single engine version the hub uses
-   (`=0.8.0-pre.11`) instead of the `0.4.4` upstream pins. This is the whole
+   (`=0.9.0-pre.13`) instead of the `0.4.4` upstream pins. This is the whole
    reason for vendoring: the hub store needs the engine's native full-text
    search, which the pinned-upstream engine version does not have, and linking
-   both would put two engine copies in one binary. The 0.4 to 0.8 API is
+   both would put two engine copies in one binary. The 0.4 to 0.9 API is
    source-compatible for everything this crate uses; no source change was
-   needed.
+   needed. In `0.9.0-pre.13`, `turso::sync` requires a TLS crypto provider
+   feature (`tls-aws-lc` or `tls-ring`), which `turso`'s default features
+   supply via `tls-aws-lc`; `turso::Error` adds `Mismatch(String)`; and
+   `Builder::experimental_generated_columns` is a backwards-compatible no-op.
 2. Development-only material is removed: `benches/`, `[dev-dependencies]`,
    `[[bench]]`, and `[profile.bench]`. The library and its runtime
    dependencies are unchanged.

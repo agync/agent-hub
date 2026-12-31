@@ -308,7 +308,7 @@ async fn search_hits(db: &turso::Database, term: &str) -> usize {
     let conn = db.connect().expect("connect");
     let mut rows = conn
         .query(
-            "SELECT doc_id FROM search_docs WHERE fts_match(title, ?1) OR fts_match(body, ?1)",
+            "SELECT doc_id FROM search_docs WHERE fts_match(title, body, ?1)",
             vec![turso::Value::Text(term.to_string())],
         )
         .await
