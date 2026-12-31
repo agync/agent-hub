@@ -182,6 +182,7 @@ test("a code that runs out on screen says when, and offers a new one", async ({ 
   await expect(add.getByRole("img", { name: "Pairing code as a QR picture" })).toHaveCount(0);
   await audit(page, "a code that ran out");
   await expect(add.getByRole("button", { name: "Close" })).toBeVisible();
+  await page.clock.setSystemTime(Date.now());
   await add.getByRole("button", { name: "New code" }).click();
   await expect(add.getByRole("status")).toHaveText("Waiting for the phone");
 });
