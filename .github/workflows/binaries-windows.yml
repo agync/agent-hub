@@ -22,7 +22,7 @@ name: binaries-windows
       toolchain:
         description: The Rust toolchain to build with.
         type: string
-        default: 1.97.1
+        default: 1.100.1
   workflow_dispatch:
     inputs:
       tag:
@@ -32,7 +32,7 @@ name: binaries-windows
       toolchain:
         description: The Rust toolchain to build with.
         type: string
-        default: 1.97.1
+        default: 1.100.1
 
 permissions:
   contents: read

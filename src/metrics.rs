@@ -164,8 +164,8 @@ impl Metrics {
         out.push_str("# TYPE agenthub_http_requests_total counter\n");
         for (index, method) in METHODS.iter().enumerate() {
             // Class 0 is not a status, so the loop starts at 1.
-            for class in 1..STATUS_CLASSES {
-                let value = self.http[index][class].load(Ordering::Relaxed);
+            for (class, counter) in self.http[index].iter().enumerate().skip(1) {
+                let value = counter.load(Ordering::Relaxed);
                 out.push_str(&format!(
                     "agenthub_http_requests_total{{method=\"{method}\",status_class=\"{class}xx\"}} {value}\n"
                 ));

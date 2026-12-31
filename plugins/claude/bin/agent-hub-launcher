@@ -110,6 +110,7 @@ private_dir() {
   fi
   [ -d "$1" ] && [ ! -L "$1" ] || return 1
   [ "$posix_perms" = 0 ] && return 0
+  # shellcheck disable=SC3067 # guarded by posix_perms for POSIX shells
   [ -O "$1" ] || return 1
   case $(mode_of "$1") in
     d???------*) return 0 ;;
@@ -128,6 +129,7 @@ chain_ready() {
     fi
     [ -d "$cache_base" ] || return 1
     if [ "$posix_perms" != 0 ]; then
+      # shellcheck disable=SC3067 # guarded by posix_perms for POSIX shells
       [ -O "$cache_base" ] || return 1
       case $(mode_of "$cache_base") in
         ?????-??-*) ;;
@@ -144,6 +146,7 @@ chain_ready() {
 # bin_ok FILE: a regular, executable file that is not a link and is ours.
 bin_ok() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ -x "$1" ] || return 1
+  # shellcheck disable=SC3067 # guarded by posix_perms for POSIX shells
   [ "$posix_perms" = 0 ] || [ -O "$1" ]
 }
 
@@ -196,7 +199,7 @@ acquire() {
 }
 
 # Run from cleanup, which an EXIT trap calls.
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 release() {
   [ -n "$me" ] || return 0
   if [ "$(cat "$lock/owner" 2>/dev/null)" = "$me" ]; then
@@ -406,7 +409,7 @@ fail() {
 
 # The exit path of an install: staging directory, lock and guard. Run by the
 # EXIT trap below, which shellcheck does not follow.
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 cleanup() {
   [ -z "$tmp" ] || rm -rf "$tmp"
   release

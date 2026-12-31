@@ -39,7 +39,7 @@ name: binaries
       toolchain:
         description: The Rust toolchain to build with.
         type: string
-        default: 1.97.1
+        default: 1.100.1
       zig-version:
         description: The Zig release cargo-zigbuild uses.
         type: string
@@ -73,7 +73,7 @@ name: binaries
       toolchain:
         description: The Rust toolchain to build with.
         type: string
-        default: 1.97.1
+        default: 1.100.1
       zig-version:
         description: The Zig release cargo-zigbuild uses.
         type: string

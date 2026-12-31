@@ -128,7 +128,7 @@ acquire_lock() {
 }
 
 # Runs from the EXIT trap.
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 cleanup() {
   [ -z "$work" ] || rm -rf "$work"
   [ -z "$stage" ] || rm -f "$stage"
