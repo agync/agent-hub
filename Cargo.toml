@@ -14,11 +14,11 @@ axum = "0.8"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-toml = "0.8"
+toml = "1.2"
 # Already in the build through toml, at the version the lock file pins; taken
 # directly so service install adds keys to config.toml without disturbing its
 # comments or layout.
-toml_edit = "0.22.27"
+toml_edit = "0.25"
 url = "2"
 # Already in the build through url; taken directly to encode and decode the
 # page path segments of a knowledge base resource URI.
@@ -27,16 +27,16 @@ thiserror = "2"
 tokio-stream = { version = "0.1", default-features = false, features = ["sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-rmcp = { version = "3.4", features = ["transport-io", "transport-streamable-http-server"] }
+rmcp = { version = "3.17", features = ["transport-io", "transport-streamable-http-server"] }
 ulid = "3"
 time = { version = "0.3", features = ["formatting", "parsing"] }
-rand = "0.9"
+rand = "0.10"
 sha2 = "0.10"
 # The embedded tailnet endpoint is compiled in by default and stays opt-in at
 # runtime: setting HUB_TAILNET is what joins the tailnet. It is experimental:
 # the library has no tailnet name resolution or certificate issuance and its
 # NAT traversal is in progress.
-tailscale = { version = "0.5", features = ["axum"], optional = true }
+tailscale = { version = "0.8", features = ["axum"], optional = true }
 # The contentless notify nudge is an HTTP POST from the serve-only build. These
 # crates are already in that build through the engine's own client, at the
 # versions the lock file pins, so taking them directly adds no crate to the
@@ -57,7 +57,7 @@ unicode-normalization = { version = "0.1.25", optional = true }
 
 # The pairing URI drawn as a QR code for Settings > Phones. No image
 # features: the web app draws the modules itself.
-qrcode = { version = "0.14", default-features = false }
+qrcode = { version = "0.15", default-features = false }
 # Already in the build through Tendril; taken directly to wipe the wake
 # configuration's secrets once read.
 zeroize = "1"
@@ -98,7 +98,7 @@ rustix = { version = "1.1.4", features = ["fs", "process", "system"] }
 # elevation check, and the user PATH, which the standard library does not
 # expose on Windows.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
   "Win32_Storage_FileSystem",

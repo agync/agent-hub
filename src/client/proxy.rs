@@ -286,11 +286,13 @@ impl Shared {
     }
 
     /// The initialize params the upstream is opened with: the client's own,
-    /// or the library's default for a client that opened without one.
+    /// or a default initialize-mode handshake for a client that opened without one.
     fn init_params(&self) -> InitializeRequestParams {
-        locked(&self.client_init)
-            .clone()
-            .unwrap_or_else(|| ClientHandler::get_info(&()))
+        locked(&self.client_init).clone().unwrap_or_else(|| {
+            let mut info = ClientHandler::get_info(&());
+            info.protocol_version = ProtocolVersion::LATEST_WITH_INITIALIZE;
+            info
+        })
     }
 
     /// Read the settings again and open the upstream they name, if it is not

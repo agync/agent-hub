@@ -15,11 +15,13 @@ use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::tool::ToolCallContext;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, CustomRequest,
-    CustomResult, ErrorCode as McpErrorCode, ErrorData, ExtensionCapabilities,
-    ListResourceTemplatesResult, ListResourcesResult, ListToolsResult, PaginatedRequestParams,
-    ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult, Resource,
-    ResourceContents, ServerCapabilities, ServerConfig,
+    CacheScope, CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock,
+    DIRECTORY_MIME_TYPE, ErrorCode as McpErrorCode, ErrorData, GetSkillRequestParams,
+    GetSkillResult, ListResourceTemplatesResult, ListResourcesResult, ListSkillsResult,
+    ListToolsResult, PaginatedRequestParams, ReadResourceDirectoryRequestParams,
+    ReadResourceDirectoryResult, ReadResourceRequestParams, ReadResourceResponse,
+    ReadResourceResult, Resource, ResourceContents, ServerCapabilities, ServerConfig, Skill,
+    SkillFrontmatter, SkillResource, SkillResources,
 };
 use rmcp::schemars::{self, JsonSchema};
 use rmcp::service::RequestContext;
@@ -298,7 +300,6 @@ The workflow guide is the agent-hub skill: skill://agent-hub/SKILL.md.
 
 const SKILL_ROOT_URI: &str = "skill://agent-hub";
 const SKILL_MD_URI: &str = "skill://agent-hub/SKILL.md";
-const SKILL_EXTENSION_ID: &str = "io.modelcontextprotocol/skills";
 /// The freshness hint the extension requires on `skills/list` and `skills/get`.
 const SKILL_TTL_MS: u64 = 300_000;
 
@@ -339,45 +340,33 @@ fn skill_frontmatter() -> (StdString, StdString) {
 
 /// The `Skill` entry the extension returns, with a complete manifest of the
 /// skill's files and the digest and size of each.
-fn skill_entry() -> serde_json::Value {
+fn skill_entry() -> Skill {
     let (name, description) = skill_frontmatter();
-    let resources: Vec<serde_json::Value> = SKILL_FILES
+    let resources = SKILL_FILES
         .iter()
         .map(|f| {
-            json!({
-                "uri": format!("{SKILL_ROOT_URI}/{}", f.rel),
-                "digest": skill_digest(f.body.as_bytes()),
-                "size": f.body.len(),
-            })
+            SkillResource::new(
+                format!("{SKILL_ROOT_URI}/{}", f.rel),
+                skill_digest(f.body.as_bytes()),
+                f.body.len() as u64,
+            )
         })
         .collect();
-    json!({
-        "uri": SKILL_MD_URI,
-        "frontmatter": { "name": name, "description": description },
-        "resources": resources,
-    })
+    Skill::new(
+        SKILL_MD_URI,
+        SkillFrontmatter::new(name, description),
+        SkillResources::Files(resources),
+    )
 }
 
-/// The `uri` param of an extension request, or an empty string.
-fn param_uri(request: &CustomRequest) -> &str {
-    request
-        .params
-        .as_ref()
-        .and_then(|params| params.get("uri"))
-        .and_then(|value| value.as_str())
-        .unwrap_or("")
+fn skills_list_result() -> ListSkillsResult {
+    let mut result = ListSkillsResult::with_all_items(vec![skill_entry()]);
+    result.ttl_ms = Some(SKILL_TTL_MS);
+    result.cache_scope = Some(CacheScope::Public);
+    result
 }
 
-fn skills_list_result() -> CustomResult {
-    CustomResult(json!({
-        "resultType": "complete",
-        "skills": [skill_entry()],
-        "ttlMs": SKILL_TTL_MS,
-        "cacheScope": "public",
-    }))
-}
-
-fn skills_get_result(uri: &str) -> std::result::Result<CustomResult, ErrorData> {
+fn skills_get_result(uri: &str) -> std::result::Result<GetSkillResult, ErrorData> {
     if uri != SKILL_MD_URI {
         return Err(ErrorData::new(
             McpErrorCode::INVALID_PARAMS,
@@ -385,34 +374,28 @@ fn skills_get_result(uri: &str) -> std::result::Result<CustomResult, ErrorData> 
             None,
         ));
     }
-    Ok(CustomResult(json!({
-        "resultType": "complete",
-        "skill": skill_entry(),
-        "ttlMs": SKILL_TTL_MS,
-        "cacheScope": "public",
-    })))
+    Ok(GetSkillResult::new(skill_entry())
+        .with_ttl_ms(SKILL_TTL_MS)
+        .with_cache_scope(CacheScope::Public))
 }
 
 /// The direct children of a directory in the skill namespace.
-fn skill_directory(uri: &str) -> std::result::Result<CustomResult, ErrorData> {
-    let children: Vec<serde_json::Value> = match uri {
+fn skill_directory(uri: &str) -> std::result::Result<ReadResourceDirectoryResult, ErrorData> {
+    let children = match uri {
         SKILL_ROOT_URI => vec![
-            json!({ "uri": SKILL_MD_URI, "name": "SKILL.md", "mimeType": "text/markdown" }),
-            json!({
-                "uri": format!("{SKILL_ROOT_URI}/references"),
-                "name": "references",
-                "mimeType": "inode/directory",
-            }),
+            Resource::new(SKILL_MD_URI, "SKILL.md").with_mime_type("text/markdown"),
+            Resource::new(format!("{SKILL_ROOT_URI}/references"), "references")
+                .with_mime_type(DIRECTORY_MIME_TYPE),
         ],
         "skill://agent-hub/references" => SKILL_FILES
             .iter()
             .filter(|f| f.rel.starts_with("references/"))
             .map(|f| {
-                json!({
-                    "uri": format!("{SKILL_ROOT_URI}/{}", f.rel),
-                    "name": f.rel.trim_start_matches("references/"),
-                    "mimeType": "text/markdown",
-                })
+                Resource::new(
+                    format!("{SKILL_ROOT_URI}/{}", f.rel),
+                    f.rel.trim_start_matches("references/"),
+                )
+                .with_mime_type("text/markdown")
             })
             .collect(),
         other => {
@@ -423,9 +406,7 @@ fn skill_directory(uri: &str) -> std::result::Result<CustomResult, ErrorData> {
             ));
         }
     };
-    Ok(CustomResult(
-        json!({ "resultType": "complete", "resources": children }),
-    ))
+    Ok(ReadResourceDirectoryResult::with_all_items(children))
 }
 
 #[tool_handler(router = self.tool_router, name = "agent-hub")]
@@ -519,17 +500,11 @@ impl ServerHandler for HubServer {
     /// defining it here keeps the macro from emitting one, and this one enables
     /// both capabilities.
     fn get_info(&self) -> ServerConfig {
-        let mut extensions = ExtensionCapabilities::new();
-        extensions.insert(
-            SKILL_EXTENSION_ID.to_string(),
-            serde_json::from_value(json!({ "directoryRead": true }))
-                .expect("the skills extension settings are a static object"),
-        );
         ServerConfig::new(
             ServerCapabilities::builder()
                 .enable_tools()
                 .enable_resources()
-                .enable_extensions_with(extensions)
+                .enable_skills_with_directory_read()
                 .build(),
         )
         .with_server_info(rmcp::model::Implementation::new(
@@ -663,24 +638,31 @@ impl ServerHandler for HubServer {
         ))
     }
 
-    /// The Skills extension methods. rmcp has no typed request for them, so
-    /// they arrive as custom requests and answer with the extension's own
-    /// result shape.
-    async fn on_custom_request(
+    /// List the skills served through the Skills extension (SEP-2640).
+    async fn list_skills(
         &self,
-        request: CustomRequest,
+        _request: Option<PaginatedRequestParams>,
         _context: RequestContext<RoleServer>,
-    ) -> std::result::Result<CustomResult, ErrorData> {
-        match request.method.as_str() {
-            "skills/list" => Ok(skills_list_result()),
-            "skills/get" => skills_get_result(param_uri(&request)),
-            "resources/directory/read" => skill_directory(param_uri(&request)),
-            other => Err(ErrorData::new(
-                McpErrorCode::METHOD_NOT_FOUND,
-                other.to_string(),
-                None,
-            )),
-        }
+    ) -> std::result::Result<ListSkillsResult, ErrorData> {
+        Ok(skills_list_result())
+    }
+
+    /// Return the Skills extension entry for one `SKILL.md` URI.
+    async fn get_skill(
+        &self,
+        request: GetSkillRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> std::result::Result<GetSkillResult, ErrorData> {
+        skills_get_result(&request.uri)
+    }
+
+    /// List the direct children of a directory resource in the skill namespace.
+    async fn read_resource_directory(
+        &self,
+        request: ReadResourceDirectoryRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> std::result::Result<ReadResourceDirectoryResult, ErrorData> {
+        skill_directory(&request.uri)
     }
 }
 

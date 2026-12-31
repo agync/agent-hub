@@ -10,7 +10,7 @@ use agent_hub::config::{
     HubRemoval, LifecycleSettings, Merged, Os, load_config_file, merge_missing_settings,
     platform_data_dir, platform_log_file, present, remove_hub_table, user_config_target,
 };
-use rand::RngCore;
+use rand::Rng;
 
 use super::backend::ServiceBackend;
 use super::{Job, Manager, UnitSpec, Want, host_manager, pinned_env, process_env, purge, tilde};

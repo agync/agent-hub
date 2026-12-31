@@ -1810,7 +1810,7 @@ fn config_lock_path(path: &Path) -> PathBuf {
 /// the token is never in a file with broader permissions. It is renamed into
 /// place, so the config is never half-written.
 fn write_private_file(path: &Path, contents: &str) -> std::io::Result<()> {
-    use rand::RngCore;
+    use rand::Rng;
     let (temp_path, mut file) = loop {
         let mut temp_name = path.as_os_str().to_owned();
         temp_name.push(format!(

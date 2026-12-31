@@ -162,7 +162,7 @@ impl AnchorInput {
 /// Generate a per-comment delete token: the plaintext goes back to the
 /// poster once, and only the hash is stored.
 pub fn generate_delete_token() -> (String, String) {
-    use rand::RngCore;
+    use rand::Rng;
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     let plaintext: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();

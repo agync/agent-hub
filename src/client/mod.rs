@@ -180,6 +180,7 @@ pub struct CliClient;
 impl rmcp::ClientHandler for CliClient {
     fn get_info(&self) -> rmcp::model::InitializeRequestParams {
         let mut info = rmcp::model::InitializeRequestParams::default();
+        info.protocol_version = rmcp::model::ProtocolVersion::LATEST_WITH_INITIALIZE;
         info.client_info =
             rmcp::model::Implementation::new("agent-hub-cli", env!("CARGO_PKG_VERSION"));
         info

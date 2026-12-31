@@ -285,7 +285,7 @@ fn guard_reapable(guard: &Path, env: &Env<'_>) -> bool {
 }
 
 fn random_suffix() -> String {
-    use rand::RngCore;
+    use rand::Rng;
     format!("{:08x}", rand::rng().next_u32())
 }
 

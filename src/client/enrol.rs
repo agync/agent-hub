@@ -96,7 +96,7 @@ pub fn host_slug(host: &str) -> Option<String> {
 /// short random one.
 fn default_member() -> String {
     host_slug(&super::lockdir::real_host()).unwrap_or_else(|| {
-        use rand::RngCore;
+        use rand::Rng;
         format!("cli-{:04x}", rand::rng().next_u32() & 0xffff)
     })
 }

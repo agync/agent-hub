@@ -175,11 +175,17 @@ async fn shutdown_device(device: &mut Option<tailscale::Device>) {
     let Some(active) = device.take() else {
         return;
     };
-    if !active.shutdown(Some(DEVICE_SHUTDOWN_TIMEOUT)).await {
-        tracing::warn!(
-            timeout_ms = DEVICE_SHUTDOWN_TIMEOUT.as_millis() as u64,
-            "tailnet device did not stop before the timeout; killing it"
-        );
+    match active.shutdown(Some(DEVICE_SHUTDOWN_TIMEOUT)).await {
+        tailscale::ShutdownStatus::Success => {}
+        tailscale::ShutdownStatus::TimedOut => {
+            tracing::warn!(
+                timeout_ms = DEVICE_SHUTDOWN_TIMEOUT.as_millis() as u64,
+                "tailnet device did not stop before the timeout; killing it"
+            );
+        }
+        tailscale::ShutdownStatus::InUse => {
+            tracing::warn!("tailnet device still has live references; not shut down");
+        }
     }
 }
 

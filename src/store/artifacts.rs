@@ -1989,7 +1989,7 @@ fn engine(err: turso::Error) -> Error {
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
 fn generate_share_token() -> String {
-    use rand::RngCore;
+    use rand::Rng;
     let mut bytes = [0u8; 32];
     rand::rng().fill_bytes(&mut bytes);
     let mut out = String::with_capacity(64);
