@@ -4,6 +4,19 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.28.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.27.0...agent-hub-v1.28.0) (2026-12-31)
+
+
+### Features
+
+* **web:** list a question's quick answers as rows on every pointer ([719564e](https://github.com/agync/agent-hub/commit/719564ea8f3593cd8a8ab53af4b7844ff42c4a1e))
+
+
+### Bug Fixes
+
+* **e2e:** reset fake clock before requesting a new pairing code ([aac67fd](https://github.com/agync/agent-hub/commit/aac67fd0743b374804fef399177e7b411e43a598))
+* **web:** drop inline onsubmit handler on settings form ([9a38df4](https://github.com/agync/agent-hub/commit/9a38df42342fdbd9badf689be2e3dad6288966f2))
+
 ## [1.27.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.26.0...agent-hub-v1.27.0) (2026-11-30)
 
 
