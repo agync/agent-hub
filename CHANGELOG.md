@@ -4,6 +4,13 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.29.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.28.0...agent-hub-v1.29.0) (2027-01-01)
+
+
+### Bug Fixes
+
+* **store:** rebuild search_fts on turso engine upgrade ([d6c966d](https://github.com/agync/agent-hub/commit/d6c966db6ce8cb3a12a409d2d5de0803a1d781fd))
+
 ## [1.28.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.27.0...agent-hub-v1.28.0) (2026-12-31)
 
 
