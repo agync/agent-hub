@@ -1,6 +1,9 @@
 # Tendril's JNI shim looks its Java peer up by name.
 -keep class dev.tendril.** { *; }
 -keepclassmembers class dev.tendril.TendrilNative { native <methods>; }
+# sherpa-onnx and tinyasr JNI bridges look their Java/Kotlin classes and methods up by name.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+-keepclassmembers class dev.agync.agenthub.voice.TinyAsrJni { native <methods>; }
 # kotlinx.serialization keeps its generated serializers on its own.
 
 # R8 full mode keeps no constructor that a rule does not name. These classes are
