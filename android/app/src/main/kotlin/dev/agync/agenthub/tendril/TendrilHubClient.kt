@@ -31,6 +31,7 @@ import dev.agync.agenthub.crypto.Envelope
 import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -41,6 +42,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
@@ -170,11 +172,31 @@ class TendrilHubClient(
     return items.mapNotNull { HubJson.ask(it, at(), sessionName(it.str("session_id"))) }
   }
 
+  private suspend fun <T> catchingResult(block: suspend () -> T): Result<T> =
+    try {
+      Result.success(block())
+    } catch (e: CancellationException) {
+      throw e
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+
   override suspend fun now(): NowSnapshot = mapped {
-    val info = info()
-    val home = transport.json("GET", "/api/v1/home").obj() ?: throw HubException.Unreachable("unreadable")
+    val (info, home, liveRows) = supervisorScope {
+      val infoCall = async { info() }
+      val homeCall = async { catchingResult { transport.json("GET", "/api/v1/home").obj() ?: throw HubException.Unreachable("unreadable") } }
+      val liveCall = async { catchingResult { transport.json("GET", "/api/v1/sessions?live=1").rows("sessions", "items") } }
+      val info =
+        try {
+          infoCall.await()
+        } catch (e: Throwable) {
+          homeCall.cancel()
+          liveCall.cancel()
+          throw e
+        }
+      Triple(info, homeCall.await().getOrThrow(), liveCall.await().getOrThrow())
+    }
     val n = at()
-    val liveRows = transport.json("GET", "/api/v1/sessions?live=1").rows("sessions", "items")
     liveRows.forEach { r -> r.str("id")?.let { id -> sessionNames[id] = r.str("session_name") ?: id } }
     val asksMapped = asks((home["waiting_items"] ?: JsonNull).rows())
     val recent = (home["recent"] ?: JsonNull).rows().mapNotNull { HubJson.event(it, n) }

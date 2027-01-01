@@ -110,6 +110,7 @@ class HubRepository(
   private val seenStoreKey = "seenp." + hub.id
   private val followUpKey = "followups." + hub.id
   private val nudgeKey = "nudges." + hub.id
+  private val nowCacheKey = "nowcache." + hub.id
 
   // Guards the held map, its timers and what is on its way, so an answer is claimed for sending exactly once.
   private val holdLock = Any()
@@ -130,14 +131,18 @@ class HubRepository(
   private val _state =
     loadSeen().let { seen ->
       owed.putAll(seen.owed)
+      val nudges = loadNudges()
+      val cached = if (hub.unpaired) null else store.get(nowCacheKey)?.let(NowCache::decode)
       MutableStateFlow(
         HubState(
           hub = hub,
           connection = if (hub.unpaired) Connection.Unpaired else Connection.Connecting,
+          snapshot = cached?.snapshot?.let { overlay(it, nudges) },
           outbox = loadOutbox(),
           followUps = loadFollowUps(),
-          nudges = loadNudges(),
+          nudges = nudges,
           snoozes = loadSnoozes(),
+          lastVia = cached?.lastVia,
           seenAt = store.get(seenKey)?.toLongOrNull()?.let(Instant::ofEpochMilli),
           seenCursors = seen.cursorEpochMilli.mapValues { Instant.ofEpochMilli(it.value) },
           seenMarkedAt = seen.markedAtEpochMilli.takeIf { it > 0 }?.let(Instant::ofEpochMilli),
@@ -147,7 +152,7 @@ class HubRepository(
   val state: StateFlow<HubState> = _state
 
   /** The last time the hub answered, as precisely as the clock gives it. Not part of [state], so it never wakes a collector. */
-  private var lastReached: Instant? = null
+  private var lastReached: Instant? = _state.value.snapshot?.asOf
   private val _syncedAt = MutableStateFlow<Instant?>(null)
 
   /**
@@ -175,7 +180,8 @@ class HubRepository(
     // A hub that revoked this phone is not asked again: the person pairs again.
     if (hub.unpaired) return
     try {
-      val snapshot = overlay(client.now())
+      val raw = client.now()
+      val snapshot = overlay(raw)
       checkVersion(snapshot.info.version)
       val info = snapshot.info
       if (!hub.wasActive && !activeReported) {
@@ -191,12 +197,18 @@ class HubRepository(
         if (it.connection == Connection.Online && it.lastVia == via && it.snapshot?.sameContentAs(snapshot) == true) it
         else it.copy(connection = Connection.Online, snapshot = snapshot, lastVia = via)
       }
+      store.put(nowCacheKey, NowCache.encode(raw, via))
       val flushed = flushOutbox()
       flushFollowUps()
       if (flushNudges() || flushed) {
         // What waited has gone through, so what the hub holds has moved on.
-        val after = overlay(client.now())
-        _state.update { if (it.snapshot?.sameContentAs(after) == true) it else it.copy(snapshot = after) }
+        val afterRaw = client.now()
+        val after = overlay(afterRaw)
+        val changed = _state.value.snapshot?.sameContentAs(after) != true
+        if (changed) {
+          _state.update { if (it.snapshot?.sameContentAs(after) == true) it else it.copy(snapshot = after) }
+          store.put(nowCacheKey, NowCache.encode(afterRaw, afterRaw.info.via ?: via))
+        }
       }
       pushOwed()
     } catch (e: HubException) {
@@ -219,6 +231,7 @@ class HubRepository(
         // What the phone kept for this hub is cleared: cached asks, snoozes and remembered passwords. Unsent text stays to copy.
         _state.update { it.copy(connection = Connection.Unpaired, snapshot = null, snoozes = emptyMap()) }
         persistSnoozes()
+        store.put(nowCacheKey, null)
         onUnpaired(hub.id)
       }
       is HubException.TooOld -> _state.update { it.copy(connection = Connection.TooOld(e.hubVersion, e.needs)) }
@@ -420,8 +433,8 @@ class HubRepository(
   }
 
   /** The hub's Now with each nudge that waits on this phone laid over its ask, so the ask reads as asked until the nudge goes. */
-  private fun overlay(snapshot: NowSnapshot): NowSnapshot {
-    val waiting = _state.value.nudges.filter { it.refusal == null }.associateBy { it.askId }
+  private fun overlay(snapshot: NowSnapshot, nudges: List<QueuedNudge>): NowSnapshot {
+    val waiting = nudges.filter { it.refusal == null }.associateBy { it.askId }
     if (waiting.isEmpty()) return snapshot
     return snapshot.copy(
       asks = snapshot.asks.map { a ->
@@ -430,6 +443,8 @@ class HubRepository(
       },
     )
   }
+
+  private fun overlay(snapshot: NowSnapshot): NowSnapshot = overlay(snapshot, _state.value.nudges)
 
   private suspend fun flushNudges(): Boolean {
     var changed = false
@@ -498,7 +513,10 @@ class HubRepository(
    */
   fun close(discard: Boolean = false) {
     scope.cancel()
-    if (discard) synchronized(holdLock) { store.put(heldKey, "[]") }
+    if (discard) synchronized(holdLock) {
+      store.put(heldKey, "[]")
+      store.put(nowCacheKey, null)
+    }
   }
 
   /** Records what this phone sent for an ask that is not held, such as an idea resolved from its row. */

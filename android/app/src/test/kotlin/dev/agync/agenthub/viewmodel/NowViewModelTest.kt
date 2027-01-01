@@ -2,6 +2,7 @@ package dev.agync.agenthub.viewmodel
 
 import dev.agync.agenthub.Fixtures
 import dev.agync.agenthub.MainDispatcherRule
+import dev.agync.agenthub.data.HubRepository
 import dev.agync.agenthub.data.SeenMark
 import dev.agync.agenthub.model.AskStatus
 import dev.agync.agenthub.model.DigestBuilder
@@ -64,6 +65,44 @@ class NowViewModelTest {
   @Test fun `before the first fetch the screen is loading`() = runTest {
     val rig = rig()
     assertEquals(NowScreenKind.Loading, vm(rig).ui.value.kind)
+  }
+
+  @Test fun `with a cached snapshot Now starts in Content with syncing and transitions to synced on refresh`() = runTest {
+    val first = rig()
+    first.repo.refresh()
+    val warmRepo = HubRepository(Fixtures.hub, first.seeded, first.store, first.clock, scope = backgroundScope)
+    val v = ViewModelProvider.create(store, viewModelFactory { initializer { NowViewModel(warmRepo, Fixtures.fmt(), first.clock, StandardTestDispatcher(testScheduler)) } })["now-${made++}", NowViewModel::class]
+    assertEquals(NowScreenKind.Content, v.ui.value.kind)
+    assertEquals("Tue 24 Nov · 2 live · syncing", v.ui.value.meta)
+    assertEquals("LAN", v.ui.value.lastVia)
+    assertEquals(4, v.ui.value.steady.rows.size)
+    assertNotNull(v.ui.value.offer)
+    watch(v)
+    runCurrent()
+    assertEquals(NowScreenKind.Content, v.ui.value.kind)
+    assertEquals("Tue 24 Nov · 2 live · syncing", v.ui.value.meta)
+    warmRepo.refresh()
+    val synced = v.until { it.meta.contains("synced") }
+    assertEquals(NowScreenKind.Content, synced.kind)
+    assertEquals("Tue 24 Nov · 2 live · synced 14:32", synced.meta)
+  }
+
+  @Test fun `recreating NowViewModel over an online or offline repository preserves status lines`() = runTest {
+    val rig = rig()
+    rig.repo.refresh()
+    val onlineVm = vm(rig)
+    assertEquals(NowScreenKind.Content, onlineVm.ui.value.kind)
+    assertEquals("Tue 24 Nov · 2 live · synced 14:32", onlineVm.ui.value.meta)
+    assertNull(onlineVm.ui.value.offlineBanner)
+    assertEquals("Since you looked", onlineVm.ui.value.sinceLabel)
+
+    rig.seeded.reachable = false
+    rig.repo.refresh()
+    val offlineVm = vm(rig)
+    assertEquals(NowScreenKind.Content, offlineVm.ui.value.kind)
+    assertEquals("Tue 24 Nov · as of 14:32", offlineVm.ui.value.meta)
+    assertEquals("Cannot reach home hub. Last connected via LAN at 14:32. Answers you give now wait on this phone.", offlineVm.ui.value.offlineBanner)
+    assertEquals("Waiting to send", offlineVm.ui.value.sinceLabel)
   }
 
   @Test fun `nothing is built while no screen collects`() = runTest {

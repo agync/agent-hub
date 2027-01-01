@@ -151,22 +151,15 @@ class NowViewModel(
           snapshot == null -> NowScreenKind.Loading
           else -> NowScreenKind.Content
         }
-      val meta =
-        if (offline != null && snapshot != null) "${fmt.day(now)} · as of ${fmt.time(syncedAt ?: snapshot.asOf)}"
-        else "${fmt.day(now)} · ${model.live.count { it.parent == null }} live · synced ${fmt.time(syncedAt ?: snapshot?.asOf ?: now)}"
-      val banner =
-        offline?.takeIf { snapshot != null }?.let {
-          val last = it.lastConnected?.let { t -> "Last connected ${via(state.lastVia, fmt.time(t))}. " }.orEmpty()
-          "Cannot reach ${repo.hub.name}. ${last}Answers you give now wait on this phone."
-        }
+      val status = statusLines(state, model, syncedAt, now)
       NowUi(
         hubName = repo.hub.name,
         kind = kind,
         model = model,
         filter = f,
-        meta = meta,
-        offlineBanner = banner,
-        sinceLabel = if (offline != null) "Waiting to send" else "Since you looked",
+        meta = status.meta,
+        offlineBanner = status.offlineBanner,
+        sinceLabel = status.sinceLabel,
         now = now,
         unsent = state.outbox.filter { !it.refused },
         refused = state.outbox.filter { it.refused },
@@ -189,13 +182,57 @@ class NowViewModel(
       .flowOn(dispatcher)
       .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialUi())
 
-  private fun initialUi(): NowUi =
-    NowUi(
-      repo.hub.name, NowScreenKind.Loading, NowBuilder.build(repo.state.value, clock.instant(), fmt), NowFilter.All, "", null, "Since you looked", clock.instant(), emptyList(), emptyList(), null,
-      steady = SteadyList.arrange(null, repo.state.value, clock.instant(), fmt.zone, emptyMap()).view,
-      digest = DigestBuilder.arrange(null, repo.state.value).view,
-      digestNow = DigestBuilder.arrange(null, repo.state.value).view,
+  private data class StatusLines(val meta: String, val offlineBanner: String?, val sinceLabel: String)
+
+  private fun statusLines(
+    state: dev.agync.agenthub.data.HubState,
+    model: NowModel,
+    syncedAt: Instant?,
+    now: Instant,
+  ): StatusLines {
+    val offline = state.connection as? Connection.Offline
+    val snapshot = state.snapshot
+    val meta =
+      when {
+        offline != null && snapshot != null -> "${fmt.day(now)} · as of ${fmt.time(syncedAt ?: snapshot.asOf)}"
+        state.connection is Connection.Connecting && snapshot != null -> "${fmt.day(now)} · ${model.live.count { it.parent == null }} live · syncing"
+        else -> "${fmt.day(now)} · ${model.live.count { it.parent == null }} live · synced ${fmt.time(syncedAt ?: snapshot?.asOf ?: now)}"
+      }
+    val banner =
+      offline?.takeIf { snapshot != null }?.let {
+        val last = it.lastConnected?.let { t -> "Last connected ${via(state.lastVia, fmt.time(t))}. " }.orEmpty()
+        "Cannot reach ${repo.hub.name}. ${last}Answers you give now wait on this phone."
+      }
+    return StatusLines(meta, banner, if (offline != null) "Waiting to send" else "Since you looked")
+  }
+
+  private fun initialUi(): NowUi {
+    val state = repo.state.value
+    val now = clock.instant()
+    val model = NowBuilder.build(state, now, fmt)
+    val hasCache = state.snapshot != null && state.connection !is Connection.Unpaired && state.connection !is Connection.TooOld
+    val steady = SteadyList.arrange(null, state, now, fmt.zone, if (hasCache) state.sent else emptyMap()).view
+    val digest = DigestBuilder.arrange(null, state).view
+    val status = if (hasCache) statusLines(state, model, repo.syncedAt.value, now) else StatusLines("", null, "Since you looked")
+    return NowUi(
+      hubName = repo.hub.name,
+      kind = if (hasCache) NowScreenKind.Content else NowScreenKind.Loading,
+      model = model,
+      filter = NowFilter.All,
+      meta = status.meta,
+      offlineBanner = status.offlineBanner,
+      sinceLabel = status.sinceLabel,
+      now = now,
+      unsent = if (hasCache) state.outbox.filter { !it.refused } else emptyList(),
+      refused = if (hasCache) state.outbox.filter { it.refused } else emptyList(),
+      lastVia = if (hasCache) state.lastVia else null,
+      snoozes = if (hasCache) state.snoozes else emptyMap(),
+      steady = steady,
+      offer = if (hasCache) FocusRun.offer(steady) else null,
+      digest = digest,
+      digestNow = digest,
     )
+  }
 
   init {
     viewModelScope.launch {
