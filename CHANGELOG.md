@@ -4,6 +4,20 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.31.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.30.0...agent-hub-v1.31.0) (2027-01-01)
+
+
+### Features
+
+* **android:** add on-device voice model catalog and store ([55614c3](https://github.com/agync/agent-hub/commit/55614c354ae24986bffc38d873b64b47616fa030))
+* **android:** wire sherpa-onnx Kokoro TTS and tinyasr STT ([01759b6](https://github.com/agync/agent-hub/commit/01759b6058ac646e7b69e2a28b069fd9fe9001e3))
+* **android:** wire voice model downloads and picker into settings ([663509a](https://github.com/agync/agent-hub/commit/663509ac8e31616dc219616270dbcb85cbadb7df))
+
+
+### Bug Fixes
+
+* **android:** keep sherpa-onnx and TinyAsrJni symbols under R8 ([d741708](https://github.com/agync/agent-hub/commit/d74170861d993af317de60a2fc0cb80217f778d5))
+
 ## [1.30.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.29.0...agent-hub-v1.30.0) (2027-01-01)
 
 
