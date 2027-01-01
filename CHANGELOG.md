@@ -4,6 +4,21 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.33.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.32.0...agent-hub-v1.33.0) (2027-01-01)
+
+
+### Features
+
+* **android:** pre-warm Kokoro and prefetch walk briefings ([ceb6e23](https://github.com/agync/agent-hub/commit/ceb6e23b482946f8ebdcab686e044ac5534a76b6))
+
+
+### Bug Fixes
+
+* **android:** add Comment action to artifact selection menu ([ac3627c](https://github.com/agync/agent-hub/commit/ac3627c26c1dc291c23ed01cae993529a9530597))
+* **android:** cache Now metadata and parallelize startup sync ([c2df1ea](https://github.com/agync/agent-hub/commit/c2df1ea0ca6a5f811d2463d97b2d691879b53506))
+* **android:** harden artifact selection menu callback ([792726f](https://github.com/agync/agent-hub/commit/792726f14f1507ba5a820990bedd7a8deacc4e2d))
+* **android:** harden walk prefetch interruption and start gating ([5ef54b8](https://github.com/agync/agent-hub/commit/5ef54b853a4f00a61442abe42e4c6088c5ed2c24))
+
 ## [1.32.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.31.0...agent-hub-v1.32.0) (2027-01-01)
 
 
