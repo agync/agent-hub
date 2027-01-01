@@ -1,8 +1,7 @@
 name: Android setup
 description: >-
-  The JDK, Gradle, the Android platform and the Tendril binding the app builds
-  against. The binding is the Tendril release AAR, downloaded and checked against
-  the SHA-256 pinned in android/scripts/tendril-aar.sh, and cached on its version.
+  The JDK, Gradle, the Android platform, NDK, CMake, and the native bindings the
+  app builds against (Tendril AAR, sherpa-onnx AAR, and tinyasr staticlib).
 
 runs:
   using: composite
@@ -24,10 +23,34 @@ runs:
       with:
         path: android/build/tendril
         key: tendril-aar-${{ steps.tendril.outputs.version }}-${{ hashFiles('android/scripts/tendril-aar.sh') }}
-    # The platform the app compiles against. Licences are accepted by the action.
+    - id: sherpa
+      uses: actions/cache@0c907a75c2c80ebcb7f088228285e798b750cf8f # v4.2.1
+      with:
+        path: android/build/sherpa-onnx
+        key: sherpa-onnx-aar-${{ hashFiles('android/scripts/sherpa-onnx-aar.sh') }}
+    - id: tinyasr
+      uses: actions/cache@0c907a75c2c80ebcb7f088228285e798b750cf8f # v4.2.1
+      with:
+        path: |
+          android/build/tinyasr/arm64-v8a
+          android/build/tinyasr/include
+        key: tinyasr-lib-${{ hashFiles('android/scripts/tinyasr-lib.sh') }}
+    # The platform, build-tools, CMake, and NDK the app compiles against. Licences are accepted by the action.
     - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
       with:
-        packages: "platform-tools platforms;android-37.0 build-tools;36.0.0"
+        packages: "platform-tools platforms;android-37.0 build-tools;36.0.0 cmake;3.22.1 ndk;27.1.12297006"
     - if: steps.aar.outputs.cache-hit != 'true'
       shell: bash
       run: make android/tendril
+    - if: steps.sherpa.outputs.cache-hit != 'true'
+      shell: bash
+      run: make android/sherpa-onnx
+    - if: steps.tinyasr.outputs.cache-hit != 'true'
+      uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2
+      with:
+        toolchain: 1.100.1
+        target: aarch64-linux-android
+        build-warnings: ""
+    - if: steps.tinyasr.outputs.cache-hit != 'true'
+      shell: bash
+      run: make android/tinyasr
