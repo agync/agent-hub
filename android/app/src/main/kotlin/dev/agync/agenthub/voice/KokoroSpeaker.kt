@@ -140,11 +140,18 @@ internal class KokoroSpeaker(
     tts?.let { return it }
     if (dead) return null
     return try {
+      val lexicons = buildList {
+        val us = File(modelDir, FileVoiceModelManager.KOKORO_LEXICON_US)
+        if (us.isFile) add(us.absolutePath)
+        val gb = File(modelDir, FileVoiceModelManager.KOKORO_LEXICON_GB)
+        if (gb.isFile) add(gb.absolutePath)
+      }.joinToString(",")
       val kokoro = OfflineTtsKokoroModelConfig(
         model = File(modelDir, FileVoiceModelManager.KOKORO_MODEL).absolutePath,
         voices = File(modelDir, FileVoiceModelManager.KOKORO_VOICES).absolutePath,
         tokens = File(modelDir, FileVoiceModelManager.KOKORO_TOKENS).absolutePath,
-        dataDir = File(modelDir, FileVoiceModelManager.KOKORO_ESPEAK).absolutePath,
+        dataDir = "",
+        lexicon = lexicons,
       )
       val config = OfflineTtsConfig(
         model = OfflineTtsModelConfig(

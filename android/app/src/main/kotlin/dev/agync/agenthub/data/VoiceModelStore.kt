@@ -33,7 +33,7 @@ data class ModelUrls(
 ) {
   companion object {
     val DEFAULT = ModelUrls(
-      kokoroTarBz2 = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-en-v0_19.tar.bz2",
+      kokoroTarBz2 = "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2",
       tinyAsrGz = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/en-ru-uk.tzf.gz",
       sileroVadGz = "https://huggingface.co/TelegramMessenger/TinyASR/resolve/main/models/silero_vad.onnx.gz",
     )
@@ -132,7 +132,7 @@ class FileVoiceModelManager(
     nonEmptyFile(dir, KOKORO_MODEL) &&
       nonEmptyFile(dir, KOKORO_VOICES) &&
       nonEmptyFile(dir, KOKORO_TOKENS) &&
-      File(dir, KOKORO_ESPEAK).isDirectory
+      nonEmptyFile(dir, KOKORO_LEXICON_US)
 
   private fun isTinyAsrValid(dir: File): Boolean =
     nonEmptyFile(dir, READY_FILE) &&
@@ -262,7 +262,7 @@ class FileVoiceModelManager(
     archive.delete()
     val payload = locateKokoroPayload(outDir)
       ?: throw IOException("Archive did not contain expected non-empty Kokoro model files")
-    File(payload, READY_FILE).writeText("kokoro-int8-en-v0_19\n")
+    File(payload, READY_FILE).writeText("kokoro-int8-multi-lang-v1_0\n")
     val prepared = File(stage, "payload")
     if (payload != outDir) {
       if (!payload.renameTo(prepared)) {
@@ -429,7 +429,8 @@ class FileVoiceModelManager(
     const val KOKORO_MODEL = "model.int8.onnx"
     const val KOKORO_VOICES = "voices.bin"
     const val KOKORO_TOKENS = "tokens.txt"
-    const val KOKORO_ESPEAK = "espeak-ng-data"
+    const val KOKORO_LEXICON_US = "lexicon-us-en.txt"
+    const val KOKORO_LEXICON_GB = "lexicon-gb-en.txt"
     const val TINYASR_MODEL = "en-ru-uk.tzf"
     const val SILERO_VAD = "silero_vad.onnx"
     private const val PROGRESS_INTERVAL_NS = 120_000_000L

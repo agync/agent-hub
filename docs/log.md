@@ -14,6 +14,13 @@ software release notes and the repository changelog.
   switching chips, and the `android/sherpa-onnx`, `android/tinyasr`, and
   `android/voice-libs` build targets.
 
+### Android Kokoro pack switched to v1.0 lexicon model
+
+* **Update**: `sherpa-onnx` v2.0.4 ignores `espeak-ng-data` and requires a
+  lexicon file, so the Kokoro pack now uses `kokoro-int8-multi-lang-v1_0.tar.bz2`
+  (~126 MB) with `lexicon-us-en.txt` and `lexicon-gb-en.txt` and updated v1.0
+  speaker IDs (`DESIGN.md`, `docs/log.md`).
+
 ### Schema v34 rebuilds search_fts on Turso upgrade
 
 * **Update**: Schema migration v34 drops and recreates `search_fts` on

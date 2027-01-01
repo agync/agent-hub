@@ -526,7 +526,7 @@ class WalkFlowsTest {
         )
       }
     }
-    waitFor("Not downloaded, ~98 MB")
+    waitFor("Not downloaded, ~126 MB")
     waitFor("Not downloaded, ~34 MB")
     compose.assertEveryControlIsNamedAndBigEnough()
     compose.onNodeWithContentDescription("Download Kokoro English").performClick()

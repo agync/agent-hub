@@ -117,10 +117,11 @@ class VoiceModelStoreTest {
   @Test fun `downloads and unpacks kokoro tar bz2 with top-level folder`() = withStore("kokoro-ok-") { _, server, mgr, _ ->
     val archive = kokoroTarBz2(
       mapOf(
-        "kokoro-int8-en-v0_19/model.int8.onnx" to "model".toByteArray(),
-        "kokoro-int8-en-v0_19/voices.bin" to "voices".toByteArray(),
-        "kokoro-int8-en-v0_19/tokens.txt" to "tokens".toByteArray(),
-        "kokoro-int8-en-v0_19/espeak-ng-data/en_dict" to "dict".toByteArray(),
+        "kokoro-int8-multi-lang-v1_0/model.int8.onnx" to "model".toByteArray(),
+        "kokoro-int8-multi-lang-v1_0/voices.bin" to "voices".toByteArray(),
+        "kokoro-int8-multi-lang-v1_0/tokens.txt" to "tokens".toByteArray(),
+        "kokoro-int8-multi-lang-v1_0/lexicon-us-en.txt" to "lex-us".toByteArray(),
+        "kokoro-int8-multi-lang-v1_0/lexicon-gb-en.txt" to "lex-gb".toByteArray(),
       ),
     )
     server.enqueue(MockResponse.Builder().body(Buffer().write(archive)).build())
@@ -132,7 +133,8 @@ class VoiceModelStoreTest {
     val dir = mgr.kokoroDir()
     assertNotNull(dir)
     assertEquals("model", File(dir!!, FileVoiceModelManager.KOKORO_MODEL).readText())
-    assertTrue(File(dir, FileVoiceModelManager.KOKORO_ESPEAK).isDirectory)
+    assertEquals("lex-us", File(dir, FileVoiceModelManager.KOKORO_LEXICON_US).readText())
+    assertEquals("lex-gb", File(dir, FileVoiceModelManager.KOKORO_LEXICON_GB).readText())
   }
 
   @Test fun `rejects corrupt archive and leaves no partial pack`() = withStore("kokoro-bad-") { root, server, mgr, _ ->

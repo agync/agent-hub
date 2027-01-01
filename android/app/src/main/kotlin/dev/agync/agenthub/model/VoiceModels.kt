@@ -22,7 +22,7 @@ enum class SttEngine(val key: String, val label: String) {
   }
 }
 
-/** A built-in Kokoro-82M English voice. Speaker IDs match sherpa-onnx's kokoro-int8-en-v0_19 voices.bin order. */
+/** A built-in Kokoro-82M English voice. Speaker IDs match sherpa-onnx's kokoro-int8-multi-lang-v1_0 voices.bin order. */
 data class VoiceOption(
   val id: String,
   val sid: Int,
@@ -35,17 +35,18 @@ object KokoroVoices {
   const val DEFAULT_ID = "af_bella"
 
   val all: List<VoiceOption> = listOf(
-    VoiceOption("af", 0, "Default", "US", "Balanced female"),
-    VoiceOption("af_bella", 1, "Bella", "US", "Warm female"),
-    VoiceOption("af_nicole", 2, "Nicole", "US", "Soft female"),
-    VoiceOption("af_sarah", 3, "Sarah", "US", "Clear female"),
-    VoiceOption("af_sky", 4, "Sky", "US", "Light female"),
-    VoiceOption("am_adam", 5, "Adam", "US", "Steady male"),
-    VoiceOption("am_michael", 6, "Michael", "US", "Calm male"),
-    VoiceOption("bf_emma", 7, "Emma", "UK", "Clear female"),
-    VoiceOption("bf_isabella", 8, "Isabella", "UK", "Gentle female"),
-    VoiceOption("bm_george", 9, "George", "UK", "Deep male"),
-    VoiceOption("bm_lewis", 10, "Lewis", "UK", "Crisp male"),
+    VoiceOption("af_heart", 3, "Heart", "US", "Expressive female"),
+    VoiceOption("af_bella", 2, "Bella", "US", "Warm female"),
+    VoiceOption("af_nicole", 6, "Nicole", "US", "Soft female"),
+    VoiceOption("af_nova", 7, "Nova", "US", "Bright female"),
+    VoiceOption("af_sarah", 9, "Sarah", "US", "Clear female"),
+    VoiceOption("af_sky", 10, "Sky", "US", "Light female"),
+    VoiceOption("am_adam", 11, "Adam", "US", "Steady male"),
+    VoiceOption("am_michael", 16, "Michael", "US", "Calm male"),
+    VoiceOption("bf_emma", 21, "Emma", "UK", "Clear female"),
+    VoiceOption("bf_isabella", 22, "Isabella", "UK", "Gentle female"),
+    VoiceOption("bm_george", 26, "George", "UK", "Deep male"),
+    VoiceOption("bm_lewis", 27, "Lewis", "UK", "Crisp male"),
   )
 
   fun byId(id: String?): VoiceOption = all.firstOrNull { it.id == id } ?: all.first { it.id == DEFAULT_ID }
@@ -53,7 +54,7 @@ object KokoroVoices {
 
 /** Downloadable on-device speech model packs. */
 enum class ModelPackId(val dirName: String, val label: String, val approxMb: Int) {
-  KokoroEn("kokoro-en", "Kokoro English", 98),
+  KokoroEn("kokoro-en", "Kokoro English", 126),
   TinyAsrEn("tinyasr-en", "TinyASR English", 34),
 }
 
