@@ -32,12 +32,17 @@ import java.security.MessageDigest
 import java.time.Clock
 import java.time.Instant
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -146,16 +151,33 @@ class TendrilHubClient(
     return name
   }
 
-  private suspend fun asks(items: List<JsonObject>): List<Ask> = items.mapNotNull { HubJson.ask(it, at(), sessionName(it.str("session_id"))) }
+  private suspend fun prefetchSessionNames(items: List<JsonObject>) {
+    val missing =
+      items.mapNotNull { it.str("session_id") }
+        .distinct()
+        .filter { !sessionNames.containsKey(it) && it !in unknownSessions }
+    if (missing.isEmpty()) return
+    val gate = Semaphore(8)
+    coroutineScope {
+      missing.map { id ->
+        async { gate.withPermit { sessionName(id) } }
+      }.awaitAll()
+    }
+  }
+
+  private suspend fun asks(items: List<JsonObject>): List<Ask> {
+    prefetchSessionNames(items)
+    return items.mapNotNull { HubJson.ask(it, at(), sessionName(it.str("session_id"))) }
+  }
 
   override suspend fun now(): NowSnapshot = mapped {
     val info = info()
     val home = transport.json("GET", "/api/v1/home").obj() ?: throw HubException.Unreachable("unreadable")
     val n = at()
-    val asksMapped = asks((home["waiting_items"] ?: JsonNull).rows())
-    val recent = (home["recent"] ?: JsonNull).rows().mapNotNull { HubJson.event(it, n) }
     val liveRows = transport.json("GET", "/api/v1/sessions?live=1").rows("sessions", "items")
     liveRows.forEach { r -> r.str("id")?.let { id -> sessionNames[id] = r.str("session_name") ?: id } }
+    val asksMapped = asks((home["waiting_items"] ?: JsonNull).rows())
+    val recent = (home["recent"] ?: JsonNull).rows().mapNotNull { HubJson.event(it, n) }
     val live = liveRows.mapNotNull { HubJson.session(it, n, { id -> sessionNames[id] }) }
     NowSnapshot(
       info = info, asOf = n, asks = asksMapped,

@@ -92,17 +92,20 @@ class HubTransport(
       // Sessions die quietly while the phone idles, and nothing says so until a request waits on one. After a pause, start fresh.
       val idleFor = System.nanoTime() - lastAnswerNanos
       if (lastAnswerNanos != 0L && idleFor > TimeUnit.MILLISECONDS.toNanos(idleMillis)) http.connectionPool.evictAll()
+      val reused = http.connectionPool.connectionCount() > 0
       try {
-        // A read gets a short first try: a session that died while idle gives no error, only silence.
-        attempt(if (method == "GET") http.newBuilder().callTimeout(firstReadMillis, TimeUnit.MILLISECONDS).build() else http, method, path, body, accept)
+        // A reused read gets a short first try: a session that died while idle gives no error, only silence.
+        // A cold connect uses the full call timeout so a slow dial is not cut off and started over.
+        val client = if (method == "GET" && reused) http.newBuilder().callTimeout(firstReadMillis, TimeUnit.MILLISECONDS).build() else http
+        attempt(client, method, path, body, accept)
       } catch (e: HttpProblem) {
         if (e.status == 401 && e.reason == "device_unpaired") unpaired = true
         throw e
       } catch (e: IOException) {
         if (unpaired) throw HubException.Unpaired()
-        // A session that died while the phone was idle looks alive until a write fails. A read is safe to
-        // repeat, so it goes once more over a fresh session; a write is not repeated here.
-        if (method == "GET") {
+        // A session that died while the phone was idle looks alive until a write fails. A read on a reused
+        // session is safe to repeat once over a fresh session; a cold connect or a write is not repeated here.
+        if (method == "GET" && reused) {
           http.connectionPool.evictAll()
           try {
             return@withContext attempt(http, method, path, body, accept)

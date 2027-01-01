@@ -46,6 +46,16 @@ class WaitProbeTest {
     assertTrue(standings { throw IllegalStateException("handshake dropped") }.all { it == Standing.Pending })
   }
 
+  @Test fun `a failed cold dial during the wait is attempted only once per poll`() {
+    var attempts = 0
+    val s = standings(times = 2) {
+      attempts++
+      throw java.io.IOException("no route")
+    }
+    assertTrue(s.all { it == Standing.Pending })
+    assertEquals(2, attempts)
+  }
+
   @Test fun `a pending refusal is a wait, not an unpairing`() {
     assertTrue(standings { RefusedPipe(closed(4004, "pending")) }.all { it == Standing.Pending })
     assertTrue(standings { RefusedPipe(null, refused("pending", 4004)) }.all { it == Standing.Pending })

@@ -34,6 +34,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.agync.agenthub.data.AppContainer
+import dev.agync.agenthub.data.Connection
 import dev.agync.agenthub.data.DevicePrefs
 import dev.agync.agenthub.data.HubRepository
 import dev.agync.agenthub.data.UnpairOutcome
@@ -237,6 +238,12 @@ private fun MainShell(container: AppContainer, repo: HubRepository, platform: Pl
   LaunchedEffect(repo.hub.id) {
     repo.refresh()
     nowVm.show()
+  }
+  LaunchedEffect(repo.hub.id, state.snapshot == null && state.connection is Connection.Online) {
+    if (state.snapshot == null && state.connection is Connection.Online) {
+      repo.refresh()
+      nowVm.show()
+    }
   }
   // The steady list keeps its order for as long as Now stays up, and is put together again on coming back to it.
   LaunchedEffect(route == Route.Now) { if (route == Route.Now) nowVm.enteredNow() else nowVm.leftNow() }

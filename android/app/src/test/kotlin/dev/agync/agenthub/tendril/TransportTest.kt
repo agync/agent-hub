@@ -417,6 +417,62 @@ class TransportTest {
     assertThrows(HubException.Unreachable::class.java) { runBlocking { c.info() } }
   }
 
+  @Test fun `a cold GET is not aborted at firstReadMillis`() = runBlocking {
+    respond = { json(body = """{"state":"active","hub":{"name":"home-lab","version":"1.15.0"},"phone_api":1}""") }
+    var opened = 0
+    val c = TendrilHubClient(
+      HubTransport(firstReadMillis = 100) {
+        opened++
+        Thread.sleep(250)
+        SocketPipe(server.port).also(pipes::add)
+      },
+      Fixtures.clock(),
+    )
+    assertEquals("home-lab", c.info().name)
+    assertEquals(1, opened)
+  }
+
+  @Test fun `a cold GET whose connect fails is not retried`() {
+    var opened = 0
+    val c = TendrilHubClient(
+      HubTransport {
+        opened++
+        throw java.io.IOException("no route")
+      },
+      Fixtures.clock(),
+    )
+    assertThrows(HubException.Unreachable::class.java) { runBlocking { c.info() } }
+    assertEquals(1, opened)
+  }
+
+  @Test fun `now reuses live session names and fetches each distinct non-live session once`() = runBlocking {
+    respond = { req ->
+      when (req.url.encodedPath) {
+        "/api/v1/devices/me" -> json(body = """{"state":"active","hub":{"name":"home-lab","version":"1.15.0"},"phone_api":1}""")
+        "/api/v1/home" -> json(
+          body = """{"waiting_items":[
+            {"event_id":"E1","kind":"question","status":"action","summary":"q1","session_id":"s-live"},
+            {"event_id":"E2","kind":"question","status":"action","summary":"q2","session_id":"s-ended-1"},
+            {"event_id":"E3","kind":"question","status":"action","summary":"q3","session_id":"s-ended-1"},
+            {"event_id":"E4","kind":"question","status":"action","summary":"q4","session_id":"s-ended-2"}],
+            "recent":[]}""",
+        )
+        "/api/v1/sessions" -> json(body = """{"sessions":[{"id":"s-live","session_name":"live-session","status":"active","live":true}]}""")
+        "/api/v1/sessions/s-ended-1" -> json(body = """{"id":"s-ended-1","session_name":"ended-one"}""")
+        "/api/v1/sessions/s-ended-2" -> json(body = """{"id":"s-ended-2","session_name":"ended-two"}""")
+        else -> json(404, "{}")
+      }
+    }
+    val snap = client().now()
+    assertEquals("live-session", snap.asks.first { it.id == "E1" }.agent)
+    assertEquals("ended-one", snap.asks.first { it.id == "E2" }.agent)
+    assertEquals("ended-one", snap.asks.first { it.id == "E3" }.agent)
+    assertEquals("ended-two", snap.asks.first { it.id == "E4" }.agent)
+    assertEquals(0, seen.count { it.url.encodedPath == "/api/v1/sessions/s-live" })
+    assertEquals(1, seen.count { it.url.encodedPath == "/api/v1/sessions/s-ended-1" })
+    assertEquals(1, seen.count { it.url.encodedPath == "/api/v1/sessions/s-ended-2" })
+  }
+
   @Test fun `an idea is resolved, cleared and replied to on its own routes`() = runBlocking {
     respond = { json(body = """{"id":"x"}""") }
     val c = client()
