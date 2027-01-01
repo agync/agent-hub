@@ -15,10 +15,20 @@ import kotlinx.coroutines.flow.update
 /** A speech engine that records what it was asked to say. [finish] plays the speech through to its end. */
 class FakeSpeaker : Speaker {
   val said = mutableListOf<String>()
+  var warmedUp = false
+  val prepared = mutableListOf<List<String>>()
   var released = false
   var releasedNow = false
   var stops = 0
   private var calls = mutableListOf<Triple<List<String>, (Int) -> Unit, () -> Unit>>()
+
+  override fun warmUp() {
+    warmedUp = true
+  }
+
+  override fun prepare(phrases: List<String>) {
+    prepared += phrases
+  }
 
   override fun speak(phrases: List<String>, flush: Boolean, onStart: (Int) -> Unit, onDone: () -> Unit) {
     if (flush) calls.clear()

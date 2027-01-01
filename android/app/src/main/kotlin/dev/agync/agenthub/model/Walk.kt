@@ -212,6 +212,25 @@ class WalkMachine(
     return listOf(WalkEffect.StartRun)
   }
 
+  private data class AskReadout(val screenReason: String?, val phrases: List<Phrase>, val spoken: List<String>)
+
+  private fun buildReadout(ask: Ask, confidential: Boolean, pile: Pile?): AskReadout {
+    val reason = Readout.needsScreen(ask)
+    if (reason != null && !confidential) {
+      val said = listOf(Readout.phrases(ask, ReadMode.Titles, false, zone, now()).first().text, AskText.why(ask), "This one needs a screen: $reason. It waits on Now.")
+      return AskReadout(screenReason = reason, phrases = emptyList(), spoken = said)
+    }
+    val phrases = Readout.phrases(ask, state.mode, confidential, zone, now()) + listOfNotNull(pile?.takeIf { !confidential }?.let { Phrase(Readout.pile(it), offer = true) })
+    return AskReadout(screenReason = null, phrases = phrases, spoken = phrases.map { it.text })
+  }
+
+  /**
+   * Returns the exact phrases that [WalkEffect.Speak] would speak for [ask], or an empty list in captions mode.
+   * Does not mutate machine state.
+   */
+  fun previewPhrases(ask: Ask, confidential: Boolean, pile: Pile? = null): List<String> =
+    if (!speakable()) emptyList() else buildReadout(ask, confidential, pile).spoken
+
   /**
    * The run put [ask] on screen. An ask that does not read well aloud is read as its title and why, then handed back.
    * [pile], when the ask is in one, adds a line saying the others can be answered with a tap on screen.
@@ -221,24 +240,23 @@ class WalkMachine(
     if (state.phase is WalkPhase.Empty || state.phase is WalkPhase.Ended) return emptyList()
     this.last = last
     val stop = if (state.phase is WalkPhase.Listening) listOf(WalkEffect.CancelListening) else emptyList()
-    val reason = Readout.needsScreen(ask)
-    if (reason != null && !confidential) {
-      val said = listOf(Readout.phrases(ask, ReadMode.Titles, false, zone, now()).first().text, AskText.why(ask), "This one needs a screen: $reason. It waits on Now.")
+    val readout = buildReadout(ask, confidential, pile)
+    if (readout.screenReason != null) {
+      val reason = readout.screenReason
       handedBack = true
       set(state.copy(handedBack = state.handedBack + (ask to reason), notice = "The last ask needs a screen: $reason. It waits on Now.", picked = null))
-      return stop + (if (speakable()) listOf(WalkEffect.Speak(said, flush = false)) else emptyList()) + WalkEffect.Skip(ask)
+      return stop + (if (speakable()) listOf(WalkEffect.Speak(readout.spoken, flush = false)) else emptyList()) + WalkEffect.Skip(ask)
     }
-    val phrases = Readout.phrases(ask, state.mode, confidential, zone, now()) + listOfNotNull(pile?.takeIf { !confidential }?.let { Phrase(Readout.pile(it), offer = true) })
     val keep = handedBack
     handedBack = false
     set(
       state.copy(
-        ask = ask, confidential = confidential, phrases = phrases, picked = null, notice = if (keep) state.notice else null,
+        ask = ask, confidential = confidential, phrases = readout.phrases, picked = null, notice = if (keep) state.notice else null,
         phase = WalkPhase.Reading(if (speakable()) 0 else null),
       ),
     )
     if (!speakable()) return stop + if (state.listenAfter && state.voiceFirst) listen() else emptyList()
-    return stop + WalkEffect.Speak(phrases.map { it.text }, flush = false)
+    return stop + WalkEffect.Speak(readout.spoken, flush = false)
   }
 
   /** The speech engine began phrase [index] of the ask. */

@@ -682,15 +682,35 @@ private fun WalkRoute(
     if (started) nowVm.closeRun()
     nav.pop()
   }
-  LaunchedEffect(Unit) { controller.on { open(nowUi.offer != null, platform.voice.micAllowed()) } }
+  fun isConfidential(ask: Ask): Boolean = confidential?.contains(ask.project) ?: true
+  val offer = nowUi.offer
+  LaunchedEffect(Unit) { controller.on { open(offer != null, platform.voice.micAllowed()) } }
+  LaunchedEffect(offer != null) { if (offer != null) controller.warmUp() }
   LaunchedEffect(walk.phase == dev.agync.agenthub.model.WalkPhase.Checked && walk.firstCheck) {
     if (walk.phase == dev.agync.agenthub.model.WalkPhase.Checked && walk.firstCheck) container.prefs.update { it.copy(walkPrivacyShown = true) }
+  }
+  LaunchedEffect(walk.phase, walk.mode, offer?.all?.firstOrNull()?.id, projectsKnown) {
+    val preparing =
+      walk.phase == dev.agync.agenthub.model.WalkPhase.Checking ||
+        walk.phase is dev.agync.agenthub.model.WalkPhase.SpeakerQuestion ||
+        walk.phase == dev.agync.agenthub.model.WalkPhase.Checked
+    if (preparing && projectsKnown && offer != null && walk.mode != dev.agync.agenthub.model.ReadMode.Captions) {
+      val first = offer.all.firstOrNull() ?: return@LaunchedEffect
+      val firstPile = dev.agync.agenthub.model.Piles.offer(first, offer.all, nowUi.now)
+      controller.prepare(controller.previewPhrases(first, confidential = isConfidential(first), pile = firstPile))
+    }
+  }
+  LaunchedEffect(run?.nextAsk?.id, walk.mode, projectsKnown) {
+    if (run != null && projectsKnown && walk.mode != dev.agync.agenthub.model.ReadMode.Captions) {
+      val next = run.nextAsk ?: return@LaunchedEffect
+      controller.prepare(controller.previewPhrases(next, confidential = isConfidential(next), pile = run.nextPile))
+    }
   }
   val current = run?.current?.takeIf { started }
   LaunchedEffect(current?.id, projectsKnown) {
     if (current != null && projectsKnown) {
       val asks = run.run.asks
-      controller.on { shown(current, confidential?.contains(current.project) ?: true, last = asks.lastOrNull()?.id == current.id, pile = run.pile) }
+      controller.on { shown(current, isConfidential(current), last = asks.lastOrNull()?.id == current.id, pile = run.pile) }
     }
   }
   LaunchedEffect(started && run?.done != null) { if (started && run?.done != null) controller.on { runDone() } }

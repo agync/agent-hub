@@ -164,6 +164,7 @@ data class RunDone(
 data class RunView(
   val run: FocusRun, val current: Ask?, val position: String, val undo: UndoBar?, val done: RunDone?, val pile: Pile? = null,
   val follow: FollowBar? = null, val targets: Map<String, FollowTarget> = emptyMap(),
+  val nextAsk: Ask? = null, val nextPile: Pile? = null,
 ) {
   companion object {
     /** [sent] is what this phone sent per ask, and [unsent] the asks whose answer still waits in the outbox: neither can be followed up yet. */
@@ -185,9 +186,18 @@ data class RunView(
       val follow = if (undo != null) null else run.outcomes.keys.lastOrNull { it in targets }?.let { id -> targets.getValue(id).let { t -> FollowBar(t, "Sent to ${t.ask.agent}: ${t.label}") } }
       if (!run.done) {
         // The ask as the hub has it now: an agent's reply may have added to it since the run began.
+        fun eligible(a: Ask): Boolean = a.id !in run.outcomes && a.id in waiting
         val current = run.asks[run.index].let { latest[it.id] ?: it }
-        val candidates = run.asks.filterIndexed { i, a -> i >= run.index && a.id !in run.outcomes && a.id in waiting }
-        return RunView(run, current, run.position(), undo, null, Piles.offer(current, candidates, now), follow, targets)
+        val candidates = run.asks.filterIndexed { i, a -> i >= run.index && eligible(a) }
+        val nextIndex = run.asks.indices.firstOrNull { i -> i > run.index && eligible(run.asks[i]) }
+        var nextAsk: Ask? = null
+        var nextPile: Pile? = null
+        if (nextIndex != null) {
+          val resolved = run.asks[nextIndex].let { latest[it.id] ?: it }
+          nextAsk = resolved
+          nextPile = Piles.offer(resolved, run.asks.filterIndexed { i, a -> i >= nextIndex && eligible(a) }, now)
+        }
+        return RunView(run, current, run.position(), undo, null, Piles.offer(current, candidates, now), follow, targets, nextAsk, nextPile)
       }
       val answered = run.asks.mapNotNull { a -> (run.outcomes[a.id] as? RunOutcome.Answered)?.let { a to it.label } }
       val left = steady.rows.filter { it.state is RowState.Open || it.state is RowState.Later }.map { it.ask }

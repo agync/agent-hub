@@ -4,9 +4,15 @@ import dev.agync.agenthub.model.AnswerOption
 import dev.agync.agenthub.model.AnswerOptions
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskKind
+import dev.agync.agenthub.model.AudioReport
+import dev.agync.agenthub.model.MicKind
 import dev.agync.agenthub.model.NudgeAsk
+import dev.agync.agenthub.model.Piles
+import dev.agync.agenthub.model.ReadMode
+import dev.agync.agenthub.model.Receipts
 import dev.agync.agenthub.model.SpeakerReads
 import dev.agync.agenthub.model.WaitingOn
+import dev.agync.agenthub.model.WalkEffect
 import dev.agync.agenthub.model.WalkMachine
 import dev.agync.agenthub.model.WalkPhase
 import java.time.Instant
@@ -209,5 +215,66 @@ class WalkControllerTest {
     c.on { start() }
     assertEquals(WalkPhase.Ended, c.state.value.phase)
     assertTrue(kit.speakers.all { it.released })
+  }
+
+  @Test fun `check warms up the speaker`() {
+    val (c, kit, _) = rig()
+    c.on { open(true, kit.allowed) }
+    assertEquals(1, kit.speakers.size)
+    assertTrue(kit.speaker!!.warmedUp)
+  }
+
+  @Test fun `prepare forwards phrases to the speaker and ignores empty or closed calls`() {
+    val (c, kit, _) = rig()
+    c.prepare(emptyList())
+    assertTrue(kit.speakers.isEmpty())
+    val phrases = listOf("First phrase.", "Second phrase.")
+    c.prepare(phrases)
+    assertEquals(listOf(phrases), kit.speaker!!.prepared)
+    c.close()
+    c.prepare(listOf("After close."))
+    assertEquals(1, kit.speakers.size)
+    assertEquals(listOf(phrases), kit.speaker!!.prepared)
+  }
+
+  @Test fun `previewPhrases matches spoken phrases for normal pile needsScreen and confidential asks`() {
+    val machine = WalkMachine(null, zone = ZoneOffset.UTC, now = { now })
+    val pileAsk1 = ask.copy(project = "hub", receipts = Receipts(session = "s1"))
+    val pileAsk2 = pileAsk1.copy(id = "Q2", sentence = "Which branch should 1.23 be cut from?")
+    val pile = Piles.offer(pileAsk1, listOf(pileAsk1, pileAsk2), now)!!
+    val codeAsk = ask.copy(id = "Q3", prose = "```kotlin\nval x = 1\n```")
+
+    machine.open(hasAsks = true, micAllowed = true)
+    machine.start()
+    val stateBefore = machine.state
+
+    val normalPreview = machine.previewPhrases(ask, confidential = false)
+    assertEquals(stateBefore, machine.state)
+    val normalSpoken = machine.shown(ask, confidential = false).filterIsInstance<WalkEffect.Speak>().single().phrases
+    assertEquals(normalSpoken, normalPreview)
+
+    val pilePreview = machine.previewPhrases(pileAsk1, confidential = false, pile = pile)
+    val pileSpoken = machine.shown(pileAsk1, confidential = false, pile = pile).filterIsInstance<WalkEffect.Speak>().single().phrases
+    assertEquals(pileSpoken, pilePreview)
+    assertTrue(pilePreview.last().contains("Answer 2 together"))
+
+    val screenPreview = machine.previewPhrases(codeAsk, confidential = false)
+    val screenSpoken = machine.shown(codeAsk, confidential = false).filterIsInstance<WalkEffect.Speak>().single().phrases
+    assertEquals(screenSpoken, screenPreview)
+    assertTrue(screenPreview.last().contains("needs a screen"))
+
+    val confidentialPreview = machine.previewPhrases(pileAsk1, confidential = true, pile = pile)
+    val confidentialSpoken = machine.shown(pileAsk1, confidential = true, pile = pile).filterIsInstance<WalkEffect.Speak>().single().phrases
+    assertEquals(confidentialSpoken, confidentialPreview)
+  }
+
+  @Test fun `previewPhrases returns empty in captions mode`() {
+    val (c, _, _) = rig()
+    c.on { open(true, true) }
+    c.on { checked(AudioReport(MicKind.Phone, headphones = false, sample = null, onDevice = true, micAllowed = false)) }
+    assertTrue(c.previewPhrases(ask, confidential = false).isNotEmpty())
+    c.on { start(other = true) }
+    assertEquals(ReadMode.Captions, c.state.value.mode)
+    assertEquals(emptyList<String>(), c.previewPhrases(ask, confidential = false))
   }
 }

@@ -4,6 +4,7 @@ import dev.agync.agenthub.model.AnswerOption
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AudioReport
 import dev.agync.agenthub.model.NudgeAsk
+import dev.agync.agenthub.model.Pile
 import dev.agync.agenthub.model.SpeakerReads
 import dev.agync.agenthub.model.WalkEffect
 import dev.agync.agenthub.model.WalkMachine
@@ -20,6 +21,12 @@ import kotlinx.coroutines.launch
  * last, unless a later call flushed it first.
  */
 interface Speaker {
+  /** Hints that speech is likely soon so the engine can load without blocking main. */
+  fun warmUp() {}
+
+  /** Hints that [phrases] are likely to be spoken soon so the engine can pre-synthesize them. */
+  fun prepare(phrases: List<String>) {}
+
   fun speak(phrases: List<String>, flush: Boolean, onStart: (Int) -> Unit, onDone: () -> Unit)
 
   fun stop()
@@ -160,10 +167,29 @@ class WalkController(
     }
   }
 
+  /** Ensures the speaker exists and warms up its engine in the background. */
+  fun warmUp() {
+    if (closed) return
+    val s = speaker ?: kit.speaker(rate).also { speaker = it }
+    s.warmUp()
+  }
+
+  /** Pre-synthesizes [phrases] ahead of playback when supported by the speaker. */
+  fun prepare(phrases: List<String>) {
+    if (closed || phrases.isEmpty()) return
+    val s = speaker ?: kit.speaker(rate).also { speaker = it }
+    s.prepare(phrases)
+  }
+
+  /** Returns the exact phrases that will be spoken for [ask] in the current mode, without mutating state. */
+  fun previewPhrases(ask: Ask, confidential: Boolean, pile: Pile? = null): List<String> =
+    machine.previewPhrases(ask, confidential, pile)
+
   private fun run(e: WalkEffect) {
     when (e) {
       WalkEffect.AskForMic -> host.askForMic { ok -> on { micAnswered(ok) } }
       is WalkEffect.Check -> {
+        warmUp()
         check?.cancel()
         check = scope.launch { val r = kit.check(e.micAllowed); on { checked(r) } }
       }
