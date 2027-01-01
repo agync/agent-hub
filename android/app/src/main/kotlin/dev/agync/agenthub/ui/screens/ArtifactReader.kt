@@ -196,7 +196,26 @@ fun ViewerScreen(
           }
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(c.raised)) {
-          if (sealed && plain == null) androidx.compose.runtime.key(v.shownVersion) { ProtectedBody(v, gate, hubId, { plain = it }, handle) } else SandboxedPage(v.html.takeIf { !sealed } ?: Unlocked.page(v, plain.orEmpty()), handle = handle)
+          if (sealed && plain == null) {
+            androidx.compose.runtime.key(v.shownVersion) { ProtectedBody(v, gate, hubId, { plain = it }, handle) }
+          } else {
+            SandboxedPage(
+              v.html.takeIf { !sealed } ?: Unlocked.page(v, plain.orEmpty()),
+              handle = handle,
+              onCommentSelection =
+                if (sealed || v.offline) {
+                  null
+                } else {
+                  ({ finishMode: () -> Unit ->
+                    handle.selection { sel ->
+                      finishMode()
+                      composeSelection = sel
+                      sheet = ViewerSheet.Compose
+                    }
+                  })
+                },
+            )
+          }
         }
         saved?.let { SavedNote(it, { files.open(it) }, files::showInFiles) { vm.saved.value = null } }
         if (!sealed || plain != null) {

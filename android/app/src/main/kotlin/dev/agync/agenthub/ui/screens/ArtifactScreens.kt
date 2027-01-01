@@ -1,10 +1,17 @@
 package dev.agync.agenthub.ui.screens
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Rect
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -213,10 +220,128 @@ open class PageHandle {
   }
 }
 
+internal const val COMMENT_MENU_ID = 0x43_4f_4d_4d
+
+/** Keeps the floating selection bar focused on Comment, Copy, and Select all when commenting is enabled. */
+internal class SelectionActionModeCallback(
+  private val delegate: ActionMode.Callback,
+  private val commentHandler: () -> ((onDone: () -> Unit) -> Unit)?,
+) : ActionMode.Callback {
+  override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
+    val created = delegate.onCreateActionMode(mode, menu)
+    if (created) updateMenu(menu)
+    return created
+  }
+
+  override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+    val changedByDelegate = delegate.onPrepareActionMode(mode, menu)
+    val changedByUs = updateMenu(menu)
+    return changedByDelegate || changedByUs
+  }
+
+  override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+    if (item.itemId == COMMENT_MENU_ID) {
+      val handler = commentHandler() ?: return false
+      handler { mode.finish() }
+      return true
+    }
+    return delegate.onActionItemClicked(mode, item)
+  }
+
+  override fun onDestroyActionMode(mode: ActionMode) {
+    delegate.onDestroyActionMode(mode)
+  }
+
+  private fun updateMenu(menu: Menu): Boolean {
+    if (commentHandler() == null) return false
+    var changed = false
+    val keptIds = mutableSetOf(COMMENT_MENU_ID)
+    for (i in 0 until menu.size()) {
+      val item = menu.getItem(i)
+      if (isKeptItem(item)) keptIds += item.itemId
+    }
+    val removeIds = mutableListOf<Int>()
+    for (i in 0 until menu.size()) {
+      val item = menu.getItem(i)
+      if (isKeptItem(item)) continue
+      if (item.itemId !in keptIds) {
+        removeIds += item.itemId
+      } else if (item.isVisible) {
+        item.setVisible(false)
+        changed = true
+      }
+    }
+    for (id in removeIds) {
+      menu.removeItem(id)
+      changed = true
+    }
+    val existing = menu.findItem(COMMENT_MENU_ID)
+    if (existing == null) {
+      val item = menu.add(Menu.NONE, COMMENT_MENU_ID, 0, "Comment")
+      item.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+      changed = true
+    } else {
+      existing.setShowAsAction(MenuItem.SHOW_AS_ACTION_ALWAYS)
+    }
+    return changed
+  }
+
+  private fun isKeptItem(item: MenuItem): Boolean {
+    val id = item.itemId
+    if (id == COMMENT_MENU_ID || id == android.R.id.copy || id == android.R.id.selectAll) return true
+    val title = item.title?.toString()?.trim()?.lowercase(Locale.ROOT) ?: return false
+    return title == "copy" || title == "select all"
+  }
+}
+
+/** Preserves [ActionMode.Callback2.onGetContentRect] so floating selection menus stay anchored to the highlight. */
+internal class SelectionActionModeCallback2(
+  private val delegate: ActionMode.Callback2,
+  commentHandler: () -> ((onDone: () -> Unit) -> Unit)?,
+) : ActionMode.Callback2() {
+  private val inner = SelectionActionModeCallback(delegate, commentHandler)
+
+  override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean = inner.onCreateActionMode(mode, menu)
+
+  override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean = inner.onPrepareActionMode(mode, menu)
+
+  override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean = inner.onActionItemClicked(mode, item)
+
+  override fun onDestroyActionMode(mode: ActionMode) {
+    inner.onDestroyActionMode(mode)
+  }
+
+  override fun onGetContentRect(mode: ActionMode?, view: View?, outRect: Rect?) {
+    delegate.onGetContentRect(mode, view, outRect)
+  }
+}
+
+internal class ReaderWebView(context: Context) : WebView(context) {
+  var onCommentSelection: ((onDone: () -> Unit) -> Unit)? = null
+
+  override fun startActionMode(callback: ActionMode.Callback?): ActionMode? =
+    super.startActionMode(callback?.let(::wrapCallback))
+
+  override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? =
+    super.startActionMode(callback?.let(::wrapCallback), type)
+
+  private fun wrapCallback(callback: ActionMode.Callback): ActionMode.Callback =
+    if (callback is ActionMode.Callback2) {
+      SelectionActionModeCallback2(callback) { onCommentSelection }
+    } else {
+      SelectionActionModeCallback(callback) { onCommentSelection }
+    }
+}
+
 /** The page in a web view that can load nothing from the network and exposes nothing of the app. */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun SandboxedPage(html: String, modifier: Modifier = Modifier, handle: PageHandle? = null) {
+fun SandboxedPage(
+  html: String,
+  modifier: Modifier = Modifier,
+  handle: PageHandle? = null,
+  onCommentSelection: ((onDone: () -> Unit) -> Unit)? = null,
+) {
   if (LocalInspectionMode.current) {
     Box(modifier.fillMaxSize())
     return
@@ -224,7 +349,7 @@ fun SandboxedPage(html: String, modifier: Modifier = Modifier, handle: PageHandl
   AndroidView(
     modifier = modifier.fillMaxSize(),
     factory = { ctx ->
-      WebView(ctx).apply {
+      ReaderWebView(ctx).apply {
         settings.javaScriptEnabled = true
         settings.allowFileAccess = false
         settings.allowContentAccess = false
@@ -241,7 +366,11 @@ fun SandboxedPage(html: String, modifier: Modifier = Modifier, handle: PageHandl
         handle?.view = this
       }
     },
-    update = { handle?.view = it; loadIfChanged(it, html) },
+    update = {
+      handle?.view = it
+      it.onCommentSelection = onCommentSelection
+      loadIfChanged(it, html)
+    },
     onRelease = { if (handle?.view === it) handle.view = null },
   )
 }
