@@ -32,6 +32,11 @@ any access rule.
 - **One engine everywhere.** The hub event store, per-session AgentFS files,
   and artifact storage all run on the Turso Database Rust engine. No libSQL,
   no SQLite C bindings, no two-engine split.
+- **Turso upgrades must test existing stores.** A `turso` bump can pass every
+  fresh-store test while breaking existing stores' on-disk `search_fts`
+  segments on startup (requiring a rebuild migration). Follow the engine
+  upgrade checklist in [vendor/agentfs-sdk/PATCHES.md](vendor/agentfs-sdk/PATCHES.md)
+  before merging any `turso` bump.
 - **Real AgentFS, server-side, per session and per project.** The hub wraps
   AgentFS; it never reimplements it. One AgentFS file per session holds that
   session's KV state, append-only audit log, and POSIX-like filesystem. One
