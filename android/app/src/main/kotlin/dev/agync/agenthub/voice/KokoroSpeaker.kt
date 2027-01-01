@@ -403,6 +403,7 @@ internal class KokoroSpeaker(
           interruptActiveTrack()
           playQueue.clear()
           pipeline.clearPendingUrgent()
+          interruptPlayThreadLocked()
         }
       } else {
         generation.get()
@@ -432,6 +433,7 @@ internal class KokoroSpeaker(
       interruptActiveTrack()
       playQueue.clear()
       pipeline.clearPendingUrgent()
+      interruptPlayThreadLocked()
       playCondition.signalAll()
     }
   }
@@ -470,6 +472,10 @@ internal class KokoroSpeaker(
     }
   }
 
+  private fun interruptPlayThreadLocked() {
+    playThread?.takeIf { it !== Thread.currentThread() }?.interrupt()
+  }
+
   private fun isCancelled(gen: Int): Boolean = dead || generation.get() != gen
 
   private fun interruptActiveTrack() {
@@ -489,7 +495,12 @@ internal class KokoroSpeaker(
       while (true) {
         if (dead) return null
         val next = playQueue.pollFirst()
-        if (next != null) return next
+        if (next != null) {
+          if (next.gen != generation.get()) continue
+          // Clear any stale interrupt left by a stop or flush for an earlier generation.
+          Thread.interrupted()
+          return next
+        }
         if (releasing) return null
         try {
           playCondition.await()

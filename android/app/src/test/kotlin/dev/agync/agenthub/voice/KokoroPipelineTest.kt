@@ -4,9 +4,11 @@ import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -168,6 +170,76 @@ class KokoroPipelineTest {
       assertEquals("kokoro-synth", shutdownThread.get())
     } finally {
       release.countDown()
+      pipeline.shutdown(now = true)
+    }
+  }
+
+  @Test fun `interrupting a waiter on an active slow synthesis unblocks immediately while cached requests hit`() {
+    val cachedAudio = SynthesizedAudio(floatArrayOf(0.25f), 24_000)
+    val slowAudio = SynthesizedAudio(floatArrayOf(0.75f), 24_000)
+    val slowEntered = CountDownLatch(1)
+    val releaseSlow = CountDownLatch(1)
+    val waiterStarted = CountDownLatch(1)
+    val waiterInterrupted = CountDownLatch(1)
+    val waiterSawInterrupt = AtomicBoolean(false)
+    val pipeline = SynthesisPipeline(
+      synthesize = { phrase, _, _ ->
+        if (phrase == "slow") {
+          slowEntered.countDown()
+          releaseSlow.await(5, TimeUnit.SECONDS)
+          slowAudio
+        } else {
+          cachedAudio
+        }
+      },
+    )
+    var waiter: Thread? = null
+    try {
+      val cachedKey = CacheKey("cached", sid = 0, speed = 1f)
+      assertEquals(cachedAudio, pipeline.request(cachedKey, urgent = true).get(5, TimeUnit.SECONDS))
+
+      val slowKey = CacheKey("slow", sid = 0, speed = 1f)
+      val slowFuture = pipeline.request(slowKey, urgent = true)
+      assertTrue(slowEntered.await(5, TimeUnit.SECONDS))
+
+      val queuedFuture = pipeline.request(CacheKey("queued", sid = 0, speed = 1f), urgent = true)
+      pipeline.clearPendingUrgent()
+      assertTrue(queuedFuture.isCancelled)
+      assertFalse(slowFuture.isCancelled)
+
+      waiter = Thread(
+        {
+          waiterStarted.countDown()
+          try {
+            slowFuture.get()
+          } catch (_: InterruptedException) {
+            waiterSawInterrupt.set(true)
+          } finally {
+            waiterInterrupted.countDown()
+          }
+        },
+        "test-slow-waiter",
+      ).apply {
+        isDaemon = true
+        start()
+      }
+      assertTrue(waiterStarted.await(5, TimeUnit.SECONDS))
+
+      waiter.interrupt()
+      assertTrue(waiterInterrupted.await(5, TimeUnit.SECONDS))
+      assertTrue(waiterSawInterrupt.get())
+      assertFalse(slowFuture.isDone)
+
+      val hit = pipeline.request(cachedKey, urgent = true)
+      assertTrue(hit.isDone)
+      assertEquals(cachedAudio, hit.get())
+
+      releaseSlow.countDown()
+      assertEquals(slowAudio, slowFuture.get(5, TimeUnit.SECONDS))
+    } finally {
+      releaseSlow.countDown()
+      waiter?.interrupt()
+      waiter?.join(5_000)
       pipeline.shutdown(now = true)
     }
   }

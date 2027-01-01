@@ -700,8 +700,8 @@ private fun WalkRoute(
       controller.prepare(controller.previewPhrases(first, confidential = isConfidential(first), pile = firstPile))
     }
   }
-  LaunchedEffect(run?.nextAsk?.id, walk.mode, projectsKnown) {
-    if (run != null && projectsKnown && walk.mode != dev.agync.agenthub.model.ReadMode.Captions) {
+  LaunchedEffect(started, run?.nextAsk?.id, walk.mode, projectsKnown) {
+    if (started && run != null && projectsKnown && walk.mode != dev.agync.agenthub.model.ReadMode.Captions) {
       val next = run.nextAsk ?: return@LaunchedEffect
       controller.prepare(controller.previewPhrases(next, confidential = isConfidential(next), pile = run.nextPile))
     }
