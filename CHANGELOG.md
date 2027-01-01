@@ -4,6 +4,13 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.32.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.31.0...agent-hub-v1.32.0) (2027-01-01)
+
+
+### Bug Fixes
+
+* **android:** use Kokoro v1.0 lexicon pack for sherpa-onnx v2 ([9ecea9f](https://github.com/agync/agent-hub/commit/9ecea9f02492e4b6c347c26da0292b47524b934f))
+
 ## [1.31.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.30.0...agent-hub-v1.31.0) (2027-01-01)
 
 
