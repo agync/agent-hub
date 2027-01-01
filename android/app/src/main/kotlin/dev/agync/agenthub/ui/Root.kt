@@ -134,6 +134,9 @@ interface Platform {
   /** The phone's speech engines, for walk mode. */
   val voice: dev.agync.agenthub.voice.VoiceKit
 
+  /** Optional downloadable speech model packs for walk mode. */
+  val voiceModels: dev.agync.agenthub.data.VoiceModelManager? get() = null
+
   val protectedGate: ProtectedGate
 
   /** The share sheet and the save screen, for an artifact as a file. */
@@ -398,13 +401,30 @@ private fun RouteContent(
     is Route.Item -> ItemRoute(route.askId, container, repo, nav, platform, gated, sheet, heldOrder = nowVm::heldOrder)
     Route.Run -> RunRoute(nowVm, nowUi, fmt, nav, gated, platform)
     Route.Walk -> WalkRoute(container, repo, nowVm, nowUi, prefs, platform, nav, gated)
-    Route.Voice ->
+    Route.Voice -> {
+      val models = platform.voiceModels
+      val modelsState =
+        models?.state?.collectAsStateWithLifecycle()?.value
+          ?: dev.agync.agenthub.model.VoiceModelsState()
+      val kokoroReady = modelsState.kokoro is dev.agync.agenthub.model.ModelState.Ready
+      val tinyAsrReady = modelsState.tinyAsr is dev.agync.agenthub.model.ModelState.Ready
+      val voiceInfo = remember(prefs.ttsEngine, prefs.sttEngine, prefs.ttsVoiceId, kokoroReady, tinyAsrReady) {
+        platform.voice.info()
+      }
       VoiceSettingsScreen(
-        platform.voice.info(), prefs, onBack = { nav.pop() },
+        voiceInfo, prefs, onBack = { nav.pop() },
         onSpeed = { s -> container.prefs.update { it.copy(voiceSpeed = s) } },
         onSpeaker = { r -> container.prefs.update { it.copy(speakerReads = r.key) } },
         onListenAfter = { v -> container.prefs.update { it.copy(listenAfterReading = v) } },
+        modelsState = modelsState,
+        onSelectTts = { engine, voiceId -> container.prefs.update { it.copy(ttsEngine = engine.key, ttsVoiceId = voiceId) } },
+        onSelectStt = { engine -> container.prefs.update { it.copy(sttEngine = engine.key) } },
+        onDownloadModel = { pack -> models?.download(pack) },
+        onCancelModel = { pack -> models?.cancel(pack) },
+        onDeleteModel = { pack -> models?.delete(pack) },
+        onPreviewVoice = { voiceId -> platform.voice.preview("Hello, I will read your asks like this.", prefs.voiceSpeed, voiceId) },
       )
+    }
     Route.Digest ->
       DigestScreen(
         nowUi.digest, fmt,

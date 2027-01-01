@@ -61,15 +61,23 @@ import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.AudioCheck
 import dev.agync.agenthub.model.AudioQuality
 import dev.agync.agenthub.model.HeardWord
+import dev.agync.agenthub.model.KokoroVoices
+import dev.agync.agenthub.model.ModelPackId
+import dev.agync.agenthub.model.ModelState
 import dev.agync.agenthub.model.NudgeAsk
 import dev.agync.agenthub.model.ReadMode
 import dev.agync.agenthub.model.Readout
 import dev.agync.agenthub.model.RunView
 import dev.agync.agenthub.model.Said
 import dev.agync.agenthub.model.SpeakerReads
+import dev.agync.agenthub.model.SttEngine
 import dev.agync.agenthub.model.Transcript
+import dev.agync.agenthub.model.TtsEngine
+import dev.agync.agenthub.model.VoiceModelsState
 import dev.agync.agenthub.model.WalkPhase
 import dev.agync.agenthub.model.WalkState
+import dev.agync.agenthub.model.formatModelSize
+import dev.agync.agenthub.ui.components.HubDialog
 import dev.agync.agenthub.ui.components.HubSheet
 import dev.agync.agenthub.ui.components.HubSnackbar
 import dev.agync.agenthub.ui.components.OpenAnswers
@@ -793,7 +801,8 @@ private fun EmptyScreen(a: WalkActions) {
   }
 }
 
-/** V5, Voice settings: the privacy line, the speech pack and voice, speed, what the speaker reads, and how the mic opens. */
+/** V5, Voice settings: the privacy line, speech and voice engines, downloadable packs, speed, what the speaker reads, and how the mic opens. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VoiceSettingsScreen(
   info: dev.agync.agenthub.voice.VoiceInfo,
@@ -803,17 +812,62 @@ fun VoiceSettingsScreen(
   onSpeaker: (SpeakerReads) -> Unit,
   onListenAfter: (Boolean) -> Unit,
   initialSheet: Boolean = false,
+  modelsState: VoiceModelsState = VoiceModelsState(),
+  onSelectTts: (TtsEngine, String) -> Unit = { _, _ -> },
+  onSelectStt: (SttEngine) -> Unit = {},
+  onDownloadModel: (ModelPackId) -> Unit = {},
+  onCancelModel: (ModelPackId) -> Unit = {},
+  onDeleteModel: (ModelPackId) -> Unit = {},
+  onPreviewVoice: (String) -> Unit = {},
 ) {
   val c = Hub.colors
   var sheet by rememberSaveable { mutableStateOf(initialSheet) }
+  var voiceSheet by rememberSaveable { mutableStateOf(false) }
+  var confirmDeletePack by rememberSaveable { mutableStateOf<ModelPackId?>(null) }
   val reads = SpeakerReads.of(prefs.speakerReads)
+  val ttsEngine = TtsEngine.of(prefs.ttsEngine)
+  val sttEngine = SttEngine.of(prefs.sttEngine)
+  val kokoroReady = modelsState.kokoro is ModelState.Ready
+  val tinyAsrReady = modelsState.tinyAsr is ModelState.Ready
+  val activeVoice = KokoroVoices.byId(prefs.ttsVoiceId)
+  val voiceLabel =
+    if (ttsEngine == TtsEngine.Kokoro && kokoroReady) "${activeVoice.name} (${activeVoice.accent}), Kokoro"
+    else info.voice
   Column(Modifier.fillMaxSize().background(c.bg)) {
     SmallTopBar("Voice", onBack = onBack)
     Body(Modifier.weight(1f)) {
-      Para("Voice stays on this phone. Android's on-device recogniser and voice do the work. Only your answer goes to your hub.", c.ink)
+      Para("Voice stays on this phone. Speech and recognition run locally once downloaded. Only your answer goes to your hub.", c.ink)
       Box(Modifier.padding(top = 12.dp))
-      KvRow("Speech pack") { Value(info.speechPack) }
-      KvRow("Voice") { Value(info.voice) }
+      KvRow("Speech pack") {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Value(info.speechPack)
+          if (tinyAsrReady) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              dev.agync.agenthub.ui.theme.HubChip("TinyASR", sttEngine == SttEngine.TinyAsr, { onSelectStt(SttEngine.TinyAsr) })
+              dev.agync.agenthub.ui.theme.HubChip("Phone default", sttEngine == SttEngine.System, { onSelectStt(SttEngine.System) })
+            }
+          }
+        }
+      }
+      KvRow("Voice", end = { HubButton("Change", { voiceSheet = true }, size = ButtonSize.Large, contentDescription = "Change voice") }) {
+        Value(voiceLabel)
+      }
+      ModelPackRow(
+        key = "Voice model",
+        pack = ModelPackId.KokoroEn,
+        state = modelsState.kokoro,
+        onDownload = { onDownloadModel(ModelPackId.KokoroEn) },
+        onCancel = { onCancelModel(ModelPackId.KokoroEn) },
+        onDelete = { confirmDeletePack = ModelPackId.KokoroEn },
+      )
+      ModelPackRow(
+        key = "Speech model",
+        pack = ModelPackId.TinyAsrEn,
+        state = modelsState.tinyAsr,
+        onDownload = { onDownloadModel(ModelPackId.TinyAsrEn) },
+        onCancel = { onCancelModel(ModelPackId.TinyAsrEn) },
+        onDelete = { confirmDeletePack = ModelPackId.TinyAsrEn },
+      )
       KvRow("Speed") {
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
           listOf(0.8f, 1f, 1.2f, 1.5f).forEach { s ->
@@ -854,5 +908,134 @@ fun VoiceSettingsScreen(
         }
       }
     }
+  }
+  if (voiceSheet) {
+    val systemSelected = ttsEngine == TtsEngine.System || !kokoroReady
+    HubSheet("Voice", { voiceSheet = false }) {
+      Column(Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState())) {
+        Row(
+          Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .selectable(systemSelected, role = Role.RadioButton, onClick = { onSelectTts(TtsEngine.System, prefs.ttsVoiceId); voiceSheet = false })
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .semantics { stateDescription = if (systemSelected) "Selected" else "Not selected" },
+          horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+          HubRadio(systemSelected)
+          Column(Modifier.weight(1f)) {
+            Text("Phone default", style = Hub.type.body.copy(fontWeight = FontWeight.SemiBold, color = c.ink))
+            Text("Android offline voice", style = Hub.type.meta.copy(fontSize = 14.sp, color = c.ink2))
+          }
+        }
+        KokoroVoices.all.forEach { voice ->
+          val selected = kokoroReady && ttsEngine == TtsEngine.Kokoro && prefs.ttsVoiceId == voice.id
+          Row(
+            Modifier.fillMaxWidth().hairlineTop(c.line).padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Row(
+              Modifier.weight(1f).heightIn(min = 56.dp)
+                .selectable(
+                  selected = selected,
+                  enabled = kokoroReady,
+                  role = Role.RadioButton,
+                  onClick = { onSelectTts(TtsEngine.Kokoro, voice.id); voiceSheet = false },
+                )
+                .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp)
+                .semantics {
+                  stateDescription = when {
+                    !kokoroReady -> "Unavailable, download Kokoro first"
+                    selected -> "Selected"
+                    else -> "Not selected"
+                  }
+                },
+              horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+              HubRadio(selected)
+              Column(Modifier.weight(1f)) {
+                Text(voice.name, style = Hub.type.body.copy(fontWeight = FontWeight.SemiBold, color = if (kokoroReady) c.ink else c.ink3))
+                Text("${voice.accent}, ${voice.note}", style = Hub.type.meta.copy(fontSize = 14.sp, color = if (kokoroReady) c.ink2 else c.ink3))
+                if (!kokoroReady) Text("Download Kokoro first", style = Hub.type.meta.copy(fontSize = 12.sp, color = c.ink3))
+              }
+            }
+            if (kokoroReady) {
+              HubIconButton(G.Play, "Preview ${voice.name}", { onPreviewVoice(voice.id) }, glyphSize = 20.dp)
+            }
+          }
+        }
+      }
+    }
+  }
+  confirmDeletePack?.let { pack ->
+    val sizeText = (modelsState[pack] as? ModelState.Ready)?.let { " (${formatModelSize(it.sizeBytes)})" }.orEmpty()
+    HubDialog(
+      title = "Delete ${pack.label}?",
+      body = "This removes the downloaded model from this phone$sizeText. Walk mode falls back to the phone default until you download it again.",
+      onDismiss = { confirmDeletePack = null },
+      confirmLabel = "Delete",
+      onConfirm = {
+        confirmDeletePack = null
+        onDeleteModel(pack)
+      },
+      destructive = true,
+    )
+  }
+}
+
+@Composable
+private fun ModelPackRow(
+  key: String,
+  pack: ModelPackId,
+  state: ModelState,
+  onDownload: () -> Unit,
+  onCancel: () -> Unit,
+  onDelete: () -> Unit,
+) {
+  val c = Hub.colors
+  when (state) {
+    ModelState.NotDownloaded ->
+      KvRow(key, end = { HubButton("Download", onDownload, size = ButtonSize.Large, contentDescription = "Download ${pack.label}") }) {
+        Column {
+          Value(pack.label)
+          Text("Not downloaded, ~${pack.approxMb} MB", style = Hub.type.meta.copy(fontSize = 14.sp, color = c.ink2))
+        }
+      }
+    is ModelState.Downloading -> {
+      val fraction = state.fraction
+      val status =
+        if (fraction != null) "Downloading ${(fraction * 100).toInt()}%"
+        else "Downloading ${formatModelSize(state.bytesDone)}"
+      KvRow(key, end = { HubButton("Cancel", onCancel, size = ButtonSize.Large, contentDescription = "Cancel ${pack.label} download") }) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Value(pack.label)
+          Text(status, style = Hub.type.meta.copy(fontSize = 14.sp, color = c.ink2))
+          if (fraction != null) {
+            Box(Modifier.fillMaxWidth().height(4.dp).background(c.line, androidx.compose.foundation.shape.RoundedCornerShape(2.dp)).clearAndSetSemantics {}) {
+              Box(Modifier.fillMaxWidth(fraction).height(4.dp).background(c.ink2, androidx.compose.foundation.shape.RoundedCornerShape(2.dp)))
+            }
+          }
+        }
+      }
+    }
+    ModelState.Extracting ->
+      KvRow(key) {
+        Column {
+          Value(pack.label)
+          Text("Unpacking...", style = Hub.type.meta.copy(fontSize = 14.sp, color = c.ink2))
+        }
+      }
+    is ModelState.Ready ->
+      KvRow(key, end = { HubButton("Delete", onDelete, kind = ButtonKind.Danger, size = ButtonSize.Large, contentDescription = "Delete ${pack.label}") }) {
+        Column {
+          Value(pack.label)
+          Text("Downloaded, ${formatModelSize(state.sizeBytes)}", style = Hub.type.meta.copy(fontSize = 14.sp, color = c.ink2))
+        }
+      }
+    is ModelState.Failed ->
+      KvRow(key, end = { HubButton("Retry", onDownload, size = ButtonSize.Large, contentDescription = "Retry ${pack.label} download") }) {
+        Column {
+          Value(pack.label)
+          Text(state.reason, style = Hub.type.meta.copy(fontSize = 14.sp, color = c.ink2))
+        }
+      }
   }
 }

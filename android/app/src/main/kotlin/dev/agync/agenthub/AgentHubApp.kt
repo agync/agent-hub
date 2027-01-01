@@ -3,12 +3,18 @@ package dev.agync.agenthub
 import android.app.Application
 import dev.agync.agenthub.alerts.AlertCenter
 import dev.agync.agenthub.data.AppContainer
+import dev.agync.agenthub.data.FileVoiceModelManager
 import dev.agync.agenthub.data.HubClient
 import dev.agync.agenthub.data.HubClientFactory
 import dev.agync.agenthub.data.PairedHub
 import dev.agync.agenthub.data.PrefsStore
 import dev.agync.agenthub.data.SeededHub
+import dev.agync.agenthub.data.VoiceModelManager
 import dev.agync.agenthub.model.Fmt
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import okhttp3.OkHttpClient
 import dev.agync.agenthub.pairing.Pairing
 import dev.agync.agenthub.pairing.SeededPairing
 import dev.agync.agenthub.tendril.TendrilHubClient
@@ -28,11 +34,15 @@ class AgentHubApp : Application() {
   lateinit var alerts: AlertCenter
     private set
 
+  lateinit var voiceModels: VoiceModelManager
+    private set
+
   override fun onCreate() {
     super.onCreate()
     registerActivityLifecycleCallbacks(dev.agync.agenthub.alerts.ForegroundTracker.app)
     val clock = Clock.systemDefaultZone()
     val store = PrefsStore(this)
+    voiceModels = FileVoiceModelManager(File(filesDir, "voice-models"), OkHttpClient(), CoroutineScope(SupervisorJob() + Dispatchers.IO))
     val seeded = BuildConfig.HUB_TRANSPORT == "seeded"
     // The directories of paired hubs, read from the persisted registry so no pairing can delete one.
     fun pairedDirs() = dev.agync.agenthub.data.HubRegistry(store).state.value.hubs.mapNotNull { it.stateDir }.toSet()

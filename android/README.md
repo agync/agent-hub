@@ -7,6 +7,9 @@ Kotlin and Jetpack Compose app. `DESIGN.md` has the Android rules it is held to.
 | Target | What it does |
 |---|---|
 | `make android/tendril` | Downloads Tendril's release AAR into `android/build/tendril/` and checks its pinned SHA-256; with `TENDRIL_DIR=path` it builds the binding from a checkout instead (`TENDRIL_REF` picks the tag or commit, default `v0.8.0`) |
+| `make android/sherpa-onnx` | Prepares the pinned sherpa-onnx Android arm64 library for local Kokoro TTS |
+| `make android/tinyasr` | Prepares the pinned TinyASR Android arm64 library for local offline speech recognition |
+| `make android/voice-libs` | Runs `make android/sherpa-onnx` and `make android/tinyasr` to prepare the on-device voice libraries |
 | `make android/build` | Debug APK |
 | `make android/test` | Unit tests, Compose UI tests and a render of every screen |
 | `make android/screenshots` | Writes every screen, light and dark, to `android/app/build/screenshots` |
@@ -57,10 +60,13 @@ and the hub's idempotency key makes that second send a no-op.
 ## Walk mode
 
 "Walk mode: read aloud" under the run offer is the same focus run, read aloud and answered by voice
-or big buttons. Speech runs on the phone only: Android's `TextToSpeech` with an offline voice, and
-the on-device `SpeechRecognizer` (Android 12 and later). A phone without an on-device recogniser gets
-buttons; there is no cloud fallback. Only the answer goes to the hub, through the same hold and undo
-as any other.
+or big buttons. Speech runs on the phone only, never through a cloud service: users can optionally
+download Kokoro English (`~98 MB`, via sherpa-onnx) for natural offline voices and TinyASR English
+(`~34 MB`, with Silero VAD) for offline speech recognition on Android 8+. Until a pack is downloaded
+or when Phone default is selected, Walk mode uses Android's offline `TextToSpeech` and on-device
+`SpeechRecognizer` (Android 12 and later). A phone without an on-device recogniser or downloaded
+TinyASR pack gets buttons; there is no cloud fallback. Only the answer goes to the hub, through the
+same hold and undo as any other.
 
 `RECORD_AUDIO` is asked for when walk mode starts, after a screen that says why; a denial leaves
 read aloud and buttons. A 2 second sample (`AudioRecord`, median of 100 ms windows) turns the room
@@ -75,8 +81,9 @@ screen is kept on only while an ask is being read or answered. Nothing runs in t
 The walk is a state machine, `model/Walk.kt`, with the short command parser and the readout in
 `model/Voice.kt`; both are unit tested without a screen or an engine. `voice/Voice.kt` runs the
 machine against the engines, and `voice/AndroidVoice.kt` is the Android side. Tests use the fakes in
-`src/test/.../voice/FakeVoice.kt`. Voice settings (speed, what the speaker reads, listen after
-reading) are under Settings, Voice, and are kept per phone.
+`src/test/.../voice/FakeVoice.kt`. Voice settings (speech and voice engines, model downloads,
+preview, speed, what the speaker reads, listen after reading) are under Settings, Voice, and are
+kept per phone.
 
 ## Follow-ups and threads
 

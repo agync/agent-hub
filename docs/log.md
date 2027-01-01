@@ -6,6 +6,14 @@ software release notes and the repository changelog.
 
 ## 2027-01-01
 
+### Android voice settings support downloadable Kokoro and TinyASR packs
+
+* **Update**: `DESIGN.md` and `android/README.md` now describe optional
+  on-device Kokoro English TTS and TinyASR English STT model downloads in
+  Settings > Voice, the voice picker sheet with preview controls, engine
+  switching chips, and the `android/sherpa-onnx`, `android/tinyasr`, and
+  `android/voice-libs` build targets.
+
 ### Schema v34 rebuilds search_fts on Turso upgrade
 
 * **Update**: Schema migration v34 drops and recreates `search_fts` on

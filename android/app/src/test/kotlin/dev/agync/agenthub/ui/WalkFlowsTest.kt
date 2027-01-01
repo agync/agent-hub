@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.activity.ComponentActivity
@@ -502,5 +503,131 @@ class WalkFlowsTest {
     compose.onNodeWithContentDescription("Answer 3 questions from docs-writer together").performClick()
     waitFor("docs-site · 3 questions")
     compose.assertEveryControlIsNamedAndBigEnough()
+  }
+
+  @Test fun `voice settings triggers download, cancel, delete, and retry callbacks for model packs`() {
+    val models = androidx.compose.runtime.mutableStateOf(dev.agync.agenthub.model.VoiceModelsState())
+    val downloads = mutableListOf<dev.agync.agenthub.model.ModelPackId>()
+    val cancels = mutableListOf<dev.agync.agenthub.model.ModelPackId>()
+    val deletes = mutableListOf<dev.agync.agenthub.model.ModelPackId>()
+    compose.setContent {
+      PhoneFrame(false) {
+        dev.agync.agenthub.ui.screens.VoiceSettingsScreen(
+          info = dev.agync.agenthub.voice.VoiceInfo("Not on this phone", "The phone's own voice, offline"),
+          prefs = dev.agync.agenthub.data.DevicePrefs(speakerReads = "titles"),
+          onBack = {},
+          onSpeed = {},
+          onSpeaker = {},
+          onListenAfter = {},
+          modelsState = models.value,
+          onDownloadModel = { downloads += it },
+          onCancelModel = { cancels += it },
+          onDeleteModel = { deletes += it },
+        )
+      }
+    }
+    waitFor("Not downloaded, ~98 MB")
+    waitFor("Not downloaded, ~34 MB")
+    compose.assertEveryControlIsNamedAndBigEnough()
+    compose.onNodeWithContentDescription("Download Kokoro English").performClick()
+    compose.onNodeWithContentDescription("Download TinyASR English").performClick()
+    assertEquals(listOf(dev.agync.agenthub.model.ModelPackId.KokoroEn, dev.agync.agenthub.model.ModelPackId.TinyAsrEn), downloads)
+
+    models.value = dev.agync.agenthub.model.VoiceModelsState(
+      kokoro = dev.agync.agenthub.model.ModelState.Downloading(49L * 1024 * 1024, 98L * 1024 * 1024),
+      tinyAsr = dev.agync.agenthub.model.ModelState.Failed("Network timeout"),
+    )
+    compose.waitForIdle()
+    waitFor("Downloading 50%")
+    waitFor("Network timeout")
+    compose.assertEveryControlIsNamedAndBigEnough()
+    compose.onNodeWithContentDescription("Cancel Kokoro English download").performClick()
+    compose.onNodeWithContentDescription("Retry TinyASR English download").performClick()
+    assertEquals(listOf(dev.agync.agenthub.model.ModelPackId.KokoroEn), cancels)
+    assertEquals(dev.agync.agenthub.model.ModelPackId.TinyAsrEn, downloads.last())
+
+    models.value = dev.agync.agenthub.model.VoiceModelsState(
+      kokoro = dev.agync.agenthub.model.ModelState.Ready(98L * 1024 * 1024),
+      tinyAsr = dev.agync.agenthub.model.ModelState.Extracting,
+    )
+    compose.waitForIdle()
+    waitFor("Downloaded, 98 MB")
+    waitFor("Unpacking...")
+    compose.assertEveryControlIsNamedAndBigEnough()
+    compose.onNodeWithContentDescription("Delete Kokoro English").performClick()
+    waitFor("Delete Kokoro English?")
+    assertTrue("delete waits for dialog confirmation", deletes.isEmpty())
+    compose.onNodeWithText("Cancel").performClick()
+    assertTrue(deletes.isEmpty())
+    compose.onNodeWithContentDescription("Delete Kokoro English").performClick()
+    waitFor("Delete Kokoro English?")
+    compose.onNode(hasText("Delete") and !hasContentDescription("Delete Kokoro English")).performClick()
+    assertEquals(listOf(dev.agync.agenthub.model.ModelPackId.KokoroEn), deletes)
+  }
+
+  @Test fun `voice picker selects and previews Kokoro voices when ready and disables them before download`() {
+    val models = androidx.compose.runtime.mutableStateOf(dev.agync.agenthub.model.VoiceModelsState())
+    val selectedTts = mutableListOf<Pair<dev.agync.agenthub.model.TtsEngine, String>>()
+    val previews = mutableListOf<String>()
+    compose.setContent {
+      PhoneFrame(false) {
+        dev.agync.agenthub.ui.screens.VoiceSettingsScreen(
+          info = dev.agync.agenthub.voice.VoiceInfo("English, on this phone", "The phone's own voice, offline"),
+          prefs = dev.agync.agenthub.data.DevicePrefs(speakerReads = "titles", ttsEngine = "kokoro", ttsVoiceId = "af_bella"),
+          onBack = {},
+          onSpeed = {},
+          onSpeaker = {},
+          onListenAfter = {},
+          modelsState = models.value,
+          onSelectTts = { engine, voiceId -> selectedTts += engine to voiceId },
+          onPreviewVoice = { previews += it },
+        )
+      }
+    }
+    compose.onNodeWithContentDescription("Change voice").performClick()
+    waitFor("Download Kokoro first")
+    compose.onNodeWithContentDescription("Preview Bella").assertDoesNotExist()
+    compose.onNodeWithText("Phone default").performClick()
+    assertEquals(listOf(dev.agync.agenthub.model.TtsEngine.System to "af_bella"), selectedTts)
+
+    models.value = dev.agync.agenthub.model.VoiceModelsState(
+      kokoro = dev.agync.agenthub.model.ModelState.Ready(98L * 1024 * 1024),
+    )
+    compose.waitForIdle()
+    compose.onNodeWithContentDescription("Change voice").performClick()
+    compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription("Preview Bella")).fetchSemanticsNodes().isNotEmpty() }
+    compose.assertEveryControlIsNamedAndBigEnough()
+    compose.onNodeWithContentDescription("Preview Bella").performClick()
+    assertEquals(listOf("af_bella"), previews)
+    compose.onNodeWithText("Emma").performScrollTo().performClick()
+    assertEquals(dev.agync.agenthub.model.TtsEngine.Kokoro to "bf_emma", selectedTts.last())
+  }
+
+  @Test fun `speech pack engine chips appear when TinyASR is ready and invoke onSelectStt`() {
+    val models = androidx.compose.runtime.mutableStateOf(dev.agync.agenthub.model.VoiceModelsState())
+    val selectedStt = mutableListOf<dev.agync.agenthub.model.SttEngine>()
+    compose.setContent {
+      PhoneFrame(false) {
+        dev.agync.agenthub.ui.screens.VoiceSettingsScreen(
+          info = dev.agync.agenthub.voice.VoiceInfo("TinyASR, on this phone", "The phone's own voice, offline"),
+          prefs = dev.agync.agenthub.data.DevicePrefs(speakerReads = "titles", sttEngine = "tinyasr"),
+          onBack = {},
+          onSpeed = {},
+          onSpeaker = {},
+          onListenAfter = {},
+          modelsState = models.value,
+          onSelectStt = { selectedStt += it },
+        )
+      }
+    }
+    compose.onNodeWithText("TinyASR").assertDoesNotExist()
+    models.value = dev.agync.agenthub.model.VoiceModelsState(
+      tinyAsr = dev.agync.agenthub.model.ModelState.Ready(34L * 1024 * 1024),
+    )
+    compose.waitForIdle()
+    compose.assertEveryControlIsNamedAndBigEnough()
+    compose.onNodeWithText("Phone default").performClick()
+    compose.onNodeWithText("TinyASR").performClick()
+    assertEquals(listOf(dev.agync.agenthub.model.SttEngine.System, dev.agync.agenthub.model.SttEngine.TinyAsr), selectedStt)
   }
 }

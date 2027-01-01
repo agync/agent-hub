@@ -49,7 +49,17 @@ class MainActivity : FragmentActivity(), Platform {
   private val micLauncher =
     registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> micResult?.invoke(ok); micResult = null }
 
-  override val voice: dev.agync.agenthub.voice.VoiceKit by lazy { dev.agync.agenthub.voice.AndroidVoiceKit(this) }
+  override val voiceModels: dev.agync.agenthub.data.VoiceModelManager
+    get() = (application as AgentHubApp).voiceModels
+
+  override val voice: dev.agync.agenthub.voice.VoiceKit by lazy {
+    val app = application as AgentHubApp
+    dev.agync.agenthub.voice.AndroidVoiceKit(
+      this,
+      prefs = { app.container.prefs.state.value },
+      models = app.voiceModels,
+    )
+  }
 
   override fun requestMicrophone(onResult: (Boolean) -> Unit) {
     if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
