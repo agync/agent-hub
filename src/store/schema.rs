@@ -199,6 +199,11 @@ pub const MIGRATIONS: &[Migration] = &[
         ddl: V33,
         data: None,
     },
+    Migration {
+        version: 34,
+        ddl: V34,
+        data: None,
+    },
 ];
 
 /// The highest migration version this binary knows how to produce.
@@ -1108,4 +1113,14 @@ CREATE INDEX IF NOT EXISTS events_parent ON events(parent_id);
 /// older pairing.
 const V33: &str = r#"
 ALTER TABLE devices ADD COLUMN wire INTEGER NOT NULL DEFAULT 1;
+"#;
+
+/// Version 34: rebuild `search_fts` after upgrading to Turso 0.9.0-pre.13.
+///
+/// Segments written by earlier Turso versions lack the document identity fast
+/// fields that 0.9.0-pre.13 requires on every search. Dropping and recreating
+/// the index re-indexes existing `search_docs` rows in the new format.
+const V34: &str = r#"
+DROP INDEX IF EXISTS search_fts;
+CREATE INDEX search_fts ON search_docs USING fts (title, body);
 "#;

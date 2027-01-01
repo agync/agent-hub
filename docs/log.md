@@ -4,6 +4,17 @@ This log tracks the evolution of the knowledge base: page additions,
 deprecations, and structural refactors. It is deliberately decoupled from
 software release notes and the repository changelog.
 
+## 2027-01-01
+
+### Schema v34 rebuilds search_fts on Turso upgrade
+
+* **Update**: Schema migration v34 drops and recreates `search_fts` on
+  `search_docs` so stores written by earlier Turso versions are re-indexed in
+  the Turso 0.9.0-pre.13 format. `migrate_upto` also probes `search_fts` before
+  applying migrations on pre-v33 and already-at-latest stores and rebuilds the
+  index if the engine reports an incompatible FTS layout or missing document
+  identity fast fields.
+
 ## 2026-12-31
 
 ### Phones move to Tendril 0.8.0

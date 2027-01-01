@@ -277,6 +277,10 @@ pub(crate) async fn migrate_upto(
         )));
     }
 
+    if current >= 1 && !(current == 33 && max >= 34) {
+        ensure_search_fts_compatible(db).await?;
+    }
+
     for migration in schema::MIGRATIONS
         .iter()
         .filter(|migration| migration.version > current && migration.version <= max)
@@ -302,6 +306,46 @@ pub(crate) async fn migrate_upto(
     }
 
     read_version(&conn).await
+}
+
+const REBUILD_SEARCH_FTS_SQL: &str = "DROP INDEX IF EXISTS search_fts;\nCREATE INDEX search_fts ON search_docs USING fts (title, body);";
+
+fn is_fts_rebuild_error(message: &str) -> bool {
+    message.contains("rebuild the index")
+        || message.contains("rebuild it with `DROP INDEX")
+        || message.contains("doc_identity_hi")
+        || message.contains("doc_identity_lo")
+}
+
+/// Probe `search_fts` and rebuild it in place when the engine reports an
+/// incompatible storage format or missing document identity fast fields.
+async fn ensure_search_fts_compatible(db: &turso::Database) -> Result<()> {
+    let conn = connect(db)?;
+    let probe = async {
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM search_docs WHERE fts_match(title, body, 'a') LIMIT 1",
+                (),
+            )
+            .await?;
+        rows.next().await.map(|_| ())
+    }
+    .await;
+    drop(conn);
+
+    match probe {
+        Ok(()) => Ok(()),
+        Err(err) if is_fts_rebuild_error(&err.to_string()) => {
+            tracing::warn!(error = %err, "rebuilding incompatible search_fts index");
+            let tx = begin_migration(db).await?;
+            tx.execute_batch(REBUILD_SEARCH_FTS_SQL)
+                .await
+                .map_err(engine)?;
+            tx.commit().await.map_err(engine)?;
+            Ok(())
+        }
+        Err(err) => Err(engine(err)),
+    }
 }
 
 /// Read the applied schema version over a fresh connection.
@@ -615,7 +659,8 @@ pub(crate) fn next_id() -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        WriteQueue, begin_write, millis_now, next_id, set_id_high_water, terminate_unc_root,
+        WriteQueue, begin_write, is_fts_rebuild_error, millis_now, next_id, set_id_high_water,
+        terminate_unc_root,
     };
     use std::sync::{Arc, Mutex};
     use std::time::Duration;
@@ -813,5 +858,23 @@ mod tests {
         ] {
             assert_eq!(terminated(path), path);
         }
+    }
+
+    #[test]
+    fn recognises_fts_rebuild_errors() {
+        let hi_error = "FTS segment 01234567-89ab-cdef-0123-456789abcdef has no document identity high column; rebuild the index: Schema error: 'Field `doc_identity_hi` is missing or is not configured as a fast field.'";
+        assert!(is_fts_rebuild_error(hi_error));
+
+        let lo_error = "FTS segment 01234567-89ab-cdef-0123-456789abcdef has no document identity low column; rebuild the index: Schema error: 'Field `doc_identity_lo` is missing or is not configured as a fast field.'";
+        assert!(is_fts_rebuild_error(lo_error));
+
+        let pre_v2_error = "FTS index search_fts was created by an older version of Turso and its storage format is no longer supported; rebuild it with `DROP INDEX search_fts` followed by `CREATE INDEX ... USING fts`";
+        assert!(is_fts_rebuild_error(pre_v2_error));
+
+        assert!(is_fts_rebuild_error("missing fast field doc_identity_hi"));
+        assert!(is_fts_rebuild_error("missing fast field doc_identity_lo"));
+
+        assert!(!is_fts_rebuild_error("database is locked"));
+        assert!(!is_fts_rebuild_error("no such table: search_docs"));
     }
 }

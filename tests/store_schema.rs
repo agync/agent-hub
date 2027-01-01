@@ -1,7 +1,7 @@
 //! Store schema tests: migration version, tables, and the full-text index.
 
 use agent_hub::store::schema::{MIGRATIONS, SUPPORTED_MAX};
-use agent_hub::store::{migrate, open_engine, schema_version};
+use agent_hub::store::{migrate, migrate_to, open_engine, schema_version};
 
 mod common;
 
@@ -1628,4 +1628,176 @@ async fn ids_clear_a_persisted_high_water_ahead_of_the_clock_across_restarts() {
         first < second,
         "the second restart stays above the first: {first} !< {second}"
     );
+}
+
+async fn insert_search_doc(conn: &turso::Connection) {
+    conn.execute(
+        "INSERT INTO search_docs(doc_id, project_id, type, ref_id, session_id, title, body, updated_at) \
+         VALUES ('event:01', 'project', 'feed', '01', NULL, 'a title', 'the needle body', '2026-09-16T00:00:00Z')",
+        (),
+    )
+    .await
+    .expect("insert search doc");
+}
+
+const FTS_CONTROL_MAGIC: &[u8; 8] = b"TFTSCTL2";
+const FTS_CONTROL_LEN: usize = 28;
+
+fn fnv1a64(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x100_0000_01b3u64)
+    })
+}
+
+async fn downgrade_fts_control_format(
+    db: turso::Database,
+    db_path: &std::path::Path,
+) -> turso::Database {
+    agent_hub::store::checkpoint_hub(&db)
+        .await
+        .expect("checkpoint hub");
+    drop(db);
+
+    let mut bytes = std::fs::read(db_path).expect("read hub.db");
+    let mut patched = 0usize;
+    let mut pos = 0usize;
+    while pos + FTS_CONTROL_LEN <= bytes.len() {
+        if &bytes[pos..pos + 8] == FTS_CONTROL_MAGIC
+            && bytes[pos + 8..pos + 12] == 2u32.to_le_bytes()
+        {
+            let expected = fnv1a64(&bytes[pos..pos + 20]).to_le_bytes();
+            if bytes[pos + 20..pos + 28] == expected {
+                bytes[pos + 8..pos + 12].copy_from_slice(&1u32.to_le_bytes());
+                let updated = fnv1a64(&bytes[pos..pos + 20]).to_le_bytes();
+                bytes[pos + 20..pos + 28].copy_from_slice(&updated);
+                patched += 1;
+                pos += FTS_CONTROL_LEN;
+                continue;
+            }
+        }
+        pos += 1;
+    }
+    assert!(
+        patched >= 1,
+        "expected at least one TFTSCTL2 control record in {}",
+        db_path.display()
+    );
+
+    std::fs::write(db_path, bytes).expect("write patched hub.db");
+    open_engine(db_path).await.expect("reopen engine")
+}
+
+async fn fts_query_docs(
+    conn: &turso::Connection,
+    needle: &str,
+) -> Result<Vec<String>, turso::Error> {
+    let mut rows = conn
+        .query(
+            "SELECT doc_id FROM search_docs WHERE fts_match(title, body, ?1)",
+            [needle],
+        )
+        .await?;
+    let mut hits = Vec::new();
+    while let Some(row) = rows.next().await? {
+        hits.push(row.get::<String>(0)?);
+    }
+    Ok(hits)
+}
+
+async fn assert_legacy_fts_fails(conn: &turso::Connection) {
+    let err = fts_query_docs(conn, "needle")
+        .await
+        .expect_err("legacy FTS format must fail before migrate");
+    let message = err.to_string();
+    assert!(
+        message.contains("rebuild it with `DROP INDEX") && message.contains("storage format 1"),
+        "unexpected pre-migration FTS error: {message}"
+    );
+}
+
+#[tokio::test]
+async fn migrate_v33_to_v34_rebuilds_incompatible_search_fts() {
+    let dir = TempDir::new("store-schema-fts-v33");
+    let db_path = dir.join("hub.db");
+    let db = open_engine(&db_path).await.expect("open engine");
+    assert_eq!(migrate_to(&db, 33).await.expect("migrate to v33"), 33);
+
+    let conn = db.connect().expect("connect");
+    insert_search_doc(&conn).await;
+    drop(conn);
+
+    let db = downgrade_fts_control_format(db, &db_path).await;
+
+    let conn = db.connect().expect("connect before migrate");
+    assert_legacy_fts_fails(&conn).await;
+    drop(conn);
+
+    assert_eq!(migrate(&db).await.expect("migrate to v34"), SUPPORTED_MAX);
+
+    let conn = db.connect().expect("connect after migrate");
+    let hits = fts_query_docs(&conn, "needle")
+        .await
+        .expect("fts query after migrate");
+    assert_eq!(hits, vec!["event:01".to_string()]);
+
+    drop(conn);
+    drop(db);
+}
+
+#[tokio::test]
+async fn migrate_v27_to_v34_rebuilds_incompatible_search_fts() {
+    let dir = TempDir::new("store-schema-fts-v27");
+    let db_path = dir.join("hub.db");
+    let db = open_engine(&db_path).await.expect("open engine");
+    assert_eq!(migrate_to(&db, 27).await.expect("migrate to v27"), 27);
+
+    let conn = db.connect().expect("connect");
+    insert_search_doc(&conn).await;
+    drop(conn);
+
+    let db = downgrade_fts_control_format(db, &db_path).await;
+
+    let conn = db.connect().expect("connect before migrate");
+    assert_legacy_fts_fails(&conn).await;
+    drop(conn);
+
+    assert_eq!(migrate(&db).await.expect("migrate to v34"), SUPPORTED_MAX);
+
+    let conn = db.connect().expect("connect after migrate");
+    let hits = fts_query_docs(&conn, "needle")
+        .await
+        .expect("fts query after migrate");
+    assert_eq!(hits, vec!["event:01".to_string()]);
+
+    drop(conn);
+    drop(db);
+}
+
+#[tokio::test]
+async fn migrate_at_v34_recovers_incompatible_search_fts() {
+    let dir = TempDir::new("store-schema-fts-v34");
+    let db_path = dir.join("hub.db");
+    let db = open_engine(&db_path).await.expect("open engine");
+    assert_eq!(migrate(&db).await.expect("migrate to v34"), SUPPORTED_MAX);
+
+    let conn = db.connect().expect("connect");
+    insert_search_doc(&conn).await;
+    drop(conn);
+
+    let db = downgrade_fts_control_format(db, &db_path).await;
+
+    let conn = db.connect().expect("connect before migrate");
+    assert_legacy_fts_fails(&conn).await;
+    drop(conn);
+
+    assert_eq!(migrate(&db).await.expect("re-run migrate"), SUPPORTED_MAX);
+
+    let conn = db.connect().expect("connect after migrate");
+    let hits = fts_query_docs(&conn, "needle")
+        .await
+        .expect("fts query after migrate");
+    assert_eq!(hits, vec!["event:01".to_string()]);
+
+    drop(conn);
+    drop(db);
 }
