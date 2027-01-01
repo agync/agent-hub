@@ -141,6 +141,7 @@ dependencies {
   implementation(libs.commonmark)
   implementation(libs.commonmark.tables)
   implementation(libs.commonmark.strikethrough)
+  implementation(libs.commons.compress)
   implementation(libs.glance.appwidget)
 
   require(tendrilAar.isFile) { "Tendril's AAR is missing at $tendrilAar. Run make android/tendril." }

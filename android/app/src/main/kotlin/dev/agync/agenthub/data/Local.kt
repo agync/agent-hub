@@ -154,4 +154,10 @@ data class DevicePrefs(
   val listenAfterReading: Boolean = false,
   /** The privacy line has been shown in a first audio check. */
   val walkPrivacyShown: Boolean = false,
+  /** Preferred TTS engine key ([dev.agync.agenthub.model.TtsEngine.key]). Falls back to phone default if not downloaded. */
+  val ttsEngine: String = "kokoro",
+  /** Selected Kokoro voice id ([dev.agync.agenthub.model.VoiceOption.id]). */
+  val ttsVoiceId: String = "af_bella",
+  /** Preferred STT engine key ([dev.agync.agenthub.model.SttEngine.key]). Falls back to phone default if not downloaded. */
+  val sttEngine: String = "tinyasr",
 )

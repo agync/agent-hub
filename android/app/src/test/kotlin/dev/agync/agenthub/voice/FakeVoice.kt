@@ -1,8 +1,16 @@
 package dev.agync.agenthub.voice
 
+import dev.agync.agenthub.data.VoiceModelManager
 import dev.agync.agenthub.model.AudioReport
 import dev.agync.agenthub.model.AudioSample
 import dev.agync.agenthub.model.MicKind
+import dev.agync.agenthub.model.ModelPackId
+import dev.agync.agenthub.model.ModelState
+import dev.agync.agenthub.model.VoiceModelsState
+import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
 /** A speech engine that records what it was asked to say. [finish] plays the speech through to its end. */
 class FakeSpeaker : Speaker {
@@ -115,9 +123,51 @@ class FakeVoiceKit(
     return if (micAllowed) report else report.copy(sample = null, micAllowed = false)
   }
 
+  val previews = mutableListOf<Triple<String, Float, String?>>()
+
   override fun speaker(rate: Float): Speaker = FakeSpeaker().also { speakers += it }
+
+  override fun preview(text: String, rate: Float, voiceId: String?) {
+    previews += Triple(text, rate, voiceId)
+  }
 
   override fun listener(): Listener? = if (recogniser) FakeListener().also { listeners += it } else null
 
   override fun info(): VoiceInfo = VoiceInfo("English, on this phone", "English 2, offline")
+}
+
+/** Controllable in-memory [VoiceModelManager] for UI and view-model tests. */
+class FakeVoiceModelManager(
+  initial: VoiceModelsState = VoiceModelsState(),
+) : VoiceModelManager {
+  private val _state = MutableStateFlow(initial)
+  override val state: StateFlow<VoiceModelsState> = _state
+
+  val downloads = mutableListOf<ModelPackId>()
+  val cancels = mutableListOf<ModelPackId>()
+  val deletes = mutableListOf<ModelPackId>()
+
+  fun set(pack: ModelPackId, modelState: ModelState) {
+    _state.update { it.with(pack, modelState) }
+  }
+
+  override fun download(pack: ModelPackId) {
+    downloads += pack
+    set(pack, ModelState.Ready(pack.approxMb * 1024L * 1024L))
+  }
+
+  override fun cancel(pack: ModelPackId) {
+    cancels += pack
+    set(pack, ModelState.NotDownloaded)
+  }
+
+  override fun delete(pack: ModelPackId) {
+    deletes += pack
+    set(pack, ModelState.NotDownloaded)
+  }
+
+  override fun kokoroDir(): File? = if (_state.value.kokoro is ModelState.Ready) File("kokoro-en") else null
+
+  override fun tinyAsrFiles(): Pair<File, File>? =
+    if (_state.value.tinyAsr is ModelState.Ready) File("en-ru-uk.tzf") to File("silero_vad.onnx") else null
 }

@@ -55,9 +55,14 @@ interface Listener {
 }
 
 /** What Voice settings shows about the phone's own speech pack and voice. */
-data class VoiceInfo(val speechPack: String, val voice: String)
+data class VoiceInfo(
+  val speechPack: String,
+  val voice: String,
+  val ttsEngineActive: String = "system",
+  val sttEngineActive: String = "system",
+)
 
-/** The phone's speech, for walk mode. Tests use fakes; the app uses Android's on-device engines. */
+/** The phone's speech, for walk mode. Tests use fakes; the app uses downloaded models or Android's on-device engines. */
 interface VoiceKit {
   fun micAllowed(): Boolean
 
@@ -65,6 +70,12 @@ interface VoiceKit {
   suspend fun check(micAllowed: Boolean): AudioReport
 
   fun speaker(rate: Float): Speaker
+
+  /** Speaker configured for a specific voice id when supported by the active TTS engine. */
+  fun speaker(rate: Float, voiceId: String?): Speaker = speaker(rate)
+
+  /** Short one-shot sample playback for the Voice settings picker. */
+  fun preview(text: String, rate: Float, voiceId: String?) {}
 
   /** Null when the phone has no on-device recogniser: walk mode then uses buttons, never a cloud service. */
   fun listener(): Listener?
