@@ -221,12 +221,35 @@ open class PageHandle {
 }
 
 internal const val COMMENT_MENU_ID = 0x43_4f_4d_4d
+internal val DEFAULT_KEPT_TITLES: Set<String> = setOf("copy", "select all")
+
+private fun normalizeTitle(title: CharSequence, locale: Locale): String =
+  title.toString().trim().lowercase(locale)
+
+private fun normalizeMenuTitles(titles: Iterable<String>): Set<String> = buildSet {
+  for (title in titles) {
+    val root = normalizeTitle(title, Locale.ROOT)
+    if (root.isEmpty()) continue
+    add(root)
+    add(normalizeTitle(title, Locale.getDefault()))
+  }
+}
+
+private fun keptSelectionTitles(context: Context): Set<String> =
+  normalizeMenuTitles(
+    DEFAULT_KEPT_TITLES +
+      context.getString(android.R.string.copy) +
+      context.getString(android.R.string.selectAll),
+  )
 
 /** Keeps the floating selection bar focused on Comment, Copy, and Select all when commenting is enabled. */
 internal class SelectionActionModeCallback(
   private val delegate: ActionMode.Callback,
+  keptTitles: Set<String> = DEFAULT_KEPT_TITLES,
   private val commentHandler: () -> ((onDone: () -> Unit) -> Unit)?,
 ) : ActionMode.Callback {
+  private val normalizedKeptTitles = normalizeMenuTitles(keptTitles)
+
   override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean {
     val created = delegate.onCreateActionMode(mode, menu)
     if (created) updateMenu(menu)
@@ -253,7 +276,13 @@ internal class SelectionActionModeCallback(
   }
 
   private fun updateMenu(menu: Menu): Boolean {
-    if (commentHandler() == null) return false
+    if (commentHandler() == null) {
+      if (menu.findItem(COMMENT_MENU_ID) != null) {
+        menu.removeItem(COMMENT_MENU_ID)
+        return true
+      }
+      return false
+    }
     var changed = false
     val keptIds = mutableSetOf(COMMENT_MENU_ID)
     for (i in 0 until menu.size()) {
@@ -289,17 +318,20 @@ internal class SelectionActionModeCallback(
   private fun isKeptItem(item: MenuItem): Boolean {
     val id = item.itemId
     if (id == COMMENT_MENU_ID || id == android.R.id.copy || id == android.R.id.selectAll) return true
-    val title = item.title?.toString()?.trim()?.lowercase(Locale.ROOT) ?: return false
-    return title == "copy" || title == "select all"
+    val rawTitle = item.title ?: return false
+    val root = normalizeTitle(rawTitle, Locale.ROOT)
+    if (root.isEmpty()) return false
+    return root in normalizedKeptTitles || normalizeTitle(rawTitle, Locale.getDefault()) in normalizedKeptTitles
   }
 }
 
 /** Preserves [ActionMode.Callback2.onGetContentRect] so floating selection menus stay anchored to the highlight. */
 internal class SelectionActionModeCallback2(
   private val delegate: ActionMode.Callback2,
+  keptTitles: Set<String> = DEFAULT_KEPT_TITLES,
   commentHandler: () -> ((onDone: () -> Unit) -> Unit)?,
 ) : ActionMode.Callback2() {
-  private val inner = SelectionActionModeCallback(delegate, commentHandler)
+  private val inner = SelectionActionModeCallback(delegate, keptTitles, commentHandler)
 
   override fun onCreateActionMode(mode: ActionMode, menu: Menu): Boolean = inner.onCreateActionMode(mode, menu)
 
@@ -325,12 +357,15 @@ internal class ReaderWebView(context: Context) : WebView(context) {
   override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? =
     super.startActionMode(callback?.let(::wrapCallback), type)
 
-  private fun wrapCallback(callback: ActionMode.Callback): ActionMode.Callback =
-    if (callback is ActionMode.Callback2) {
-      SelectionActionModeCallback2(callback) { onCommentSelection }
+  internal fun wrapCallback(callback: ActionMode.Callback): ActionMode.Callback {
+    if (callback is SelectionActionModeCallback || callback is SelectionActionModeCallback2) return callback
+    val keptTitles = keptSelectionTitles(context)
+    return if (callback is ActionMode.Callback2) {
+      SelectionActionModeCallback2(callback, keptTitles) { onCommentSelection }
     } else {
-      SelectionActionModeCallback(callback) { onCommentSelection }
+      SelectionActionModeCallback(callback, keptTitles) { onCommentSelection }
     }
+  }
 }
 
 /** The page in a web view that can load nothing from the network and exposes nothing of the app. */
@@ -371,7 +406,10 @@ fun SandboxedPage(
       it.onCommentSelection = onCommentSelection
       loadIfChanged(it, html)
     },
-    onRelease = { if (handle?.view === it) handle.view = null },
+    onRelease = {
+      it.onCommentSelection = null
+      if (handle?.view === it) handle.view = null
+    },
   )
 }
 

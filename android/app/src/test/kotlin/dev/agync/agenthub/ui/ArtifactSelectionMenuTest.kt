@@ -16,6 +16,8 @@ import android.view.SubMenu
 import android.view.View
 import androidx.test.core.app.ApplicationProvider
 import dev.agync.agenthub.ui.screens.COMMENT_MENU_ID
+import dev.agync.agenthub.ui.screens.DEFAULT_KEPT_TITLES
+import dev.agync.agenthub.ui.screens.ReaderWebView
 import dev.agync.agenthub.ui.screens.SelectionActionModeCallback
 import dev.agync.agenthub.ui.screens.SelectionActionModeCallback2
 import org.junit.Assert.assertEquals
@@ -169,6 +171,60 @@ class ArtifactSelectionMenuTest {
     assertTrue(callback.onPrepareActionMode(mode, menu))
     assertNotNull(menu.findItem(COMMENT_MENU_ID))
     assertNull(menu.findItem(201))
+  }
+
+  @Test fun `removes stale Comment item when comment handler turns off before onPrepareActionMode`() {
+    val menu = FakeMenu()
+    menu.add(Menu.NONE, android.R.id.copy, 1, "Copy")
+    menu.add(Menu.NONE, 201, 2, "Share")
+    val mode = FakeActionMode(menu)
+    var handler: ((() -> Unit) -> Unit)? = noopComment
+    val callback = SelectionActionModeCallback(FakeCallback()) { handler }
+
+    callback.onCreateActionMode(mode, menu)
+    assertNotNull(menu.findItem(COMMENT_MENU_ID))
+    assertNull(menu.findItem(201))
+
+    handler = null
+    assertTrue(callback.onPrepareActionMode(mode, menu))
+    assertNull(menu.findItem(COMMENT_MENU_ID))
+    assertNotNull(menu.findItem(android.R.id.copy))
+
+    assertFalse(callback.onPrepareActionMode(mode, menu))
+  }
+
+  @Test fun `preserves localized Copy and Select all titles while removing unrelated items`() {
+    val menu = FakeMenu()
+    menu.add(Menu.NONE, 401, 1, "Kopieren")
+    menu.add(Menu.NONE, 402, 2, "  ALLE AUSWÄHLEN  ")
+    menu.add(Menu.NONE, 403, 3, "Websuche")
+    menu.add(Menu.NONE, 404, 4, "Teilen")
+    val mode = FakeActionMode(menu)
+    val callback = SelectionActionModeCallback(
+      FakeCallback(),
+      keptTitles = DEFAULT_KEPT_TITLES + setOf("Kopieren", "Alle auswählen"),
+    ) { noopComment }
+
+    callback.onCreateActionMode(mode, menu)
+    assertEquals(3, menu.size())
+    assertNotNull(menu.findItem(COMMENT_MENU_ID))
+    assertNotNull(menu.findItem(401))
+    assertNotNull(menu.findItem(402))
+    assertNull(menu.findItem(403))
+    assertNull(menu.findItem(404))
+  }
+
+  @Test fun `wrapCallback returns already wrapped Callback and Callback2 unchanged`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val webView = ReaderWebView(context)
+
+    val wrapped = webView.wrapCallback(FakeCallback())
+    assertTrue(wrapped is SelectionActionModeCallback)
+    assertSame(wrapped, webView.wrapCallback(wrapped))
+
+    val wrapped2 = webView.wrapCallback(FakeCallback2())
+    assertTrue(wrapped2 is SelectionActionModeCallback2)
+    assertSame(wrapped2, webView.wrapCallback(wrapped2))
   }
 
   @Test fun `delegates onGetContentRect when wrapping ActionMode Callback2`() {
