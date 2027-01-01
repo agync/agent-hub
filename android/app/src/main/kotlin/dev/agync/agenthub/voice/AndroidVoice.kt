@@ -21,9 +21,15 @@ import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
+import dev.agync.agenthub.data.DevicePrefs
+import dev.agync.agenthub.data.VoiceModelManager
 import dev.agync.agenthub.model.AudioReport
 import dev.agync.agenthub.model.AudioSample
+import dev.agync.agenthub.model.KokoroVoices
 import dev.agync.agenthub.model.MicKind
+import dev.agync.agenthub.model.SttEngine
+import dev.agync.agenthub.model.TtsEngine
+import java.io.File
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.log10
@@ -32,16 +38,29 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Walk mode on Android's own engines: TextToSpeech with an offline voice, and the on-device SpeechRecognizer. Nothing
- * here opens a network connection or falls back to a cloud recogniser; a phone without an on-device one gets buttons.
+ * Walk mode on downloaded local models (Kokoro TTS and TinyASR STT) when available, falling back to
+ * Android's offline TextToSpeech and API 31+ on-device SpeechRecognizer. Nothing here opens a
+ * network connection or falls back to a cloud recogniser; a phone without an on-device one gets buttons.
  */
-class AndroidVoiceKit(context: Context) : VoiceKit {
+class AndroidVoiceKit(
+  context: Context,
+  private val prefs: () -> DevicePrefs = { DevicePrefs() },
+  private val models: VoiceModelManager? = null,
+) : VoiceKit {
   private val app = context.applicationContext
   private val audio = app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+  private val previewLock = Any()
+  private var previewKokoro: KokoroSpeaker? = null
+  private var previewModelDir: File? = null
+  private var previewSystem: Speaker? = null
 
   override fun micAllowed(): Boolean = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-  private fun onDevice(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(app)
+  private fun tinyAsrReady(): Boolean =
+    TinyAsrJni.isAvailable && prefs().sttEngine == SttEngine.TinyAsr.key && models?.tinyAsrFiles() != null
+
+  private fun onDevice(): Boolean =
+    tinyAsrReady() || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(app))
 
   private fun mic(): MicKind {
     val inputs = audio.getDevices(AudioManager.GET_DEVICES_INPUTS).map { it.type }
@@ -122,13 +141,101 @@ class AndroidVoiceKit(context: Context) : VoiceKit {
     return AudioSample(levels[levels.size / 2], loud > total / 1000)
   }
 
-  override fun speaker(rate: Float): Speaker = AndroidSpeaker(app, rate)
+  override fun speaker(rate: Float): Speaker = speaker(rate, voiceId = null)
 
-  override fun listener(): Listener? =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(app) && micAllowed()) AndroidListener(app) else null
+  override fun speaker(rate: Float, voiceId: String?): Speaker {
+    val p = prefs()
+    val kokoroDir = if (p.ttsEngine == TtsEngine.Kokoro.key) models?.kokoroDir() else null
+    return if (kokoroDir != null) {
+      KokoroSpeaker(kokoroDir, KokoroVoices.byId(voiceId ?: p.ttsVoiceId), rate)
+    } else {
+      AndroidSpeaker(app, rate)
+    }
+  }
 
-  override fun info(): VoiceInfo =
-    VoiceInfo(if (onDevice()) "English, on this phone" else "Not on this phone", "The phone's own voice, offline")
+  override fun preview(text: String, rate: Float, voiceId: String?) {
+    synchronized(previewLock) {
+      val kokoroDir = if (voiceId != null) models?.kokoroDir() else null
+      if (kokoroDir != null && voiceId != null) {
+        previewSystem?.let {
+          it.stop()
+          it.release(now = true)
+          previewSystem = null
+        }
+        val voice = KokoroVoices.byId(voiceId)
+        val existing = previewKokoro
+        val speaker =
+          if (existing != null && previewModelDir == kokoroDir) {
+            existing.also { it.configure(voice, rate) }
+          } else {
+            existing?.let {
+              it.stop()
+              it.release(now = true)
+            }
+            KokoroSpeaker(kokoroDir, voice, rate).also {
+              previewKokoro = it
+              previewModelDir = kokoroDir
+            }
+          }
+        speaker.speak(listOf(text), flush = true, onStart = {}, onDone = {})
+      } else {
+        previewKokoro?.let {
+          it.stop()
+          it.release(now = true)
+          previewKokoro = null
+          previewModelDir = null
+        }
+        previewSystem?.let {
+          it.stop()
+          it.release(now = true)
+        }
+        val s = AndroidSpeaker(app, rate)
+        previewSystem = s
+        s.speak(
+          phrases = listOf(text),
+          flush = true,
+          onStart = {},
+          onDone = {
+            synchronized(previewLock) {
+              if (previewSystem === s) previewSystem = null
+            }
+            s.release(now = false)
+          },
+        )
+      }
+    }
+  }
+
+  override fun listener(): Listener? {
+    if (!micAllowed()) return null
+    val tinyFiles = if (TinyAsrJni.isAvailable && prefs().sttEngine == SttEngine.TinyAsr.key) models?.tinyAsrFiles() else null
+    return when {
+      tinyFiles != null -> TinyAsrListener(tinyFiles.first, tinyFiles.second)
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(app) -> AndroidListener(app)
+      else -> null
+    }
+  }
+
+  override fun info(): VoiceInfo {
+    val p = prefs()
+    val tinyReady = TinyAsrJni.isAvailable && p.sttEngine == SttEngine.TinyAsr.key && models?.tinyAsrFiles() != null
+    val systemStt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && SpeechRecognizer.isOnDeviceRecognitionAvailable(app)
+    val kokoroReady = p.ttsEngine == TtsEngine.Kokoro.key && models?.kokoroDir() != null
+    val speechPack = when {
+      tinyReady -> "TinyASR English, on this phone"
+      systemStt -> "English, on this phone"
+      else -> "Not on this phone"
+    }
+    val voice = if (kokoroReady) {
+      val v = KokoroVoices.byId(p.ttsVoiceId)
+      "Kokoro, ${v.name} (${v.accent})"
+    } else {
+      "The phone's own voice, offline"
+    }
+    val ttsActive = if (kokoroReady) TtsEngine.Kokoro.key else TtsEngine.System.key
+    val sttActive = if (tinyReady) SttEngine.TinyAsr.key else SttEngine.System.key
+    return VoiceInfo(speechPack, voice, ttsEngineActive = ttsActive, sttEngineActive = sttActive)
+  }
 }
 
 /** TextToSpeech with an offline English voice. Requests made before it is ready wait for it. */

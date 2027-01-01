@@ -2,7 +2,7 @@
 
 BIN := agent-hub
 
-.PHONY: help setup build test plugins/sync plugins/antigravity-dist test/shard clippy lint lint/staged lint/engine fmt fmt/check docs/check web/crypto web/units web/styles web/types web/e2e plugins/check install/test install/e2e net/check serve/check gate gate/quick gate/identity e2e e2e/shard e2e/baselines check clean hooks/require hooks/update container/config container/build android/tendril android/build android/test android/screenshots android/release android/apk android/lint android/devices android/device android/emu android/smoke android/test-hub
+.PHONY: help setup build test plugins/sync plugins/antigravity-dist test/shard clippy lint lint/staged lint/engine fmt fmt/check docs/check web/crypto web/units web/styles web/types web/e2e plugins/check install/test install/e2e net/check serve/check gate gate/quick gate/identity e2e e2e/shard e2e/baselines check clean hooks/require hooks/update container/config container/build android/tendril android/sherpa-onnx android/tinyasr android/voice-libs android/build android/test android/screenshots android/release android/apk android/lint android/devices android/device android/emu android/smoke android/test-hub
 
 ##@ Bootstrap
 
@@ -243,6 +243,14 @@ container/build: ## Build the container image
 # checkout at TENDRIL_REF instead.
 android/tendril: ## Fetch the Tendril Kotlin binding AAR (TENDRIL_DIR=path builds it from a checkout)
 	android/scripts/tendril-aar.sh
+
+android/sherpa-onnx: ## Fetch the sherpa-onnx AAR for on-device Kokoro TTS
+	android/scripts/sherpa-onnx-aar.sh
+
+android/tinyasr: ## Build tinyasr static library for on-device STT (TINYASR_DIR=path builds from a checkout)
+	android/scripts/tinyasr-lib.sh
+
+android/voice-libs: android/sherpa-onnx android/tinyasr ## Fetch and build native libraries for on-device voice
 
 android/build: ## Build the debug APK
 	android/scripts/gradle.sh :app:assembleDebug

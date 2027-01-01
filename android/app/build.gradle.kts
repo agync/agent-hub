@@ -28,6 +28,11 @@ val tendrilAar: File =
   (findProperty("tendrilAar") as String?)?.let(::File)
     ?: rootProject.layout.projectDirectory.file("build/tendril/tendril-android.aar").asFile
 
+// sherpa-onnx comes from its release AAR, which make android/sherpa-onnx puts in place.
+val sherpaOnnxAar: File =
+  (findProperty("sherpaOnnxAar") as String?)?.let(::File)
+    ?: rootProject.layout.projectDirectory.file("build/sherpa-onnx/sherpa-onnx.aar").asFile
+
 // Where the app gets its hub from. "seeded" runs the whole app against built-in sample data (no
 // network); "tendril" is the real transport. Debug builds and the screenshots default to seeded, the
 // release build to tendril. -PhubTransport=... overrides both.
@@ -44,6 +49,11 @@ android {
     versionCode = (findProperty("versionCode") as String?)?.toInt() ?: 1
     versionName = (findProperty("versionName") as String?) ?: "0.1.0"
     ndk { abiFilters += listOf("arm64-v8a") }
+    externalNativeBuild {
+      cmake {
+        abiFilters += listOf("arm64-v8a")
+      }
+    }
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 
@@ -79,6 +89,13 @@ android {
   buildFeatures {
     compose = true
     buildConfig = true
+  }
+
+  externalNativeBuild {
+    cmake {
+      path = file("src/main/cpp/CMakeLists.txt")
+      version = "3.22.1"
+    }
   }
 
   compileOptions {
@@ -146,6 +163,9 @@ dependencies {
 
   require(tendrilAar.isFile) { "Tendril's AAR is missing at $tendrilAar. Run make android/tendril." }
   implementation(files(tendrilAar))
+
+  require(sherpaOnnxAar.isFile) { "sherpa-onnx AAR is missing at $sherpaOnnxAar. Run make android/sherpa-onnx." }
+  implementation(files(sherpaOnnxAar))
 
   debugImplementation(libs.compose.ui.test.manifest)
 
