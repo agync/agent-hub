@@ -4,6 +4,13 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.30.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.29.0...agent-hub-v1.30.0) (2027-01-01)
+
+
+### Bug Fixes
+
+* **android:** avoid cold-connect timeouts, double-dials and stale Now over 5G ([fd0d0f8](https://github.com/agync/agent-hub/commit/fd0d0f8d882546aaa5b315cd3ba0f7b1ed1e654f))
+
 ## [1.29.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.28.0...agent-hub-v1.29.0) (2027-01-01)
 
 
