@@ -39,6 +39,7 @@ pub mod notify;
 pub mod origin;
 pub mod problem;
 pub mod projects;
+pub mod public_shares;
 pub mod resolve;
 pub mod search;
 pub mod sessions;
@@ -129,6 +130,26 @@ fn routes() -> Vec<(&'static str, MethodRouter<AppState>)> {
             post(artifacts::share_create)
                 .delete(artifacts::share_revoke)
                 .get(artifacts::share_get),
+        ),
+        (
+            "/api/v1/artifacts/{id}/public-shares/preflight",
+            get(public_shares::preflight),
+        ),
+        (
+            "/api/v1/artifacts/{id}/public-shares",
+            get(public_shares::list_for_artifact).post(public_shares::create),
+        ),
+        (
+            "/api/v1/artifacts/{id}/public-shares/{share_id}",
+            delete(public_shares::revoke_for_artifact),
+        ),
+        (
+            "/api/v1/artifacts/{id}/public-shares/{share_id}/devices/{device_id}",
+            delete(public_shares::kick_device),
+        ),
+        (
+            "/api/v1/public-shares",
+            get(public_shares::list_all).delete(public_shares::revoke_all),
         ),
         (
             "/api/v1/artifacts/{id}/versions",

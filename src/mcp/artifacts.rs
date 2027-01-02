@@ -374,7 +374,7 @@ impl HubServer {
         } else {
             target
         };
-        let removed = artifacts::squash_versions(
+        let (removed, revoked) = artifacts::squash_versions_returning_revoked_shares(
             &self.state.db,
             &self.state.data_dir,
             &params.artifact_id,
@@ -382,6 +382,7 @@ impl HubServer {
         )
         .await
         .map_err(to_error_data)?;
+        self.state.withdraw_public_shares(&revoked).await;
         self.state.notify();
         Ok(CallToolResult::structured(with_session(
             json!({
@@ -417,7 +418,7 @@ impl HubServer {
             .await
             .map_err(to_error_data)?;
         let _gate = self.hold_gate(resolved.session_id()).await;
-        let deleted = artifacts::delete(
+        let (deleted, revoked) = artifacts::delete_returning_revoked_shares(
             &self.state.db,
             &self.state.data_dir,
             &principal.writer(resolved.session_id()),
@@ -426,6 +427,7 @@ impl HubServer {
         .await
         .map_err(to_error_data)?;
 
+        self.state.withdraw_public_shares(&revoked).await;
         self.state.notify();
         Ok(CallToolResult::structured(with_session(
             json!({ "artifact_id": deleted.id }),

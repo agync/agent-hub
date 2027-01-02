@@ -177,9 +177,10 @@ pub async fn update(
     };
     let changed = changes.display_name.is_some() || changes.confidential.is_some();
 
-    let project = projects::update(&state.db, &id, changes)
+    let (project, revoked) = projects::update_returning_revoked_shares(&state.db, &id, changes)
         .await
         .map_err(|err| Problem::from_error(&err))?;
+    state.withdraw_public_shares(&revoked).await;
 
     // An agent tightening a project is a signal the human should see; the
     // admin's own change is the control they just used, so it says nothing.
@@ -274,9 +275,10 @@ pub async fn delete(
 ) -> std::result::Result<StatusCode, Problem> {
     crate::http::auth::admin(&state, bearer_token(&headers).as_deref())?;
 
-    projects::delete(&state.db, &state.data_dir, &id)
+    let revoked = projects::delete_returning_revoked_shares(&state.db, &state.data_dir, &id)
         .await
         .map_err(|err| Problem::from_error(&err))?;
+    state.withdraw_public_shares(&revoked).await;
 
     // The project's events went with it, and the storage report only ever
     // adds to what it has weighed.

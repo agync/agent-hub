@@ -21,6 +21,7 @@ pub mod ops;
 pub mod phones;
 pub mod policy;
 pub mod principal;
+pub mod shares;
 pub mod store;
 
 pub use error::{Error, Result};

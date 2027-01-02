@@ -62,6 +62,8 @@ pub struct AppState {
     pub revocations: tokio::sync::broadcast::Sender<String>,
     /// The operator's phones: the Tendril host, started on demand.
     pub phones: Arc<crate::phones::Slot>,
+    /// Public artifact shares: an isolated Tendril ShareHost, started on demand.
+    pub shares: Arc<crate::shares::Slot>,
 }
 
 /// Per-session gates, created on first use and dropped when unused.
@@ -456,10 +458,11 @@ impl AppState {
             ),
         }
 
-        match store::projects::recover(&db, &config.data_dir).await {
-            Ok(0) => {}
-            Ok(recovered) => tracing::info!(
+        match store::projects::recover_returning_revoked_shares(&db, &config.data_dir).await {
+            Ok((0, _)) => {}
+            Ok((recovered, revoked)) => tracing::info!(
                 recovered,
+                revoked_shares = revoked.len(),
                 "recovered deleting project states from an interrupted delete"
             ),
             Err(err) => tracing::warn!(
@@ -529,6 +532,7 @@ impl AppState {
             config.public_url.clone(),
         );
         let phones = Arc::new(crate::phones::Slot::new(config.phones_from_env()));
+        let shares = Arc::new(crate::shares::Slot::new(config.shares_from_env()));
         let state = Self {
             config: Arc::new(config),
             data_dir,
@@ -550,6 +554,7 @@ impl AppState {
             session_gates: SessionGates::default(),
             revocations,
             phones,
+            shares,
         };
         // A brain write that crashed between its file and its index left its
         // session marked; its search rows are rebuilt from the file.
@@ -561,6 +566,13 @@ impl AppState {
             );
         }
         Ok(state)
+    }
+
+    /// Withdraw revoked public shares from the running Tendril share host.
+    pub async fn withdraw_public_shares(&self, share_ids: &[String]) {
+        if !share_ids.is_empty() {
+            self.shares.withdraw_many(share_ids).await;
+        }
     }
 
     /// Record the share flag for an approved enrolment.
@@ -849,6 +861,19 @@ pub async fn run_with(
         })
     };
 
+    let shares_task = {
+        let state = state.clone();
+        tokio::spawn(async move {
+            if let Err(err) = state
+                .shares
+                .start_if_active(&state.db, &state.data_dir)
+                .await
+            {
+                tracing::error!(error = %err, "shares: could not start the Tendril share host");
+            }
+        })
+    };
+
     // One line unconditionally, at whatever log level, so an operator who set
     // nothing still sees the hub start and can read the address a port-0 bind
     // was actually given.
@@ -900,6 +925,9 @@ pub async fn run_with(
     phones_task.abort();
     let _ = phones_task.await;
     state.phones.shutdown().await;
+    shares_task.abort();
+    let _ = shares_task.await;
+    state.shares.shutdown().await;
     sweeper_task.abort();
     deadline_task.abort();
     let _ = sweeper_task.await;

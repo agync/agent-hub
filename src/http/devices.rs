@@ -79,7 +79,12 @@ fn web_url(state: &AppState) -> Option<String> {
 
 /// The operator, from the admin token, and never from a phone, on a host the
 /// hub owns.
-fn operator(state: &AppState, headers: &HeaderMap) -> std::result::Result<(), Problem> {
+pub(crate) fn operator_for(
+    state: &AppState,
+    headers: &HeaderMap,
+    host_msg: &str,
+    phone_msg: &str,
+) -> std::result::Result<(), Problem> {
     let owned = headers
         .get(axum::http::header::HOST)
         .and_then(|value| value.to_str().ok())
@@ -87,18 +92,43 @@ fn operator(state: &AppState, headers: &HeaderMap) -> std::result::Result<(), Pr
     if !owned {
         return Err(Problem::from_error(&Error::Credential(
             CredentialReason::HostNotAllowed,
-            "phones are paired through the hub's address or HUB_PUBLIC_URL, not another name"
-                .to_string(),
+            host_msg.to_string(),
         )));
     }
     let principal = crate::http::auth::admin(state, bearer_token(headers).as_deref())?;
     if principal.device().is_some() {
         return Err(Problem::from_error(&Error::Credential(
             CredentialReason::OperatorOnly,
-            "phones are paired and unpaired from the web app".to_string(),
+            phone_msg.to_string(),
         )));
     }
     Ok(())
+}
+
+/// The operator, from the hub's own web app, for a write.
+pub(crate) fn operator_write_for(
+    state: &AppState,
+    headers: &HeaderMap,
+    host_msg: &str,
+    phone_msg: &str,
+    origin_msg: &str,
+) -> std::result::Result<(), Problem> {
+    operator_for(state, headers, host_msg, phone_msg)?;
+    if !same_origin(state, headers) {
+        return Err(Problem::from_error(&Error::Forbidden(
+            origin_msg.to_string(),
+        )));
+    }
+    Ok(())
+}
+
+fn operator(state: &AppState, headers: &HeaderMap) -> std::result::Result<(), Problem> {
+    operator_for(
+        state,
+        headers,
+        "phones are paired through the hub's address or HUB_PUBLIC_URL, not another name",
+        "phones are paired and unpaired from the web app",
+    )
 }
 
 /// Whether a request comes from a page the hub itself served: the browser's
@@ -132,13 +162,13 @@ pub fn same_origin(state: &AppState, headers: &HeaderMap) -> bool {
 
 /// The operator, from the hub's own web app, for a write.
 fn operator_write(state: &AppState, headers: &HeaderMap) -> std::result::Result<(), Problem> {
-    operator(state, headers)?;
-    if !same_origin(state, headers) {
-        return Err(Problem::from_error(&Error::Forbidden(
-            "phones are paired and unpaired from the hub's own web app".to_string(),
-        )));
-    }
-    Ok(())
+    operator_write_for(
+        state,
+        headers,
+        "phones are paired through the hub's address or HUB_PUBLIC_URL, not another name",
+        "phones are paired and unpaired from the web app",
+        "phones are paired and unpaired from the hub's own web app",
+    )
 }
 
 /// `GET /api/v1/devices`

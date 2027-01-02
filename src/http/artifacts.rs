@@ -361,9 +361,15 @@ async fn squash_versions_for(
 ) -> std::result::Result<Json<Value>, Problem> {
     crate::http::auth::admin(state, bearer_token(headers).as_deref())?;
     let target = squash_target(state, artifact_id, requested).await?;
-    let removed = artifact_store::squash_versions(&state.db, &state.data_dir, artifact_id, target)
-        .await
-        .map_err(|err| Problem::from_error(&err))?;
+    let (removed, revoked) = artifact_store::squash_versions_returning_revoked_shares(
+        &state.db,
+        &state.data_dir,
+        artifact_id,
+        target,
+    )
+    .await
+    .map_err(|err| Problem::from_error(&err))?;
+    state.withdraw_public_shares(&revoked).await;
     state.notify();
     Ok(Json(json!({
         "ok": true,
@@ -581,7 +587,7 @@ pub async fn destroy(
 ) -> std::result::Result<Json<DestroyResult>, Problem> {
     let principal = crate::http::auth::admin(&state, bearer_token(&headers).as_deref())?;
 
-    artifact_store::delete(
+    let (_, revoked) = artifact_store::delete_returning_revoked_shares(
         &state.db,
         &state.data_dir,
         &principal.writer(None),
@@ -590,6 +596,7 @@ pub async fn destroy(
     .await
     .map_err(|err| Problem::from_error(&err))?;
 
+    state.withdraw_public_shares(&revoked).await;
     state.notify();
     Ok(Json(DestroyResult { ok: true }))
 }
