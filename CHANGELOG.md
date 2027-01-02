@@ -4,6 +4,23 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.33.0...agent-hub-v1.34.0) (2027-01-02)
+
+
+### Features
+
+* bump tendril 0.9.0 and add shares config ([cb4f5a8](https://github.com/agync/agent-hub/commit/cb4f5a811a69ce1b711ab85500aad3f0d1c5f375))
+* **http:** wire public share routes and cascades ([2640460](https://github.com/agync/agent-hub/commit/26404609b833bf5baeba2a2e86182a29103933b5))
+* **shares:** add ShareHost and wire protocol ([ba266b3](https://github.com/agync/agent-hub/commit/ba266b3f698372d8f23f83239ce19ae81b807068))
+* **site:** add static Tendril share viewer ([d76c7b0](https://github.com/agync/agent-hub/commit/d76c7b034d1e64ec9754a4b807176ef8c670f5ce))
+* **store:** add V35 public shares and cascades ([3156d98](https://github.com/agync/agent-hub/commit/3156d985ca1ded749ab7abfc0f32c5f4ab58b0c8))
+* **web:** add public Tendril share UI and e2e ([b6ee2fd](https://github.com/agync/agent-hub/commit/b6ee2fd4924cffb133bf286acc4be6cd38af6566))
+
+
+### Bug Fixes
+
+* **e2e:** hold public-shares route in shell render guard ([86458ec](https://github.com/agync/agent-hub/commit/86458ec0119d91bb592faeacba76ce876cea83b7))
+
 ## [1.33.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.32.0...agent-hub-v1.33.0) (2027-01-01)
 
 
