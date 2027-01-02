@@ -180,6 +180,8 @@ data class ArtifactSummary(
   val description: String = "",
   /** The current version's label, when it has one. */
   val label: String? = null,
+  /** Number of active, unexpired public Tendril shares on this artifact. */
+  val publicSharesCount: Int = 0,
 )
 
 data class ArtifactComment(val id: String, val by: String, val at: Instant, val text: String, val anchorText: String?, val resolved: Boolean = false)

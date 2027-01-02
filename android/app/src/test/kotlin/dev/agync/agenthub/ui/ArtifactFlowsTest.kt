@@ -170,6 +170,8 @@ class ArtifactFlowsTest {
     viewer("ar1", ViewerMode.Reader)
     waitFor("Share")
     compose.onNodeWithText("Share").performClick()
+    waitFor("Share file")
+    compose.onNodeWithText("Share file").performClick()
     compose.waitUntil(5_000) { platform.handedOver.shared.isNotEmpty() }
     val f = platform.handedOver.shared.single()
     assertEquals("migration-plan-v3.md", f.name)

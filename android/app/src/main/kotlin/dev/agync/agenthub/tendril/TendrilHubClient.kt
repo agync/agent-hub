@@ -12,6 +12,7 @@ import dev.agync.agenthub.model.ArtifactVersionInfo
 import dev.agync.agenthub.model.ArtifactView
 import dev.agync.agenthub.model.RawArtifact
 import dev.agync.agenthub.model.BrainEntry
+import dev.agync.agenthub.model.CreatePublicShareRequest
 import dev.agync.agenthub.model.Ask
 import dev.agync.agenthub.model.AskThread
 import dev.agync.agenthub.model.AskStatus
@@ -19,7 +20,12 @@ import dev.agync.agenthub.model.EndedSession
 import dev.agync.agenthub.model.EventKind
 import dev.agync.agenthub.model.FeedEvent
 import dev.agync.agenthub.model.HubInfo
+import dev.agync.agenthub.model.HubPublicShareSummary
+import dev.agync.agenthub.model.IssuedPublicShare
 import dev.agync.agenthub.model.Member
+import dev.agync.agenthub.model.PublicShareList
+import dev.agync.agenthub.model.PublicSharePreflight
+import dev.agync.agenthub.model.PublicShareSummary
 import dev.agync.agenthub.model.WebAddress
 import dev.agync.agenthub.model.SearchResults
 import dev.agync.agenthub.model.ProjectSummary
@@ -125,7 +131,7 @@ class TendrilHubClient(
       e.status == 403 && e.reason == "operator_only" -> HubException.NotAllowed(e.detail ?: "")
       // The hub answered, so it is reachable: a 4xx is a call it turned down, a 5xx is its own trouble.
       e.status in 400..499 -> HubException.Rejected(e.status, e.detail)
-      e.status in 500..599 -> HubException.ServerError(e.status)
+      e.status in 500..599 -> HubException.ServerError(e.status, e.detail)
       else -> HubException.Unreachable(e.message.orEmpty())
     }
 
@@ -470,6 +476,57 @@ class TendrilHubClient(
 
   override suspend fun unpairSelf() {
     mapped { transport.call("DELETE", "/api/v1/devices/me") }
+  }
+
+  override suspend fun publicSharePreflight(artifactId: String, version: Int?): PublicSharePreflight = mapped {
+    val query = version?.let { "?version=$it" }.orEmpty()
+    val obj = transport.json("GET", "/api/v1/artifacts/${enc(artifactId)}/public-shares/preflight$query").obj()
+      ?: throw HubException.Unreachable("unreadable")
+    HubJson.publicSharePreflight(obj)
+  }
+
+  override suspend fun artifactPublicShares(artifactId: String): PublicShareList<PublicShareSummary> = mapped {
+    val obj = transport.json("GET", "/api/v1/artifacts/${enc(artifactId)}/public-shares").obj()
+      ?: throw HubException.Unreachable("unreadable")
+    HubJson.publicShareList(obj, HubJson::publicShareSummary)
+  }
+
+  override suspend fun createPublicShare(artifactId: String, request: CreatePublicShareRequest): IssuedPublicShare = mapped {
+    // Always include ttl_secs explicitly: omitting it triggers the hub's 7-day default instead of no expiry.
+    val body = buildJsonObject {
+      put("pin_version", request.pinVersion?.let(::JsonPrimitive) ?: JsonNull)
+      put("ttl_secs", request.ttlSecs?.let(::JsonPrimitive) ?: JsonNull)
+      put("audience", request.audience)
+      if (request.audience == "claim" && request.maxDevices != null) {
+        put("max_devices", request.maxDevices)
+      }
+      request.label?.trim()?.takeIf { it.isNotEmpty() }?.let { put("label", it) }
+    }
+    val obj = transport.json("POST", "/api/v1/artifacts/${enc(artifactId)}/public-shares", body).obj()
+      ?: throw HubException.Unreachable("unreadable")
+    HubJson.issuedPublicShare(obj) ?: throw HubException.Unreachable("unreadable")
+  }
+
+  override suspend fun revokePublicShare(artifactId: String, shareId: String) {
+    mapped { transport.call("DELETE", "/api/v1/artifacts/${enc(artifactId)}/public-shares/${enc(shareId)}") }
+  }
+
+  override suspend fun kickPublicShareDevice(artifactId: String, shareId: String, deviceId: String) {
+    mapped {
+      transport.call(
+        "DELETE",
+        "/api/v1/artifacts/${enc(artifactId)}/public-shares/${enc(shareId)}/devices/${enc(deviceId)}",
+      )
+    }
+  }
+
+  override suspend fun hubPublicShares(): PublicShareList<HubPublicShareSummary> = mapped {
+    val obj = transport.json("GET", "/api/v1/public-shares").obj() ?: throw HubException.Unreachable("unreadable")
+    HubJson.publicShareList(obj, HubJson::hubPublicShareSummary)
+  }
+
+  override suspend fun revokeAllPublicShares(): Int = mapped {
+    (transport.json("DELETE", "/api/v1/public-shares").obj()?.long("revoked") ?: 0L).toInt()
   }
 
   private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")

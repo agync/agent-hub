@@ -10,6 +10,7 @@ import dev.agync.agenthub.ui.screens.ProtectedGate
 /** A platform that records what the app asks of it. */
 class FakePlatform(var fingerprintOk: Boolean = true) : Platform {
   val copied = mutableListOf<Pair<String, String>>()
+  val sharedText = mutableListOf<Pair<String, String>>()
   var notificationAnswer = true
   var settingsOpened = 0
   var stay: Boolean? = null
@@ -24,6 +25,11 @@ class FakePlatform(var fingerprintOk: Boolean = true) : Platform {
   override val files: FileHandoff get() = handedOver
 
   override fun copy(label: String, text: String) { copied += label to text }
+
+  override fun shareText(title: String, text: String): Boolean {
+    sharedText += title to text
+    return true
+  }
 
   override fun openAppSettings() { settingsOpened++ }
 

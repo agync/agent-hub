@@ -185,6 +185,19 @@ class MainActivity : FragmentActivity(), Platform {
     (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText(label, text))
   }
 
+  override fun shareText(title: String, text: String): Boolean {
+    val send = Intent(Intent.ACTION_SEND)
+      .setType("text/plain")
+      .putExtra(Intent.EXTRA_SUBJECT, title)
+      .putExtra(Intent.EXTRA_TEXT, text)
+    return try {
+      startActivity(Intent.createChooser(send, title))
+      true
+    } catch (_: android.content.ActivityNotFoundException) {
+      false
+    }
+  }
+
   override fun openAppSettings() {
     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
   }

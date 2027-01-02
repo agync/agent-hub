@@ -1408,6 +1408,14 @@ Projects register, Members and access, Connect, and the knowledge base.
   **Revoke**, and **Revoke all** confirm in the action tone and stay neutral
   outlines on screen: revoking access deletes no bytes, so `--danger` remains
   reserved for deletion.
+  On the Android app, confirmed paired phones expose the same **Public link
+  (Tendril)** workflow inside the artifact **Share** sheet (above **Share
+  file**) and on **Hub > Public shares** (`N of 64`, artifact link, **Kick**,
+  **Revoke**, and **Revoke all**). The one-time URL card carries Copy and OS
+  Share icon buttons beside a native Canvas QR code on a light ground with a
+  four-module quiet zone in both themes. Revoke, Kick, and Revoke all stay
+  neutral outlines with non-destructive confirmation dialogs; Hub `/s/{token}`
+  links stay web-only.
 - **Storage.** The summary and the by-project rows. Never touches feed events
   or artifacts. On a desktop the summary sits on the canvas between the control
   row's hairline and the table's, with no rules of its own: the total in mono,

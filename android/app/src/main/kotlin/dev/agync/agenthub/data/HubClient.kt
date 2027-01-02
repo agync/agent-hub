@@ -8,9 +8,15 @@ import dev.agync.agenthub.model.ArtifactVersionInfo
 import dev.agync.agenthub.model.ArtifactView
 import dev.agync.agenthub.model.RawArtifact
 import dev.agync.agenthub.model.BrainEntry
+import dev.agync.agenthub.model.CreatePublicShareRequest
 import dev.agync.agenthub.model.FeedEvent
 import dev.agync.agenthub.model.HubInfo
+import dev.agync.agenthub.model.HubPublicShareSummary
+import dev.agync.agenthub.model.IssuedPublicShare
 import dev.agync.agenthub.model.Member
+import dev.agync.agenthub.model.PublicShareList
+import dev.agync.agenthub.model.PublicSharePreflight
+import dev.agync.agenthub.model.PublicShareSummary
 import dev.agync.agenthub.model.SearchResults
 import dev.agync.agenthub.model.ProjectSummary
 import dev.agync.agenthub.model.SessionSummary
@@ -45,7 +51,7 @@ sealed class HubException(message: String) : Exception(message) {
   class Rejected(val status: Int, val detail: String? = null) : HubException("rejected $status")
 
   /** The hub answered with a server error (5xx): not a transport failure, and the hub may have acted. */
-  class ServerError(val status: Int) : HubException("hub error $status")
+  class ServerError(val status: Int, val detail: String? = null) : HubException("hub error $status")
 
   /** The ask was closed before this decision arrived. */
   class Refused(val refusal: Refusal) : HubException("refused")
@@ -164,4 +170,25 @@ interface HubClient {
    * when the hub already refuses this phone, which is the same outcome.
    */
   suspend fun unpairSelf()
+
+  /** Runs policy and disclosure checks before minting a public Tendril share. */
+  suspend fun publicSharePreflight(artifactId: String, version: Int? = null): PublicSharePreflight
+
+  /** Lists public Tendril shares for one artifact along with hub share availability and active total. */
+  suspend fun artifactPublicShares(artifactId: String): PublicShareList<PublicShareSummary>
+
+  /** Creates a public Tendril share and returns its one-time URL, Tendril URI, and QR path. */
+  suspend fun createPublicShare(artifactId: String, request: CreatePublicShareRequest): IssuedPublicShare
+
+  /** Revokes one public Tendril share on an artifact without deleting artifact bytes. */
+  suspend fun revokePublicShare(artifactId: String, shareId: String)
+
+  /** Kicks one claimed device from a limited-devices (`claim`) public Tendril share. */
+  suspend fun kickPublicShareDevice(artifactId: String, shareId: String, deviceId: String)
+
+  /** Lists all public Tendril shares across projects. */
+  suspend fun hubPublicShares(): PublicShareList<HubPublicShareSummary>
+
+  /** Revokes every active public Tendril share on the hub. Returns how many were revoked. */
+  suspend fun revokeAllPublicShares(): Int
 }

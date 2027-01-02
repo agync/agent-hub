@@ -60,10 +60,12 @@ fun HubScreen(
   vm: HubViewModel, fmt: Fmt, now: Instant, hubName: String, version: String?, via: String?,
   onSwitchHub: () -> Unit, onSearch: () -> Unit, onSettings: () -> Unit, onMember: (String) -> Unit, onStorage: () -> Unit,
   onPhones: () -> Unit, onOpenWeb: (() -> Unit)?, webAddress: String?, phones: String, onRetry: () -> Unit, modifier: Modifier = Modifier,
+  onPublicShares: () -> Unit = {},
 ) {
   val c = Hub.colors
   val members by vm.members.state.collectAsState()
   val storage by vm.storage.state.collectAsState()
+  val publicSharesDetail by vm.publicSharesDetail.collectAsState()
   Column(modifier.fillMaxSize().background(c.bg)) {
     TopLevelHeader("Hub", listOfNotNull(version, via?.let { "connected via $it" }).joinToString(" · "), hubName, onSwitchHub) {
       HubIconButton(G.Search, "Search", onSearch)
@@ -81,6 +83,7 @@ fun HubScreen(
       SectionLabel("This hub")
       SettingsRow(G.Storage, "Storage", detail = AnnotatedString((storage as? Load.Ready)?.value?.let { "${Fmt.bytes(it.totalBytes)} used · ${Fmt.bytes(it.endedBytes)} in ended sessions" } ?: ""), onClick = onStorage, end = { Glyph(G.ChevR, tint = c.ink3) })
       SettingsRow(G.Phone, "Phones", detail = AnnotatedString(phones), onClick = onPhones, end = { Glyph(G.ChevR, tint = c.ink3) })
+      SettingsRow(G.Link, "Public shares", detail = AnnotatedString(publicSharesDetail), onClick = onPublicShares, end = { Glyph(G.ChevR, tint = c.ink3) })
       SettingsRow(G.Gear, "Settings", onClick = onSettings, end = { Glyph(G.ChevR, tint = c.ink3) })
       if (onOpenWeb != null) SettingsRow(G.Globe, "Open web app", detail = webAddress?.let { AnnotatedString(it) }, onClick = onOpenWeb, end = { Glyph(G.Open, tint = c.ink3) })
     }

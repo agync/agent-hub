@@ -109,7 +109,12 @@ fun ArtifactRow(a: ArtifactSummary, fmt: Fmt, now: Instant, read: Int? = null, w
         }.joinToString(" · ")
         Text("$base ·", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2))
         if (a.live) { StateWord("live", Dot.Live); Text("·", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2)) }
-        Text(Fmt.bytes(a.bytes) + if (a.comments > 0) " · ${a.comments} comments" else "", style = Hub.type.mono.copy(color = c.ink2))
+        val tail = buildString {
+          append(Fmt.bytes(a.bytes))
+          if (a.comments > 0) append(" · ${a.comments} comments")
+          if (a.publicSharesCount > 0) append(" · Public")
+        }
+        Text(tail, style = Hub.type.mono.copy(color = c.ink2))
       }
       if (read != null && read < a.version) Text("You read v$read", style = Hub.type.meta.copy(fontSize = 13.sp, color = c.ink2), modifier = Modifier.padding(top = 2.dp))
     }
@@ -127,6 +132,8 @@ class ArtifactHandoffs(
   val onMessage: (String) -> Unit,
   /** Opens the artifact in the hub's web app, when the hub said where that is. */
   val onOpenWeb: ((ArtifactSummary) -> Unit)? = null,
+  val onCopy: (String, String) -> Unit = { _, _ -> },
+  val onShareText: (String, String) -> Boolean = { _, _ -> false },
 )
 
 @Composable
@@ -142,6 +149,7 @@ fun ArtifactsScreen(
   val all = (load as? Load.Ready)?.value.orEmpty()
   val today = all.count { java.time.Duration.between(it.at, now).toHours() < 24 }
   var menu by remember { mutableStateOf(initialMenu) }
+  var publicShareArtifact by remember { mutableStateOf<ArtifactSummary?>(null) }
   var request by remember { mutableStateOf(initialRequest) }
   val changed = all.count { vm.changed(it, reads) }
   Column(modifier.fillMaxSize().background(c.bg)) {
@@ -172,10 +180,38 @@ fun ArtifactsScreen(
     menu?.let { a ->
       val target = ArtifactExport.target(a)
       HubSheet(a.name, { menu = null }) {
+        SettingsRow(
+          G.Link,
+          "Public link",
+          detail = AnnotatedString(if (a.publicSharesCount > 0) "${a.publicSharesCount} active" else "Share over Tendril"),
+          onClick = { menu = null; publicShareArtifact = a },
+        )
         SettingsRow(G.Share, "Share", Modifier.testTag("Share"), detail = AnnotatedString(ArtifactExport.menuLine(target)), onClick = { menu = null; request = HandoffRequest(target, Handoff.Share) })
         SettingsRow(G.Down, "Save to device", Modifier.testTag("Save to device"), detail = AnnotatedString(ArtifactExport.saveLine(target)), onClick = { menu = null; request = HandoffRequest(target, Handoff.Save) })
         handoffs.onOpenWeb?.let { open -> SettingsRow(G.Open, "Open in web app", onClick = { menu = null; open(a) }) }
       }
+    }
+    publicShareArtifact?.let { a ->
+      val target = ArtifactExport.target(a)
+      ArtifactShareSheet(
+        repo = vm.repo,
+        artifactId = a.id,
+        artifactTitle = a.name,
+        shownVersion = a.version,
+        liveDraft = a.live,
+        target = target,
+        fmt = fmt,
+        now = now,
+        onDismiss = { publicShareArtifact = null },
+        onShareFile = {
+          publicShareArtifact = null
+          request = HandoffRequest(target, Handoff.Share)
+        },
+        onCopy = handoffs.onCopy,
+        onShareText = handoffs.onShareText,
+        onMessage = handoffs.onMessage,
+        onChanged = { vm.artifacts.reload() },
+      )
     }
     HandoffHost(request, handoffs.handoff, handoffs.files, { request = null }, handoffs.onSaved, handoffs.onMessage)
   }

@@ -10,6 +10,16 @@ import dev.agync.agenthub.tendril.Markdown
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import dev.agync.agenthub.model.BrainEntry
+import dev.agync.agenthub.model.ClaimedDevice
+import dev.agync.agenthub.model.CreatePublicShareRequest
+import dev.agync.agenthub.model.HubPublicShareSummary
+import dev.agync.agenthub.model.HygieneFinding
+import dev.agync.agenthub.model.IssuedPublicShare
+import dev.agync.agenthub.model.PublicShareList
+import dev.agync.agenthub.model.PublicSharePolicy
+import dev.agync.agenthub.model.PublicSharePreflight
+import dev.agync.agenthub.model.PublicShareSummary
+import dev.agync.agenthub.model.QrMatrix
 import dev.agync.agenthub.model.SearchHit
 import dev.agync.agenthub.model.SearchKind
 import dev.agync.agenthub.model.SearchResults
@@ -463,7 +473,11 @@ class SeededHub(
     if (i >= 0) sessions[i] = sessions[i].copy(state = SessionState.Ended)
   }
 
-  override suspend fun artifacts(): List<ArtifactSummary> = gate().let { artifacts.sortedByDescending { it.at } }
+  override suspend fun artifacts(): List<ArtifactSummary> = gate().let {
+    artifacts
+      .map { a -> a.copy(publicSharesCount = activePublicShareCount(a.id)) }
+      .sortedByDescending { it.at }
+  }
 
   /** What each seeded artifact had in each version: the migration plan grows a section and loses a question between v3 and v4. */
   private fun source(s: ArtifactSummary, version: Int): String =
@@ -654,7 +668,251 @@ class SeededHub(
     revoked = true
   }
 
+  /** Switches and fixtures for public Tendril shares. */
+  @Volatile var publicSharesEnabled: Boolean = true
+  @Volatile var publicSharesAvailable: Boolean = true
+  @Volatile var publicSharesReason: String? = null
+  @Volatile var refusePublicShares: Boolean = false
+  @Volatile var publicSharesViewerUrl: String = "https://hub.agync.dev/open"
+  val preflightFindings: MutableMap<String, List<HygieneFinding>> = mutableMapOf()
+  val preflightTruncated: MutableSet<String> = mutableSetOf()
+  val lastCreatePublicShareRequests: MutableList<Pair<String, CreatePublicShareRequest>> = mutableListOf()
+
+  private val publicShares = mutableListOf(
+    PublicShareSummary(
+      shareId = "shr_seed0001",
+      artifactId = "ar2",
+      pinnedVersion = null,
+      requireProtected = false,
+      audience = "claim",
+      maxDevices = 3,
+      label = "Ops review",
+      createdAt = ago(95),
+      expiresAt = base.plus(Duration.ofDays(7)),
+      revokedAt = null,
+      activeSessions = 0,
+      claimedDevices = listOf(
+        ClaimedDevice("dev_seed0001", "review-laptop", base.minus(Duration.ofMinutes(40)).epochSecond, kicked = false),
+      ),
+    ),
+  )
+
+  private fun activePublicShareCount(artifactId: String): Int =
+    publicShares.count { it.artifactId == artifactId && PublicSharePolicy.isActive(it.revokedAt, it.expiresAt, clock.instant()) }
+
+  private fun totalActivePublicShares(): Int =
+    publicShares.count { PublicSharePolicy.isActive(it.revokedAt, it.expiresAt, clock.instant()) }
+
+  private fun gatePublicShares() {
+    gate()
+    if (refusePublicShares) throw HubException.NotAllowed("public-shares")
+  }
+
+  private fun projectIsConfidential(projectName: String): Boolean =
+    projectsList.firstOrNull { it.name == projectName || it.id == projectName }?.confidential == true
+
+  override suspend fun publicSharePreflight(artifactId: String, version: Int?): PublicSharePreflight {
+    gatePublicShares()
+    val art = artifacts.firstOrNull { it.id == artifactId } ?: throw HubException.Rejected(404, "no artifact $artifactId")
+    val resolved = version ?: art.version
+    val confidential = projectIsConfidential(art.project)
+    if (confidential && !art.protected) {
+      return PublicSharePreflight(
+        eligible = false,
+        blockedReason = "Plain public shares are forbidden on confidential projects. Encrypt this artifact first.",
+        protected = false,
+        confidential = true,
+        resolvedVersion = resolved,
+        skipped = true,
+        skipReason = "confidential_plain",
+        findings = emptyList(),
+        findingsTruncated = false,
+      )
+    }
+    if (art.protected) {
+      return PublicSharePreflight(
+        eligible = true,
+        blockedReason = null,
+        protected = true,
+        confidential = confidential,
+        resolvedVersion = resolved,
+        skipped = true,
+        skipReason = "protected",
+        findings = emptyList(),
+        findingsTruncated = false,
+      )
+    }
+    val findings = preflightFindings[artifactId].orEmpty()
+    return PublicSharePreflight(
+      eligible = true,
+      blockedReason = null,
+      protected = false,
+      confidential = confidential,
+      resolvedVersion = resolved,
+      skipped = false,
+      skipReason = null,
+      findings = findings,
+      findingsTruncated = artifactId in preflightTruncated,
+    )
+  }
+
+  override suspend fun artifactPublicShares(artifactId: String): PublicShareList<PublicShareSummary> {
+    gatePublicShares()
+    return PublicShareList(
+      enabled = publicSharesEnabled,
+      available = publicSharesAvailable,
+      reason = publicSharesReason,
+      viewerUrl = publicSharesViewerUrl,
+      activeTotal = totalActivePublicShares(),
+      maxActive = PublicSharePolicy.MAX_ACTIVE_DEFAULT,
+      shares = publicShares.filter { it.artifactId == artifactId }.toList(),
+    )
+  }
+
+  override suspend fun createPublicShare(artifactId: String, request: CreatePublicShareRequest): IssuedPublicShare {
+    gatePublicShares()
+    if (!publicSharesEnabled || !publicSharesAvailable) {
+      throw HubException.ServerError(503, publicSharesReason ?: "Public shares are unavailable on this hub.")
+    }
+    val check = publicSharePreflight(artifactId, request.pinVersion)
+    if (!check.eligible) {
+      throw HubException.Rejected(403, check.blockedReason ?: "This artifact cannot be shared publicly.")
+    }
+    val label = request.label.orEmpty().trim()
+    PublicSharePolicy.validateLabel(label)?.let { throw HubException.Rejected(400, it) }
+    val audience = if (request.audience == "claim") "claim" else "any"
+    val maxDevices = if (audience == "claim") (request.maxDevices ?: PublicSharePolicy.DEFAULT_MAX_DEVICES) else null
+    if (maxDevices != null && maxDevices !in 1..PublicSharePolicy.MAX_DEVICES_CAP) {
+      throw HubException.Rejected(400, "Device limit must be between 1 and ${PublicSharePolicy.MAX_DEVICES_CAP}.")
+    }
+    if (totalActivePublicShares() >= PublicSharePolicy.MAX_ACTIVE_DEFAULT) {
+      throw HubException.Rejected(409, "Active public share limit reached (64).")
+    }
+    lastCreatePublicShareRequests += artifactId to request
+    val now = clock.instant()
+    val id = "shr_seed%04d".format(publicShares.size + 1)
+    val expiresAt = request.ttlSecs?.let { now.plusSeconds(it) }
+    val row = PublicShareSummary(
+      shareId = id,
+      artifactId = artifactId,
+      pinnedVersion = request.pinVersion,
+      requireProtected = check.protected || check.confidential,
+      audience = audience,
+      maxDevices = maxDevices,
+      label = label,
+      createdAt = now,
+      expiresAt = expiresAt,
+      revokedAt = null,
+      activeSessions = 0,
+      claimedDevices = emptyList(),
+    )
+    publicShares.add(0, row)
+    val uri = "tendril://share?v=2&sid=$id&host=agent-hub"
+    return IssuedPublicShare(
+      shareId = id,
+      url = "$publicSharesViewerUrl#$uri",
+      tendrilUri = uri,
+      qr = SEEDED_QR,
+      pinnedVersion = request.pinVersion,
+      resolvedVersion = check.resolvedVersion,
+      requireProtected = row.requireProtected,
+      audience = audience,
+      maxDevices = maxDevices,
+      label = label,
+      createdAt = now,
+      expiresAt = expiresAt,
+      warnings = emptyList(),
+    )
+  }
+
+  override suspend fun revokePublicShare(artifactId: String, shareId: String) {
+    gatePublicShares()
+    val idx = publicShares.indexOfFirst { it.artifactId == artifactId && it.shareId == shareId && it.revokedAt == null }
+    if (idx < 0) throw HubException.Rejected(404, "no active public share $shareId")
+    publicShares[idx] = publicShares[idx].copy(revokedAt = clock.instant())
+  }
+
+  override suspend fun kickPublicShareDevice(artifactId: String, shareId: String, deviceId: String) {
+    gatePublicShares()
+    val idx = publicShares.indexOfFirst { it.artifactId == artifactId && it.shareId == shareId && it.revokedAt == null }
+    if (idx < 0) throw HubException.Rejected(404, "no active public share $shareId")
+    val row = publicShares[idx]
+    publicShares[idx] = row.copy(
+      claimedDevices = row.claimedDevices.map { if (it.deviceId == deviceId) it.copy(kicked = true) else it },
+    )
+  }
+
+  override suspend fun hubPublicShares(): PublicShareList<HubPublicShareSummary> {
+    gatePublicShares()
+    val rows = publicShares.map { s ->
+      val art = artifacts.firstOrNull { it.id == s.artifactId }
+      HubPublicShareSummary(
+        shareId = s.shareId,
+        projectId = art?.project.orEmpty(),
+        artifactId = s.artifactId,
+        artifactTitle = art?.name ?: s.artifactId,
+        pinnedVersion = s.pinnedVersion,
+        currentVersion = art?.version ?: 1,
+        requireProtected = s.requireProtected,
+        audience = s.audience,
+        maxDevices = s.maxDevices,
+        label = s.label,
+        createdAt = s.createdAt,
+        expiresAt = s.expiresAt,
+        revokedAt = s.revokedAt,
+        activeSessions = s.activeSessions,
+        claimedDevices = s.claimedDevices,
+      )
+    }
+    return PublicShareList(
+      enabled = publicSharesEnabled,
+      available = publicSharesAvailable,
+      reason = publicSharesReason,
+      viewerUrl = publicSharesViewerUrl,
+      activeTotal = totalActivePublicShares(),
+      maxActive = PublicSharePolicy.MAX_ACTIVE_DEFAULT,
+      shares = rows,
+    )
+  }
+
+  override suspend fun revokeAllPublicShares(): Int {
+    gatePublicShares()
+    val now = clock.instant()
+    var count = 0
+    for (i in publicShares.indices) {
+      if (PublicSharePolicy.isActive(publicShares[i].revokedAt, publicShares[i].expiresAt, now)) {
+        publicShares[i] = publicShares[i].copy(revokedAt = now)
+        count++
+      }
+    }
+    return count
+  }
+
   companion object {
+    /** A deterministic 21x21 finder-and-data matrix for seeded screenshots and tests. */
+    val SEEDED_QR = QrMatrix(
+      21,
+      "M0 0h7v1H0zM8 0h1v1H8zM10 0h2v1H10zM14 0h7v1H14z" +
+        "M0 1h1v1H0zM6 1h1v1H6zM9 1h2v1H9zM14 1h1v1H14zM20 1h1v1H20z" +
+        "M0 2h1v1H0zM2 2h3v1H2zM6 2h1v1H6zM8 2h1v1H8zM11 2h1v1H11zM14 2h1v1H14zM16 2h3v1H16zM20 2h1v1H20z" +
+        "M0 3h1v1H0zM2 3h3v1H2zM6 3h1v1H6zM10 3h2v1H10zM14 3h1v1H14zM16 3h3v1H16zM20 3h1v1H20z" +
+        "M0 4h1v1H0zM2 4h3v1H2zM6 4h1v1H6zM8 4h2v1H8zM14 4h1v1H14zM16 4h3v1H16zM20 4h1v1H20z" +
+        "M0 5h1v1H0zM6 5h1v1H6zM9 5h3v1H9zM14 5h1v1H14zM20 5h1v1H20z" +
+        "M0 6h7v1H0zM8 6h1v1H8zM10 6h1v1H10zM12 6h1v1H12zM14 6h7v1H14z" +
+        "M8 8h2v1H8zM11 8h3v1H11zM16 8h2v1H16z" +
+        "M0 9h3v1H0zM5 9h2v1H5zM9 9h2v1H9zM13 9h2v1H13zM17 9h3v1H17z" +
+        "M1 10h2v1H1zM4 10h3v1H4zM8 10h4v1H8zM14 10h2v1H14zM18 10h3v1H18z" +
+        "M0 11h2v1H0zM5 11h2v1H5zM10 11h3v1H10zM15 11h2v1H15zM19 11h2v1H19z" +
+        "M2 12h4v1H2zM8 12h2v1H8zM12 12h3v1H12zM17 12h2v1H17z" +
+        "M0 14h7v1H0zM8 14h3v1H8zM13 14h2v1H13zM17 14h3v1H17z" +
+        "M0 15h1v1H0zM6 15h1v1H6zM9 15h2v1H9zM14 15h3v1H14zM19 15h2v1H19z" +
+        "M0 16h1v1H0zM2 16h3v1H2zM6 16h1v1H6zM8 16h2v1H8zM12 16h2v1H12zM16 16h3v1H16z" +
+        "M0 17h1v1H0zM2 17h3v1H2zM6 17h1v1H6zM10 17h3v1H10zM15 17h2v1H15zM18 17h3v1H18z" +
+        "M0 18h1v1H0zM2 18h3v1H2zM6 18h1v1H6zM9 18h2v1H9zM13 18h3v1H13zM17 18h2v1H17z" +
+        "M0 19h1v1H0zM6 19h1v1H6zM8 19h3v1H8zM12 19h2v1H12zM16 19h4v1H16z" +
+        "M0 20h7v1H0zM9 20h2v1H9zM13 20h3v1H13zM18 20h3v1H18z",
+    )
+
     /** Sealed by the web app's own crypto module with [PROTECTED_PASSWORD]: a cross-implementation vector. */
     const val PROTECTED_PASSWORD = "correct horse battery"
     val PROTECTED_ENVELOPE = Envelope("AES-256-GCM", "PBKDF2-HMAC-SHA256", 600000, "4lflaJENhdz7CimJUxk1jg==", "Leh1Ru+RyJYwvLS/")
