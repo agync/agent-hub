@@ -164,9 +164,12 @@ publish, version and protect, and the human shares.
 
 Public Tendril share routes require the admin token, an owned `Host` header,
 and (on mutations) a same-origin browser request (`Sec-Fetch-Site: same-origin`
-or matching `Origin`), matching the device routes. Every route is refused to
-paired phones with `403` and `operator_only`. Unlike `/s/:token` links, public
-Tendril shares never hide `/artifacts/:id` on the local hub.
+or matching `Origin`) when called over HTTP, matching the device routes. They
+are also allowed on confirmed paired phones over Tendril (which carry no
+browser origin and authenticate via their active device session). Hub
+`/api/v1/artifacts/:id/share` links stay refused to paired phones with `403`
+and `operator_only`. Unlike `/s/:token` links, public Tendril shares never
+hide `/artifacts/:id` on the local hub.
 
 | Route | Request and response |
 |---|---|

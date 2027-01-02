@@ -6,6 +6,19 @@ software release notes and the repository changelog.
 
 ## 2027-01-02
 
+### Public Tendril shares on paired phones
+
+* **Update**: Allowed confirmed paired phones to call the seven
+  `/api/v1/.../public-shares*` routes over Tendril while keeping Hub
+  `/s/:token` links web-only. Added the Android artifact **Share** sheet
+  (**Public link (Tendril)** with preflight acknowledgement, one-time URL,
+  Copy, OS Share, and QR code above **Share file**) and **Hub > Public
+  shares** (`N of 64`, **Kick**, **Revoke**, **Revoke all**).
+* **Docs**: Updated [Operating model](/architecture/operating-model.md),
+  [ADR 0044](/adr/0044-public-artifact-shares-through-tendril.md),
+  [Artifacts](/guides/human/artifacts.md),
+  [REST API](/reference/rest-api.md), and `DESIGN.md`.
+
 ### Public shares and share sheet screenshots
 
 * **Add**: Captured `public-shares` and `share-sheet` at desktop and phone

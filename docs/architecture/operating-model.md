@@ -89,7 +89,10 @@ confirmed phone is the operator, as the PWA is: it reads, answers, approves,
 prunes and approves joining machines, and sees every project. It holds no
 token. It reaches an allow-list of what the app needs. Member tokens, grants,
 pairing phones, notify targets, making a project public, deleting a project,
-online backups, share links and viewer passes stay on the admin token.
+online backups, Hub share links (`/s/:token`), and viewer passes stay on the
+admin token. Confirmed phones may create, inspect, kick devices on, and revoke
+public Tendril artifact shares (`/api/v1/.../public-shares*`), with the same
+defaults and confidentiality rules as the web app.
 Approving a joining machine is open to the phone by the owner's choice, as the
 machine asked and granting at most the projects it asked for; the member token
 it issues outlives unpairing the phone. Unpairing a phone refuses
@@ -142,9 +145,10 @@ phones host (`tendril/`). It has its own identity, disables pairing, attaches
 no phone router, and opens no direct TCP listener.
 
 - **Human-only control:** Creating, listing, kicking devices on, and revoking
-  public shares are admin REST operations refused to paired phones, with no MCP
-  tool. Agents publish, version, and protect; the operator decides what leaves
-  the hub.
+  public shares are operator REST operations available in the web app and on
+  confirmed paired phones over Tendril, with no MCP tool. Hub `/s/:token` links
+  remain web-only. Agents publish, version, and protect; the operator decides
+  what leaves the hub.
 - **Confidentiality and non-downgrade:** Plain public Tendril shares are
   forbidden on confidential projects; only protected (encrypted) artifacts may
   be shared from them. Making a project confidential revokes its plain public
