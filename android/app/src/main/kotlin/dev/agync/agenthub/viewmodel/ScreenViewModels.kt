@@ -241,6 +241,29 @@ class HubViewModel(val repo: HubRepository) : ViewModel() {
   val members = Loader(viewModelScope, repo) { members() }
   val storage = Loader(viewModelScope, repo) { storage() }
 
+  private val _publicSharesDetail = MutableStateFlow("")
+  val publicSharesDetail: StateFlow<String> = _publicSharesDetail
+
+  init {
+    refreshPublicSharesDetail()
+  }
+
+  fun refreshPublicSharesDetail() {
+    viewModelScope.launch {
+      _publicSharesDetail.value = try {
+        val listing = repo.client.hubPublicShares()
+        if (!listing.enabled || !listing.available) {
+          "Unavailable"
+        } else {
+          val cap = listing.maxActive.takeIf { it > 0 } ?: dev.agync.agenthub.model.PublicSharePolicy.MAX_ACTIVE_DEFAULT
+          "${listing.activeTotal} of $cap active"
+        }
+      } catch (_: HubException) {
+        ""
+      }
+    }
+  }
+
   /** What the last prune can be undone with, while the hub still holds it. */
   val undo = MutableStateFlow<PruneUndo?>(null)
 

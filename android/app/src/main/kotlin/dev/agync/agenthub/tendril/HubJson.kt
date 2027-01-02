@@ -10,11 +10,15 @@ import dev.agync.agenthub.model.AskKind
 import dev.agync.agenthub.model.AskParent
 import dev.agync.agenthub.model.AskThread
 import dev.agync.agenthub.model.AskStatus
+import dev.agync.agenthub.model.ClaimedDevice
 import dev.agync.agenthub.model.Enrolment
 import dev.agync.agenthub.model.EndedSession
 import dev.agync.agenthub.model.EventKind
 import dev.agync.agenthub.model.FeedEvent
 import dev.agync.agenthub.model.FollowUp
+import dev.agync.agenthub.model.HubPublicShareSummary
+import dev.agync.agenthub.model.HygieneFinding
+import dev.agync.agenthub.model.IssuedPublicShare
 import dev.agync.agenthub.model.Member
 import dev.agync.agenthub.model.Nudge
 import dev.agync.agenthub.model.NudgeAsk
@@ -23,6 +27,11 @@ import dev.agync.agenthub.model.Respond
 import dev.agync.agenthub.model.WaitingOn
 import dev.agync.agenthub.model.Participant
 import dev.agync.agenthub.model.ProjectSummary
+import dev.agync.agenthub.model.PublicShareList
+import dev.agync.agenthub.model.PublicSharePolicy
+import dev.agync.agenthub.model.PublicSharePreflight
+import dev.agync.agenthub.model.PublicShareSummary
+import dev.agync.agenthub.model.QrMatrix
 import dev.agync.agenthub.model.Receipts
 import dev.agync.agenthub.model.SearchHit
 import dev.agync.agenthub.model.SearchKind
@@ -263,6 +272,7 @@ internal object HubJson {
       at = a.time("updated_at") ?: now, comments = (a.long("comments_count") ?: 0).toInt(), live = a["live_version"].let { it != null && it !is kotlinx.serialization.json.JsonNull },
       protected = a.bool("protected") == true,
       kind = ArtifactKind.of(a.str("kind")), description = a.str("description").orEmpty(), label = a.str("label"),
+      publicSharesCount = (a.long("public_shares_count") ?: 0L).toInt(),
     )
   }
 
@@ -292,5 +302,110 @@ internal object HubJson {
       listOf("sessions" to "Session brains", "artifacts" to "Artifacts", "events" to "Feed and index", "knowledge" to "Knowledge bases")
         .mapIndexedNotNull { i, (k, label) -> by?.long(k)?.let { StorageSegment(label, it, i) } }
     return Storage(s.long("used_bytes") ?: s.long("total_bytes") ?: 0, segs, ended)
+  }
+
+  fun publicSharePreflight(o: JsonObject): PublicSharePreflight =
+    PublicSharePreflight(
+      eligible = o.bool("eligible") ?: false,
+      blockedReason = o.str("blocked_reason"),
+      protected = o.bool("protected") == true,
+      confidential = o.bool("confidential") == true,
+      resolvedVersion = (o.long("resolved_version") ?: 1L).toInt(),
+      skipped = o.bool("skipped") == true,
+      skipReason = o.str("skip_reason"),
+      findings = o["findings"]?.rows().orEmpty().mapNotNull { f ->
+        val category = f.str("category") ?: return@mapNotNull null
+        HygieneFinding(category, (f.long("line") ?: 0L).toInt(), f.str("snippet").orEmpty())
+      },
+      findingsTruncated = o.bool("findings_truncated") == true,
+    )
+
+  fun claimedDevice(o: JsonObject): ClaimedDevice? {
+    val id = o.str("device_id") ?: return null
+    return ClaimedDevice(
+      deviceId = id,
+      name = o.str("name"),
+      claimedAt = o.long("claimed_at") ?: 0L,
+      kicked = o.bool("kicked") == true,
+    )
+  }
+
+  fun publicShareSummary(o: JsonObject): PublicShareSummary? {
+    val shareId = o.str("share_id") ?: return null
+    val artifactId = o.str("artifact_id") ?: return null
+    return PublicShareSummary(
+      shareId = shareId,
+      artifactId = artifactId,
+      pinnedVersion = o.long("pinned_version")?.toInt(),
+      requireProtected = o.bool("require_protected") == true,
+      audience = o.str("audience") ?: "any",
+      maxDevices = o.long("max_devices")?.toInt(),
+      label = o.str("label").orEmpty(),
+      createdAt = o.time("created_at"),
+      expiresAt = o.time("expires_at"),
+      revokedAt = o.time("revoked_at"),
+      activeSessions = (o.long("active_sessions") ?: 0L).toInt(),
+      claimedDevices = o["claimed_devices"]?.rows().orEmpty().mapNotNull(::claimedDevice),
+    )
+  }
+
+  fun hubPublicShareSummary(o: JsonObject): HubPublicShareSummary? {
+    val shareId = o.str("share_id") ?: return null
+    val artifactId = o.str("artifact_id") ?: return null
+    return HubPublicShareSummary(
+      shareId = shareId,
+      projectId = o.str("project_id").orEmpty(),
+      artifactId = artifactId,
+      artifactTitle = o.str("artifact_title") ?: artifactId,
+      pinnedVersion = o.long("pinned_version")?.toInt(),
+      currentVersion = (o.long("current_version") ?: 1L).toInt(),
+      requireProtected = o.bool("require_protected") == true,
+      audience = o.str("audience") ?: "any",
+      maxDevices = o.long("max_devices")?.toInt(),
+      label = o.str("label").orEmpty(),
+      createdAt = o.time("created_at"),
+      expiresAt = o.time("expires_at"),
+      revokedAt = o.time("revoked_at"),
+      activeSessions = (o.long("active_sessions") ?: 0L).toInt(),
+      claimedDevices = o["claimed_devices"]?.rows().orEmpty().mapNotNull(::claimedDevice),
+    )
+  }
+
+  fun <T> publicShareList(o: JsonObject, parseItem: (JsonObject) -> T?): PublicShareList<T> =
+    PublicShareList(
+      enabled = o.bool("enabled") == true,
+      available = o.bool("available") == true,
+      reason = o.str("reason"),
+      viewerUrl = o.str("viewer_url").orEmpty(),
+      activeTotal = (o.long("active_total") ?: 0L).toInt(),
+      maxActive = (o.long("max_active") ?: PublicSharePolicy.MAX_ACTIVE_DEFAULT.toLong()).toInt(),
+      shares = o["shares"]?.rows().orEmpty().mapNotNull(parseItem),
+    )
+
+  fun issuedPublicShare(o: JsonObject): IssuedPublicShare? {
+    val shareId = o.str("share_id") ?: return null
+    val url = o.str("url") ?: return null
+    val tendrilUri = o.str("tendril_uri").orEmpty()
+    val qrObj = o.sub("qr")
+    val qr = qrObj?.let { q ->
+      val size = (q.long("size") ?: 0L).toInt()
+      val path = q.str("path").orEmpty()
+      if (size > 0 && path.isNotEmpty()) QrMatrix(size, path) else null
+    }
+    return IssuedPublicShare(
+      shareId = shareId,
+      url = url,
+      tendrilUri = tendrilUri,
+      qr = qr,
+      pinnedVersion = o.long("pinned_version")?.toInt(),
+      resolvedVersion = (o.long("resolved_version") ?: 1L).toInt(),
+      requireProtected = o.bool("require_protected") == true,
+      audience = o.str("audience") ?: "any",
+      maxDevices = o.long("max_devices")?.toInt(),
+      label = o.str("label").orEmpty(),
+      createdAt = o.time("created_at"),
+      expiresAt = o.time("expires_at"),
+      warnings = o.strings("warnings"),
+    )
   }
 }

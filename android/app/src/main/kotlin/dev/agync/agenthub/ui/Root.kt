@@ -66,6 +66,7 @@ import dev.agync.agenthub.ui.screens.PairScreen
 import dev.agync.agenthub.ui.screens.ProjectScreen
 import dev.agync.agenthub.ui.screens.ProjectsScreen
 import dev.agync.agenthub.ui.screens.ProtectedGate
+import dev.agync.agenthub.ui.screens.PublicSharesScreen
 import dev.agync.agenthub.ui.screens.QuickSheet
 import dev.agync.agenthub.ui.screens.RunActions
 import dev.agync.agenthub.ui.screens.RunScreen
@@ -105,6 +106,7 @@ import dev.agync.agenthub.viewmodel.PairStep
 import dev.agync.agenthub.viewmodel.PairViewModel
 import dev.agync.agenthub.viewmodel.ProjectViewModel
 import dev.agync.agenthub.viewmodel.ProjectsViewModel
+import dev.agync.agenthub.viewmodel.PublicSharesViewModel
 import dev.agync.agenthub.viewmodel.SessionViewModel
 import dev.agync.agenthub.viewmodel.ViewerViewModel
 import kotlinx.coroutines.launch
@@ -141,6 +143,9 @@ interface Platform {
 
   /** The share sheet and the save screen, for an artifact as a file. */
   val files: FileHandoff get() = FileHandoff.None
+
+  /** Opens Android's share sheet with plain text (such as a newly created public share URL). */
+  fun shareText(title: String, text: String): Boolean = false
 
   @Composable fun Scanner(onScanned: (String) -> Unit, onDenied: () -> Unit)
 }
@@ -387,15 +392,19 @@ private fun RouteContent(
         handoffs = ArtifactHandoffs(
           handoff, platform.files, { saved -> snack(Snack("Saved ${saved.name}", "Open") { platform.files.open(saved) }) }, { snack(Snack(it)) },
           webUrl?.let { { a -> openWeb("/artifacts/" + a.id) } },
+          onCopy = platform::copy,
+          onShareText = platform::shareText,
         ),
       )
     }
     Route.Hub -> {
       val vm: HubViewModel = viewModel(key = "hub-" + repo.hub.id, factory = viewModelFactory { initializer { HubViewModel(repo) } })
+      LaunchedEffect(repo.hub.id) { vm.refreshPublicSharesDetail() }
       HubScreen(
         vm, fmt, now, repo.hub.name, state.snapshot?.info?.version, state.lastVia, nowActions.onSwitchHub, nowActions.onSearch,
         { nav.push(Route.Settings) }, { nav.push(Route.Member(it)) }, { nav.push(Route.Storage) }, { nav.push(Route.Phones) }, webUrl?.let { { openWeb("/") } }, webUrl,
         state.snapshot?.info?.phones?.joinToString(" · ") { if (it.thisPhone) it.name + ", this one" else it.name }.orEmpty(), vm.members::reload,
+        onPublicShares = { nav.push(Route.PublicShares) },
       )
     }
     is Route.Item -> ItemRoute(route.askId, container, repo, nav, platform, gated, sheet, heldOrder = nowVm::heldOrder)
@@ -464,6 +473,8 @@ private fun RouteContent(
       ViewerScreen(
         vm, fmt, now, platform.protectedGate, repo.hub.id, { nav.pop() }, {},
         askFor = linked, onAnswer = { nav.push(Route.Item(it.id)) }, files = platform.files, onOpenWeb = webUrl?.let { { openWeb("/artifacts/" + route.artifactId) } }, onMessage = { snack(Snack(it)) },
+        onCopy = platform::copy,
+        onShareText = platform::shareText,
       )
     }
     Route.Search -> {
@@ -528,6 +539,10 @@ private fun RouteContent(
       StorageScreen(vm, fmt, { nav.pop() })
     }
     Route.Phones -> PhonesScreen(state.snapshot?.info?.phones.orEmpty(), { nav.pop() }, { openWeb("/settings/phones") })
+    Route.PublicShares -> {
+      val vm: PublicSharesViewModel = viewModel(key = "pubshares-" + repo.hub.id, factory = viewModelFactory { initializer { PublicSharesViewModel(repo) } })
+      PublicSharesScreen(vm, fmt, now, onBack = { nav.pop() }, onOpenArtifact = { nav.push(Route.Viewer(it)) })
+    }
     Route.PairAnother -> onPair()
   }
 }

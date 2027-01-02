@@ -81,7 +81,7 @@ fun SmallTopBar(
 ) {
   val c = Hub.colors
   Row(
-    modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).height(64.dp).padding(horizontal = 4.dp),
+    modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).heightIn(min = 64.dp).padding(horizontal = 4.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
     if (onBack != null) HubIconButton(leadGlyph, backDescription, onBack)

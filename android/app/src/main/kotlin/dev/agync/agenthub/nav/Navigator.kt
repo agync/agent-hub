@@ -52,6 +52,8 @@ sealed interface Route {
 
   data object Phones : Route
 
+  data object PublicShares : Route
+
   data object PairAnother : Route
 
   /** Whether the bottom bar shows on this route. */

@@ -116,7 +116,7 @@ fun HandoffHost(request: HandoffRequest?, handoff: ArtifactHandoff, files: FileH
   }
 }
 
-enum class ViewerSheet { None, Headings, More, Versions, Comments, Compose }
+enum class ViewerSheet { None, Headings, More, Versions, Comments, Compose, Share }
 
 /**
  * The viewer. It opens on the summary: what the agent wrote, what changed since the version this phone last marked
@@ -140,6 +140,8 @@ fun ViewerScreen(
   files: FileHandoff = FileHandoff.None,
   onOpenWeb: (() -> Unit)? = null,
   onMessage: (String) -> Unit = {},
+  onCopy: (String, String) -> Unit = { _, _ -> },
+  onShareText: (String, String) -> Boolean = { _, _ -> false },
   handle: PageHandle = remember { PageHandle() },
   initialSheet: ViewerSheet = ViewerSheet.None,
   initialRequest: HandoffRequest? = null,
@@ -177,7 +179,7 @@ fun ViewerScreen(
         RetryNote("This artifact could not be loaded.") { vm.view.reload(); onUnreachable() }
       }
       v == null -> SmallTopBar("", onBack = onBack)
-      mode == ViewerMode.Summary -> SummaryPane(v, vm, fmt, lastRead, changes, askFor, onAnswer, onBack) { vm.mode.value = it }
+      mode == ViewerMode.Summary -> SummaryPane(v, vm, fmt, lastRead, changes, askFor, onAnswer, onBack, onShare = { sheet = ViewerSheet.Share }) { vm.mode.value = it }
       mode == ViewerMode.Changes -> ChangesPane(v, changes, lastRead, askFor, onAnswer, { vm.mode.value = ViewerMode.Summary }, { vm.mode.value = ViewerMode.Reader }) { vm.markRead(v.shownVersion); vm.mode.value = ViewerMode.Summary }
       else -> {
         SmallTopBar(
@@ -223,16 +225,36 @@ fun ViewerScreen(
             canJump = headings.isNotEmpty(), canComment = !sealed && !v.offline,
             onHeadings = { sheet = ViewerSheet.Headings },
             onComment = { handle.selection { composeSelection = it; sheet = ViewerSheet.Compose } },
-            onShare = { request = HandoffRequest(ArtifactExport.target(v.summary.copy(kind = v.kind), v.shownVersion, fromCache = v.offline), Handoff.Share, plain) },
+            onShare = { sheet = ViewerSheet.Share },
             onMore = { sheet = ViewerSheet.More },
           )
         }
       }
     }
   }
-  if (v != null && target != null && mode == ViewerMode.Reader) {
+  if (v != null && target != null && sheet == ViewerSheet.Share) {
+    ArtifactShareSheet(
+      repo = vm.repo,
+      artifactId = v.summary.id,
+      artifactTitle = v.summary.name,
+      shownVersion = v.shownVersion,
+      liveDraft = v.summary.live && v.shownVersion == v.latestVersion,
+      target = target,
+      fmt = fmt,
+      now = now,
+      onDismiss = { sheet = ViewerSheet.None },
+      onShareFile = {
+        sheet = ViewerSheet.None
+        request = HandoffRequest(target, Handoff.Share, plain)
+      },
+      onCopy = onCopy,
+      onShareText = onShareText,
+      onMessage = onMessage,
+      onChanged = { vm.view.reload() },
+    )
+  } else if (v != null && target != null && mode == ViewerMode.Reader) {
     when (sheet) {
-      ViewerSheet.None -> Unit
+      ViewerSheet.None, ViewerSheet.Share -> Unit
       ViewerSheet.Headings ->
         HeadingsSheet(headings, (changes as? ChangesState.Ready)?.result, v.shownVersion, { sheet = ViewerSheet.None }) { h, n ->
           sheet = ViewerSheet.None
@@ -275,7 +297,7 @@ private fun OfflineNote(version: Int) {
 /** The summary, the changes since the version read, and the places to jump to: where every artifact opens. */
 @Composable
 private fun androidx.compose.foundation.layout.ColumnScope.SummaryPane(
-  v: ArtifactView, vm: ViewerViewModel, fmt: Fmt, lastRead: Int?, changes: ChangesState, askFor: Ask?, onAnswer: (Ask) -> Unit, onBack: () -> Unit, setMode: (ViewerMode) -> Unit,
+  v: ArtifactView, vm: ViewerViewModel, fmt: Fmt, lastRead: Int?, changes: ChangesState, askFor: Ask?, onAnswer: (Ask) -> Unit, onBack: () -> Unit, onShare: () -> Unit, setMode: (ViewerMode) -> Unit,
 ) {
   val c = Hub.colors
   val sealed = v.sealed != null
@@ -285,13 +307,20 @@ private fun androidx.compose.foundation.layout.ColumnScope.SummaryPane(
   val opening = if (written.isEmpty() && !sealed) ArtifactText.openingParagraph(v.kind, v.source) else null
   val hasChanges = changes is ChangesState.Ready && changes.result is ArtifactChanges.Result.Changed || changes is ChangesState.Ready && changes.result == ArtifactChanges.Result.LayoutOnly
   val showsChanges = lastRead != null && lastRead < v.shownVersion && !sealed
-  SmallTopBar("", subtitle = v.summary.project + " · " + v.summary.tool, onBack = onBack)
+  SmallTopBar("", subtitle = v.summary.project + " · " + v.summary.tool, onBack = onBack) {
+    HubIconButton(G.Share, "Share", onShare)
+  }
   if (v.offline) OfflineNote(v.shownVersion)
   Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
     Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 8.dp)) {
       Text(v.summary.name, style = Hub.type.title.copy(color = c.ink))
       val version = if (v.shownVersion == v.latestVersion) "v${v.shownVersion} at ${fmt.time(v.latestAt)}" else "v${v.shownVersion} of ${v.latestVersion}"
-      val meta = listOfNotNull(v.summary.tool, version, minutes.takeIf { it > 0 }?.let { "$it min read" }).joinToString(" · ")
+      val meta = listOfNotNull(
+        v.summary.tool,
+        version,
+        minutes.takeIf { it > 0 }?.let { "$it min read" },
+        "Public".takeIf { v.summary.publicSharesCount > 0 },
+      ).joinToString(" · ")
       Text(meta, style = Hub.type.mono.copy(color = c.ink2), modifier = Modifier.padding(top = 4.dp))
       if (!showsChanges) v.label?.let { Text("v${v.shownVersion}: \"$it\"", style = Hub.type.meta.copy(color = c.ink2), modifier = Modifier.padding(top = 2.dp)) }
     }
