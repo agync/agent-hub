@@ -30,6 +30,14 @@
   Content-Security-Policy: default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https: wss:; frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
   Referrer-Policy: no-referrer
 
+/open/frame
+  ! Content-Security-Policy
+  ! X-Frame-Options
+  ! Referrer-Policy
+  Content-Security-Policy: sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'
+  X-Frame-Options: SAMEORIGIN
+  Referrer-Policy: no-referrer
+
 /open/frame.html
   ! Content-Security-Policy
   ! X-Frame-Options

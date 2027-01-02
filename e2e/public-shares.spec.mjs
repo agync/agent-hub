@@ -164,7 +164,18 @@ function startStaticSiteServer(relayTargetUrl = null) {
       return;
     }
 
-    let filePath = path.join(SITE_DIST, reqUrl.pathname === "/" ? "index.html" : reqUrl.pathname);
+    if (reqUrl.pathname === "/open/frame.html") {
+      const headers = headersForPath(rules, "/open/frame.html");
+      headers.location = `/open/frame${reqUrl.search}`;
+      res.writeHead(307, headers);
+      res.end();
+      return;
+    }
+
+    let filePath =
+      reqUrl.pathname === "/open/frame"
+        ? path.join(SITE_DIST, "open", "frame.html")
+        : path.join(SITE_DIST, reqUrl.pathname === "/" ? "index.html" : reqUrl.pathname);
     if (!filePath.startsWith(SITE_DIST)) {
       res.writeHead(403);
       res.end("forbidden");
@@ -493,20 +504,33 @@ test("static /open viewer keeps fragment private and sandboxes /open/frame.html"
       expect(JSON.stringify(req.headers)).not.toContain("fragment_secret_marker");
     }
 
-    // frame.html must be present with opaque-origin sandbox headers.
-    const frameResp = await page.request.get(`${server.baseUrl}/open/frame.html`);
+    // Cloudflare Workers Static Assets strips .html with a 307 to /open/frame.
+    // Both responses must carry same-origin framing headers, and /open/frame
+    // must carry the opaque-origin sandbox policy.
+    const parentQuery = `?parent=${encodeURIComponent(server.baseUrl)}`;
+    const frameRedirectResp = await page.request.get(`${server.baseUrl}/open/frame.html${parentQuery}`, {
+      maxRedirects: 0,
+    });
+    expect(frameRedirectResp.status()).toBe(307);
+    expect(frameRedirectResp.headers().location).toBe(`/open/frame${parentQuery}`);
+    expect(frameRedirectResp.headers()["content-security-policy"] || "").toContain("frame-ancestors 'self'");
+    expect(frameRedirectResp.headers()["x-frame-options"]).toBe("SAMEORIGIN");
+
+    const frameResp = await page.request.get(`${server.baseUrl}/open/frame${parentQuery}`);
     expect(frameResp.status()).toBe(200);
     const frameCsp = frameResp.headers()["content-security-policy"] || "";
     expect(frameCsp).toContain("sandbox allow-scripts");
     expect(frameCsp).toContain("connect-src 'none'");
+    expect(frameCsp).toContain("frame-ancestors 'self'");
     expect(frameResp.headers()["x-frame-options"]).toBe("SAMEORIGIN");
 
     // Verify /open itself has no unexpected CSP errors when loaded.
     expect(cspErrors).toEqual([]);
 
     // Embed /open/frame.html inside /open with sandbox="allow-scripts" and verify:
-    // 1. invalid postMessage origin/source is ignored
-    // 2. HTML artifact fetch egress is blocked by connect-src 'none'
+    // 1. the 307 redirect to /open/frame loads with zero unexpected CSP errors
+    // 2. invalid postMessage origin/source is ignored
+    // 3. HTML artifact fetch egress is blocked by connect-src 'none'
     await page.evaluate(async () => {
       const iframe = document.createElement("iframe");
       iframe.id = "test-open-frame";
@@ -517,10 +541,13 @@ test("static /open viewer keeps fragment private and sandboxes /open/frame.html"
     });
     const frameHandle = page.frameLocator("#test-open-frame");
     expect(await page.locator("#test-open-frame").getAttribute("sandbox")).toBe("allow-scripts");
+    expect(cspErrors).toEqual([]);
 
     // Send forged hubRender messages (wrong origin and same origin with wrong source).
-    const targetFrame = page.frames().find((f) => f.url().includes("/open/frame.html"));
+    const targetFrame = page.frames().find((f) => f.url().includes("/open/frame"));
     expect(targetFrame).toBeTruthy();
+    expect(targetFrame.url()).toContain(`/open/frame${parentQuery}`);
+    expect(targetFrame.url()).not.toContain("/open/frame.html");
     await targetFrame.evaluate((expectedOrigin) => {
       window.dispatchEvent(
         new MessageEvent("message", {

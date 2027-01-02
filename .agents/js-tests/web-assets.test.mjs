@@ -400,3 +400,86 @@ describe("the vendored bytes match the manifest", () => {
     expect(checkVendorManifest()).toEqual([]);
   });
 });
+
+/** Parse Cloudflare _headers rules, including `! Header-Name` detachments. */
+function parseHeadersFile(text) {
+  const rules = [];
+  let current = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    if (!/^\s/.test(line)) {
+      current = { pattern: line.trim(), ops: [] };
+      rules.push(current);
+      continue;
+    }
+    if (!current) continue;
+    const trimmed = line.trim();
+    if (trimmed.startsWith("!")) {
+      current.ops.push({ type: "detach", name: trimmed.slice(1).trim().toLowerCase() });
+      continue;
+    }
+    const idx = trimmed.indexOf(":");
+    if (idx > 0) {
+      current.ops.push({
+        type: "set",
+        name: trimmed.slice(0, idx).trim().toLowerCase(),
+        value: trimmed.slice(idx + 1).trim(),
+      });
+    }
+  }
+  return rules;
+}
+
+/** Resolve headers for `pathname` using Cloudflare /* prefix matching. */
+function resolveHeaders(rules, pathname) {
+  const out = new Map();
+  for (const rule of rules) {
+    const matches = rule.pattern.endsWith("/*")
+      ? pathname.startsWith(rule.pattern.slice(0, -1))
+      : pathname === rule.pattern;
+    if (!matches) continue;
+    for (const op of rule.ops) {
+      if (op.type === "detach") {
+        out.delete(op.name);
+      } else {
+        const values = out.get(op.name) ?? [];
+        values.push(op.value);
+        out.set(op.name, values);
+      }
+    }
+  }
+  return out;
+}
+
+describe("static /open viewer _headers policy", () => {
+  const rules = parseHeadersFile(readFileSync(join(ROOT, "site", "_headers"), "utf8"));
+
+  it.each(["/open/frame", "/open/frame.html"])(
+    "sandboxes %s and allows same-origin framing only",
+    (pathname) => {
+      const headers = resolveHeaders(rules, pathname);
+      const cspValues = headers.get("content-security-policy") ?? [];
+      expect(cspValues).toHaveLength(1);
+      const csp = cspValues[0];
+      expect(csp).toContain("sandbox allow-scripts");
+      expect(csp).toContain("connect-src 'none'");
+      expect(csp).toContain("frame-ancestors 'self'");
+      expect(csp).not.toContain("frame-ancestors 'none'");
+      expect(headers.get("x-frame-options")).toEqual(["SAMEORIGIN"]);
+      expect(headers.get("x-frame-options")).not.toContain("DENY");
+      expect(headers.get("referrer-policy")).toEqual(["no-referrer"]);
+    },
+  );
+
+  it.each(["/open", "/open/open.mjs"])(
+    "keeps framing denied on %s",
+    (pathname) => {
+      const headers = resolveHeaders(rules, pathname);
+      const cspValues = headers.get("content-security-policy") ?? [];
+      expect(cspValues).toHaveLength(1);
+      expect(cspValues[0]).toContain("frame-ancestors 'none'");
+      expect(headers.get("x-frame-options")).toEqual(["DENY"]);
+    },
+  );
+});
