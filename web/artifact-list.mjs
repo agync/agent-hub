@@ -63,11 +63,13 @@ function row(artifact) {
   const mark = artifact.protected
     ? `${lockMark()}<span class="sr-only">Protected</span>`
     : `${kindMark("artifact")}<span class="sr-only">Artifact</span>`;
+  const pubBadge =
+    Number(artifact.public_shares_count) > 0 ? ` <span class="arts-public-badge">Public</span>` : "";
   return `<div class="row now-row arts-row" data-artifact="${esc(artifact.id)}">
     <div class="now-main">
       <span class="now-k">${mark}</span>
       <div class="now-body">
-        <p class="now-s arts-name"><a class="now-open" href="${esc(artifactHref(artifact.project_id, artifact.id))}" data-open data-id="${esc(artifact.id)}">${esc(slug)}</a></p>
+        <p class="now-s arts-name"><a class="now-open" href="${esc(artifactHref(artifact.project_id, artifact.id))}" data-open data-id="${esc(artifact.id)}">${esc(slug)}</a>${pubBadge}</p>
         <p class="arts-line">${esc(artifactLine(artifact))}</p>
       </div>
       ${stamp(artifact.updated_at || artifact.created_at)}

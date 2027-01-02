@@ -1146,7 +1146,10 @@ Projects register, Members and access, Connect, and the knowledge base.
   control row carries All and one chip per project with its count, which
   narrows the list at `#/artifacts?project=<id>`, and the keys on the right on
   a fine pointer. `j` and `k` move, `o` opens. The header reads "N in M projects
-  · size". On a phone it is the list alone, reached from More.
+  · size". On a phone it is the list alone, reached from More. Rows for artifacts
+  with an active public Tendril share (`public_shares_count > 0`) carry a quiet
+  neutral `Public` badge at the 12px floor and `--r-1` radius beside the file
+  name, so the indicator carries words and never colour alone.
   - **Deviation: no publish event is drawn without a read.** The handoff's
     preview shows the event that published the artifact. The artifact list does
     not carry it, so the preview reads the project's artifact events once per
@@ -1216,6 +1219,26 @@ Projects register, Members and access, Connect, and the knowledge base.
     tab bar.** The handoff's desktop has no bar and its phone viewer no tab
     bar. The bar is the way to the threads when the aside is closed, and the
     viewer is a project screen that keeps the phone's tab bar.
+  - **Public indicator and Share sheet.** When an artifact has an active public
+    Tendril share (`public_shares_count > 0`), the stage header carries the same
+    quiet neutral `Public` badge (`--r-1`, `--surface-2`, `--ink-2`, 12px floor)
+    beside the comments and overflow controls. The Share sheet opens with
+    **Public link (Tendril)** as the primary section above **Hub link**
+    (`/s/{token}`), which reads `LAN / tailnet only` when `HUB_PUBLIC_URL` is
+    absent or unknown. The Public link section runs the pre-share hygiene check
+    for plain artifacts; confidential-project blocks and redacted findings sit
+    in the neutral copper wash (`--action-bg`, `--accent` rule, `--ink` text,
+    never `--danger`), and findings require explicit checkbox acknowledgement
+    before **Create public link** enables. Form controls keep Version (`Latest
+    version (updates automatically)` default or `Pin to vN`), Expires (`7 days`
+    default, `1h`, `24h`, `30d`, `No expiry`), Who can open (`Anyone with the
+    link` default or `Limited devices`, 1 to 16, default 3), and an optional
+    label. Creating a link reveals the URL once with a 32px glyph-only copy
+    control (`44px` coarse hit area) confirming in place (`--ok` check and
+    "Copied", never a toast), an inline QR picture (`--qr-ink` on
+    `--qr-ground`), and any warnings. Copy controls in the Hub link section use
+    the same 32px glyph confirmation. Active public shares list inline with
+    **Kick** and **Revoke** in neutral outline tone, never `--danger`.
 - **Session detail.** The brain tree in the stage, under an anchor card. The
   card opens with the section label Anchor, then the session owner's last phase
   boundary: the phase as a value pill, the summary capped at 640, an ordered
@@ -1285,10 +1308,10 @@ Projects register, Members and access, Connect, and the knowledge base.
 - **Settings.** Rows under three quiet group labels. THIS DEVICE: theme as a
   three-way segmented group, compact rows, waiting on you. KEYBOARD: single-key
   shortcuts, the group absent under a coarse pointer. THIS HUB: storage, members
-  and tokens, notifications (how many targets are on, or Off), Phones, Connect, and
-  Version, a value row reading the version and short commit the binary was
-  built from, with no destination, no chevron and no tab stop. One
-  helper line in the whole screen. No paragraph explains a toggle.
+  and tokens, notifications (how many targets are on, or Off), Phones, Public
+  shares, Connect, and Version, a value row reading the version and short commit
+  the binary was built from, with no destination, no chevron and no tab stop.
+  One helper line in the whole screen. No paragraph explains a toggle.
 - **Notifications.** Pushed from Settings, with no index, in the 640 form
   column at both widths. Rows under one TARGETS label: the name and its switch,
   then the service with what it sends and when, then the last send's outcome in
@@ -1372,6 +1395,19 @@ Projects register, Members and access, Connect, and the knowledge base.
     Tendril reports it.
   - **Deviation: "Unpair" for "Revoke".** The phone's own refusal reads "This
     phone was unpaired", so the verb that causes it uses the same word.
+- **Public shares.** Settings > Public shares (`#/public-shares`), pushed from
+  Settings with "Settings / Public shares" as the desktop control row crumb and
+  a back chevron to Settings on a phone; the rail keeps Settings marked. One
+  640 column with a neutral monospace `N of 64` counter pill (`--r-1` radius,
+  never `--r-pill`), an unavailable reason when public shares are off or lack a
+  transport, and a flat hairline list of active shares first (and revoked or
+  expired rows after). Each row names the artifact link, state dot and word,
+  project, version (`latest` or `vN`), audience (`Anyone` or `Claimed k/max`),
+  expiry, optional label, claimed devices with **Kick**, and **Revoke**. When
+  active shares exist, **Revoke all** sits beside the heading. **Kick**,
+  **Revoke**, and **Revoke all** confirm in the action tone and stay neutral
+  outlines on screen: revoking access deletes no bytes, so `--danger` remains
+  reserved for deletion.
 - **Storage.** The summary and the by-project rows. Never touches feed events
   or artifacts. On a desktop the summary sits on the canvas between the control
   row's hairline and the table's, with no rules of its own: the total in mono,

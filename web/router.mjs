@@ -62,11 +62,13 @@ function setCurrent(screen, path = "") {
     screen === "storage" ||
     screen === "access" ||
     screen === "phones" ||
+    screen === "public-shares" ||
     screen === "artifacts";
   // The Inbox's address is Now showing what needs the reader, so it marks Now.
   const own = screen === "inbox" ? "home" : screen;
-  // Notifications is pushed from Settings, so the rail keeps Settings marked.
-  const railNav = screen === "notifications" || screen === "phones" ? "settings" : own;
+  // Notifications, Phones and Public shares are pushed from Settings, so the rail keeps Settings marked.
+  const railNav =
+    screen === "notifications" || screen === "phones" || screen === "public-shares" ? "settings" : own;
   const tabNav = isPushedFromMore ? "more" : own;
 
   document.querySelectorAll(".tabbar a, .rail a").forEach((anchor) => {
@@ -96,7 +98,8 @@ function setCurrent(screen, path = "") {
     }
   });
   const name = own === "home" ? "now" : screen;
-  document.title = name.charAt(0).toUpperCase() + name.slice(1) + " · Agent Hub";
+  const title = TITLES[own] || name.charAt(0).toUpperCase() + name.slice(1);
+  document.title = title + " · Agent Hub";
 }
 
 // What a failed screen is called in its header: the screen's own name, or the
@@ -117,6 +120,7 @@ const TITLES = {
   more: "More",
   access: "Access",
   phones: "Phones",
+  "public-shares": "Public shares",
   connect: "Connect",
   id: "Opening",
 };

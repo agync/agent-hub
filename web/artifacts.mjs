@@ -25,6 +25,7 @@ import { EMPTY_COPY, ERROR_COPY, emptyStateHTML, errorShellHTML } from "./empty.
 import { onArtifactLive } from "./events.mjs";
 import { glyphSvg } from "./glyphs.mjs";
 import { placeTime } from "./now-model.mjs";
+import { mountPublicShareSection } from "./public-shares.mjs";
 import { render } from "./router.mjs";
 import { asideAvailable, installShellLayout, toggleAside } from "./shell-layout.mjs";
 import { relative } from "./time.mjs";
@@ -196,7 +197,13 @@ export async function artifactStage(id, projectId, version = null, listing = nul
   // The More control carries every action on the artifact. The wrapper is the
   // project header's own overflow pattern, so the menu hangs from its trigger
   // in the head and cannot open over another pane.
+  const publicSharesCount = Math.max(
+    0,
+    Number(listing?.public_shares_count ?? current.public_shares_count ?? 0) || 0,
+  );
+  const publicBadge = `<span class="arts-public-badge" data-public-badge${publicSharesCount > 0 ? "" : " hidden"}>Public</span>`;
   const actions = `
+    ${publicBadge}
     <button type="button" class="hub-btn-glyph${hasThreads ? " hub-comments-btn" : ""}" data-action="comments-toggle" data-threads="${
       hasThreads ? "yes" : "no"
     }" aria-label="${hasThreads ? `Comments, ${openCommentsCount}` : "Start a thread"}">${glyphSvg("comments", { size: 18 })}${comments}</button>
@@ -305,6 +312,8 @@ export async function artifactStage(id, projectId, version = null, listing = nul
     current,
     kind: current.kind,
     protected: Boolean(current.protected),
+    listing,
+    publicSharesCount,
   };
 }
 
@@ -487,7 +496,26 @@ export function wireArtifactStage(root, id, info) {
   const stageMenu = stageMore?.closest(".proj-overflow-wrap")?.querySelector(".proj-overflow-menu");
   let share = null;
   if (info && info.current) {
-    share = buildShareSheet(id, info.current, info.version, stageMore);
+    const syncPublicBadge = async () => {
+      try {
+        const res = await api(`/api/v1/artifacts/${encodeURIComponent(id)}/public-shares`);
+        const activeCount = (Array.isArray(res?.shares) ? res.shares : []).filter((s) => {
+          if (!s || s.revoked_at) return false;
+          const ms = s.expires_at ? Date.parse(s.expires_at) : NaN;
+          return !Number.isFinite(ms) || ms > Date.now();
+        }).length;
+        if (info.listing) info.listing.public_shares_count = activeCount;
+        const badge = root.querySelector("[data-public-badge]");
+        if (badge) badge.hidden = activeCount === 0;
+      } catch {}
+    };
+    share = buildShareSheet(id, info.current, info.version, stageMore, {
+      liveDraft: Boolean(
+        info.version != null &&
+          (info.listing?.live_version ?? info.current?.live_version) === info.version,
+      ),
+      onPublicSharesChanged: syncPublicBadge,
+    });
     root.append(share.backdrop, share.sheet);
   }
   if (stageMore && stageMenu) {
@@ -967,7 +995,14 @@ function middleTruncate(value, max = 38) {
 }
 
 // Share sheet: opens from overflow menu
-function buildShareSheet(id, current, shown, moreBtn) {
+/**
+ * @param {string} id
+ * @param {any} current
+ * @param {number} shown
+ * @param {HTMLElement | null} moreBtn
+ * @param {{ liveDraft?: boolean, onPublicSharesChanged?: () => Promise<void> }} [opts]
+ */
+function buildShareSheet(id, current, shown, moreBtn, { liveDraft = false, onPublicSharesChanged } = {}) {
   const backdrop = document.createElement("div");
   backdrop.className = "hub-share-backdrop";
   backdrop.hidden = true;
@@ -993,20 +1028,22 @@ function buildShareSheet(id, current, shown, moreBtn) {
   bodyWrap.className = "hub-share-body";
 
   const copySvg = glyphSvg("copy", { size: 16 });
+  let publicMount = null;
 
-  async function copyToClipboard(url) {
-    try {
-      if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(url);
-      }
-    } catch {}
-    toast("Link copied");
+  function renderHubSectionHead(section, activeShare) {
+    const hasPublicUrl = Boolean(activeShare?.url && /^https?:\/\//i.test(activeShare.url));
+    const scope = hasPublicUrl ? "" : ` <span class="hub-share-scope">LAN / tailnet only</span>`;
+    const head = document.createElement("div");
+    head.className = "pub-share-head hub-share-section-head";
+    head.innerHTML = `<h3 class="section-label hub-share-section-label"><span>Hub link</span> <span class="mono">(/s/{token})</span></h3>${scope}`;
+    section.appendChild(head);
   }
 
-  async function renderContent() {
-    bodyWrap.innerHTML = "";
+  async function renderHubLink(hubSection) {
+    hubSection.innerHTML = "";
 
     if (current.protected) {
+      renderHubSectionHead(hubSection, null);
       // Encrypted artifact: the link, then delete. Encryption was chosen when
       // the document was published, so the sheet cannot lock or unlock it.
       const shareUrl = new URL(`artifacts/${encodeURIComponent(id)}`, document.baseURI).href;
@@ -1019,8 +1056,9 @@ function buildShareSheet(id, current, shown, moreBtn) {
           ${copySvg}
         </button>
       `;
-      linkRow.querySelector('button[data-action="copy-link"]').addEventListener("click", () => {
-        copyToClipboard(shareUrl);
+      const copyBtn = /** @type {HTMLElement} */ (linkRow.querySelector('button[data-action="copy-link"]'));
+      copyBtn.addEventListener("click", () => {
+        confirmCopy(copyBtn, shareUrl, () => toast("Nothing copied."));
       });
 
       const helper = document.createElement("div");
@@ -1054,15 +1092,17 @@ function buildShareSheet(id, current, shown, moreBtn) {
       });
       actions.appendChild(delBtn);
 
-      bodyWrap.append(linkRow, helper, actions);
+      hubSection.append(linkRow, helper, actions);
     } else {
-      // Plain artifact: fetch share status
+      // Plain artifact: fetch hub share status
       let activeShare = null;
       try {
         activeShare = await api(`/api/v1/artifacts/${encodeURIComponent(id)}/share`);
       } catch {
         activeShare = null;
       }
+
+      renderHubSectionHead(hubSection, activeShare);
 
       if (activeShare && activeShare.url) {
         const shareUrl = new URL(activeShare.url, document.baseURI).href;
@@ -1075,8 +1115,9 @@ function buildShareSheet(id, current, shown, moreBtn) {
             ${copySvg}
           </button>
         `;
-        linkRow.querySelector('button[data-action="copy-link"]').addEventListener("click", () => {
-          copyToClipboard(shareUrl);
+        const copyBtn = /** @type {HTMLElement} */ (linkRow.querySelector('button[data-action="copy-link"]'));
+        copyBtn.addEventListener("click", () => {
+          confirmCopy(copyBtn, shareUrl, () => toast("Nothing copied."));
         });
 
         const helper = document.createElement("div");
@@ -1095,13 +1136,13 @@ function buildShareSheet(id, current, shown, moreBtn) {
             body: "Anyone holding it loses access. Sharing again makes a new link.",
             safe: "Cancel",
             danger: "Revoke link",
-            tone: "primary",
+            tone: "action",
           });
           if (ok) {
             try {
               await api(`/api/v1/artifacts/${encodeURIComponent(id)}/share`, { method: "DELETE" });
               toast("Link revoked");
-              await renderContent();
+              await renderHubLink(hubSection);
             } catch {
               toast("Failed to revoke link");
             }
@@ -1109,7 +1150,7 @@ function buildShareSheet(id, current, shown, moreBtn) {
         });
         actions.appendChild(revokeBtn);
 
-        bodyWrap.append(linkRow, helper, actions);
+        hubSection.append(linkRow, helper, actions);
       } else {
         const helper = document.createElement("div");
         helper.className = "hub-share-helper";
@@ -1130,7 +1171,7 @@ function buildShareSheet(id, current, shown, moreBtn) {
               body: JSON.stringify({ version: shown }),
             });
             toast("Link created");
-            await renderContent();
+            await renderHubLink(hubSection);
           } catch {
             createBtn.disabled = false;
             toast("Failed to create link");
@@ -1138,14 +1179,41 @@ function buildShareSheet(id, current, shown, moreBtn) {
         });
         actions.appendChild(createBtn);
 
-        bodyWrap.append(helper, actions);
+        hubSection.append(helper, actions);
       }
     }
+  }
+
+  async function renderContent() {
+    publicMount?.dispose();
+    bodyWrap.innerHTML = "";
+
+    const pubSection = document.createElement("section");
+    pubSection.className = "pub-share-section";
+    pubSection.setAttribute("aria-label", "Public link (Tendril)");
+
+    const hubSection = document.createElement("section");
+    hubSection.className = "hub-share-hub-section";
+    hubSection.setAttribute("aria-label", "Hub link");
+
+    bodyWrap.append(pubSection, hubSection);
+
+    publicMount = mountPublicShareSection(pubSection, {
+      artifactId: id,
+      current,
+      shownVersion: shown,
+      liveDraft,
+      onChanged: onPublicSharesChanged,
+    });
+    await Promise.all([publicMount.ready, renderHubLink(hubSection)]);
   }
 
   sheet.append(handle, header, bodyWrap);
 
   const closeSheet = () => {
+    publicMount?.dispose();
+    publicMount = null;
+    bodyWrap.innerHTML = "";
     backdrop.hidden = true;
     sheet.hidden = true;
     if (moreBtn) {
@@ -1158,19 +1226,21 @@ function buildShareSheet(id, current, shown, moreBtn) {
     backdrop.hidden = false;
     sheet.hidden = false;
     await renderContent();
-    const btn = /** @type {HTMLElement} */ (sheet.querySelector(".hub-share-primary, .hub-share-copy-btn"));
+    const btn = /** @type {HTMLElement | null} */ (
+      sheet.querySelector(".pub-share-section select, .pub-share-section button:not([disabled]), .hub-share-primary, .hub-share-copy-btn")
+    );
     if (btn) btn.focus();
   };
 
   backdrop.addEventListener("click", closeSheet);
   sheet.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") {
+    if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
       e.stopPropagation();
       closeSheet();
     }
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !sheet.hidden) {
+    if (e.key === "Escape" && !sheet.hidden && !document.querySelector("dialog[open]")) {
       e.stopPropagation();
       closeSheet();
     }

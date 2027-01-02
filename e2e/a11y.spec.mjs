@@ -30,6 +30,7 @@ const screens = (hub, member) => [
   ["a member", `#/access?member=${encodeURIComponent(member)}`, "main .member-detail-body, main .access-screen"],
   ["connect", "#/connect", "main .connect .connect-field"],
   ["phones", "#/phones", "main .phones .phones-add"],
+  ["public shares", "#/public-shares", "main .pub-shares-screen"],
   ["more", "#/more", "main .more-screen .more-row"],
   ["notifications", "#/notifications", "main .notify-column"],
 ];
