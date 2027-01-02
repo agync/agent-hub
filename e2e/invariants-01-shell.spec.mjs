@@ -337,6 +337,7 @@ test.describe("races", () => {
       more: [["more", "#/more", "/api/v1/storage"]],
       connect: [["connect", "#/connect?next=%2Fstorage", "/api/v1/home"]],
       phones: [["phones", "#/phones", "/api/v1/devices"]],
+      "public-shares": [["public shares", "#/public-shares", "/api/v1/public-shares"]],
       id: [["short address", `#/id/${encodeURIComponent(artifact)}`, "/api/v1/resolve/"]],
     };
 
