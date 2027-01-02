@@ -1728,4 +1728,95 @@ mod tendril_e2e {
 
         hub.stop().await;
     }
+
+    #[tokio::test]
+    async fn e2e_slow_reader_drains_beyond_brief_close_wait() {
+        let hub = ShareHub::new("ps-e2e-slow-drain").await;
+        projects::create(&hub.state.db, "slow-proj", "Slow")
+            .await
+            .expect("create project");
+        let payload: Vec<u8> = (0..(256 * 1024)).map(|i| (i % 251) as u8).collect();
+        let expected_sha = sha256_hex(&payload);
+        let art = publish_plain(&hub.test, "slow-proj", "Slow Drain Doc", &payload).await;
+
+        let created = create_share_http(&hub.state, &art.id, Some(json!({}))).await;
+        assert_eq!(created.status(), StatusCode::CREATED);
+        let tendril_uri = json_body(created).await["tendril_uri"]
+            .as_str()
+            .expect("tendril_uri")
+            .to_string();
+
+        let visitor = EndpointIdentity::generate().expect("visitor");
+        let mut guest = connect_share(&visitor, &tendril_uri, ConnectShareOptions::default())
+            .await
+            .expect("connect share");
+        let mut roster = Roster::new();
+        guest
+            .send_data(&fetch_frame(None))
+            .await
+            .expect("send fetch");
+
+        let first = match try_next_event(&mut guest, &mut roster)
+            .await
+            .expect("meta event")
+        {
+            SessionEvent::AppData(frame) => frame,
+            other => panic!("expected meta AppData frame, got {other:?}"),
+        };
+        assert_eq!(first[0], TAG_CONTROL);
+        let meta: Value = serde_json::from_slice(&first[1..]).expect("meta json");
+        assert_eq!(meta["op"], "meta");
+        let expected_chunks = meta["chunks"].as_u64().expect("chunks") as usize;
+        let expected_len = meta["size_bytes"].as_u64().expect("size_bytes") as usize;
+        assert_eq!(expected_len, payload.len());
+        assert_eq!(meta["sha256"].as_str(), Some(expected_sha.as_str()));
+
+        let mut data = Vec::with_capacity(expected_len);
+        let mut seq = 0u32;
+        loop {
+            match try_next_event(&mut guest, &mut roster)
+                .await
+                .expect("transfer event")
+            {
+                SessionEvent::AppData(frame) => match frame[0] {
+                    TAG_CHUNK => {
+                        let got_seq = u32::from_be_bytes([frame[1], frame[2], frame[3], frame[4]]);
+                        assert_eq!(got_seq, seq, "chunk sequence order");
+                        seq += 1;
+                        data.extend_from_slice(&frame[5..]);
+                    }
+                    TAG_DONE => {
+                        assert_eq!(seq as usize, expected_chunks);
+                        assert_eq!(data.len(), expected_len);
+                        assert_eq!(data, payload);
+                        assert_eq!(sha256_hex(&data), expected_sha);
+                        break;
+                    }
+                    other => panic!("unexpected frame tag {other}"),
+                },
+                SessionEvent::Closed { code, reason } => {
+                    panic!("closed mid-transfer {code}: {reason}");
+                }
+                _ => {}
+            }
+        }
+
+        // Wait past the 5 s brief close wait without sending CLOSE(1000).
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        let premature = tokio::time::timeout(
+            Duration::from_millis(250),
+            guest.next_event_now(&mut roster),
+        )
+        .await;
+        assert!(
+            premature.is_err(),
+            "host must not close the session after brief wait following TAG_DONE, got {premature:?}"
+        );
+
+        guest
+            .send_close(SessionCloseCode::NORMAL, "done")
+            .await
+            .expect("send clean close");
+        hub.stop().await;
+    }
 }

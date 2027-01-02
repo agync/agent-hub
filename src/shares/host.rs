@@ -52,8 +52,27 @@ const IDLE_CHECK: Duration = Duration::from_secs(5);
 /// Maximum wait for a close frame to leave before shutting the session.
 const CLOSE_WAIT: Duration = Duration::from_secs(2);
 
-/// Maximum wait for the client to send `CLOSE(1000)` after `done` or `not_modified`.
+/// Maximum brief wait for the client to send `CLOSE(1000)` after `not_modified`.
 const CLIENT_CLOSE_WAIT: Duration = Duration::from_secs(5);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ClientCloseWait {
+    None,
+    Brief,
+    UntilDeadline,
+}
+
+fn close_wait_budget(
+    mode: ClientCloseWait,
+    remaining: Duration,
+    brief_wait: Duration,
+) -> Option<Duration> {
+    match mode {
+        ClientCloseWait::None => None,
+        ClientCloseWait::Brief => Some(remaining.min(brief_wait)),
+        ClientCloseWait::UntilDeadline => Some(remaining),
+    }
+}
 
 /// Maximum wait for active sessions to drain on shutdown.
 const DRAIN_WAIT: Duration = Duration::from_secs(5);
@@ -600,24 +619,28 @@ impl Host {
             })
         };
 
-        let wait_client_close = match tokio::time::timeout(
-            TRANSFER_DEADLINE,
+        let deadline = tokio::time::Instant::now() + TRANSFER_DEADLINE;
+        let wait_mode = match tokio::time::timeout_at(
+            deadline,
             self.serve_fetch(session, sid, req, roster, cancel_rx),
         )
         .await
         {
-            Ok(wait) => wait,
+            Ok(mode) => mode,
             Err(_) => {
                 close_session(session, SessionCloseCode::NORMAL, "transfer deadline").await;
-                false
+                ClientCloseWait::None
             }
         };
 
-        if wait_client_close {
-            if tokio::time::timeout(CLIENT_CLOSE_WAIT, &mut watcher)
-                .await
-                .is_err()
-            {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if let Some(budget) = close_wait_budget(wait_mode, remaining, CLIENT_CLOSE_WAIT) {
+            if budget.is_zero() {
+                if !watcher.is_finished() {
+                    watcher.abort();
+                    close_session(session, SessionCloseCode::NORMAL, "done").await;
+                }
+            } else if tokio::time::timeout(budget, &mut watcher).await.is_err() {
                 watcher.abort();
                 close_session(session, SessionCloseCode::NORMAL, "done").await;
             }
@@ -626,8 +649,8 @@ impl Host {
         }
     }
 
-    /// Serves one validated `fetch` request. Returns `true` when the caller
-    /// should wait briefly for the client's `CLOSE(1000)` frame.
+    /// Serves one validated `fetch` request and reports how long the caller
+    /// should wait for the client's `CLOSE(1000)` frame.
     async fn serve_fetch(
         &self,
         session: &Arc<ConcurrentV2Session>,
@@ -635,7 +658,7 @@ impl Host {
         req: protocol::FetchRequest,
         roster: &Arc<StdMutex<Roster>>,
         mut cancel_rx: watch::Receiver<bool>,
-    ) -> bool {
+    ) -> ClientCloseWait {
         let now_rfc3339 = crate::store::now_rfc3339();
         let resolved = match public_shares::resolve_for_fetch(&self.db, sid, &now_rfc3339).await {
             Ok(ResolveOutcome::Ok(resolved)) => *resolved,
@@ -646,11 +669,11 @@ impl Host {
                     "this share link is no longer active",
                 )
                 .await;
-                return false;
+                return ClientCloseWait::None;
             }
             Ok(ResolveOutcome::Expired) => {
                 send_error_and_close(session, "share_expired", "this share link has expired").await;
-                return false;
+                return ClientCloseWait::None;
             }
             Ok(ResolveOutcome::PolicyBlocked) => {
                 send_error_and_close(
@@ -659,7 +682,7 @@ impl Host {
                     "this share requires an encrypted artifact version",
                 )
                 .await;
-                return false;
+                return ClientCloseWait::None;
             }
             Err(err) => {
                 tracing::warn!(
@@ -673,7 +696,7 @@ impl Host {
                     "share lookup failed",
                 )
                 .await;
-                return false;
+                return ClientCloseWait::None;
             }
         };
 
@@ -697,12 +720,12 @@ impl Host {
                 ),
             };
             send_error_and_close(session, code, message).await;
-            return false;
+            return ClientCloseWait::None;
         }
 
         if resolved.size_bytes < 0 || resolved.size_bytes as u64 > MAX_ARTIFACT_BYTES {
             send_error_and_close(session, "too_large", "artifact exceeds maximum share size").await;
-            return false;
+            return ClientCloseWait::None;
         }
         let expected_len = resolved.size_bytes as u64;
 
@@ -711,7 +734,7 @@ impl Host {
             Err(_) => {
                 send_error_and_close(session, "not_found", "artifact version is not available")
                     .await;
-                return false;
+                return ClientCloseWait::None;
             }
         };
 
@@ -738,7 +761,7 @@ impl Host {
                             "artifact version is not available",
                         )
                         .await;
-                        return false;
+                        return ClientCloseWait::None;
                     }
                     Err(err) => {
                         drop(holding);
@@ -749,7 +772,7 @@ impl Host {
                         );
                         close_session(session, SessionCloseCode::INTERNAL_ERROR, "digest failed")
                             .await;
-                        return false;
+                        return ClientCloseWait::None;
                     }
                 }
             }
@@ -763,7 +786,11 @@ impl Host {
                 version: resolved.version,
                 sha256,
             });
-            return session.send_data(&frame).await.is_ok();
+            return if session.send_data(&frame).await.is_ok() {
+                ClientCloseWait::Brief
+            } else {
+                ClientCloseWait::None
+            };
         }
 
         let open_res = tokio::task::spawn_blocking(move || open_regular_blob(&full_path)).await;
@@ -782,48 +809,48 @@ impl Host {
                     "artifact size mismatch",
                 )
                 .await;
-                return false;
+                return ClientCloseWait::None;
             }
             Ok(Err(err)) if err.kind() == std::io::ErrorKind::NotFound => {
                 send_error_and_close(session, "not_found", "artifact version is not available")
                     .await;
-                return false;
+                return ClientCloseWait::None;
             }
             Ok(Err(err)) => {
                 tracing::warn!(share_id = %sid, error = %err, "shares: failed to open blob");
                 close_session(session, SessionCloseCode::INTERNAL_ERROR, "read failed").await;
-                return false;
+                return ClientCloseWait::None;
             }
             Err(err) => {
                 tracing::warn!(share_id = %sid, error = %err, "shares: blob open task failed");
                 close_session(session, SessionCloseCode::INTERNAL_ERROR, "read failed").await;
-                return false;
+                return ClientCloseWait::None;
             }
         };
 
         if *cancel_rx.borrow() {
-            return false;
+            return ClientCloseWait::None;
         }
         let _permit = tokio::select! {
             biased;
             changed = cancel_rx.changed() => {
                 let _ = changed;
-                return false;
+                return ClientCloseWait::None;
             }
             acquired = self.transfer_sem.clone().acquire_owned() => match acquired {
                 Ok(permit) => permit,
                 Err(_) => {
                     close_session(session, SessionCloseCode::INTERNAL_ERROR, "hub stopping").await;
-                    return false;
+                    return ClientCloseWait::None;
                 }
             },
         };
 
         if *cancel_rx.borrow() {
-            return false;
+            return ClientCloseWait::None;
         }
         if session.tick_locked(unix_secs(), roster).await.is_err() {
-            return false;
+            return ClientCloseWait::None;
         }
 
         let meta_frame = protocol::encode_control(&MetaResponse {
@@ -842,7 +869,7 @@ impl Host {
             updated_at: resolved.updated_at,
         });
         if session.send_data(&meta_frame).await.is_err() {
-            return false;
+            return ClientCloseWait::None;
         }
 
         let mut seq: u32 = 0;
@@ -850,7 +877,7 @@ impl Host {
         let mut buf = vec![0u8; CHUNK_MAX_BYTES];
         loop {
             if *cancel_rx.borrow() {
-                return false;
+                return ClientCloseWait::None;
             }
             if let Err(err) = session.tick_locked(unix_secs(), roster).await {
                 tracing::debug!(
@@ -858,7 +885,7 @@ impl Host {
                     error = %tendril_runtime::redact::redact_error(&err),
                     "shares: closing transfer after roster update",
                 );
-                return false;
+                return ClientCloseWait::None;
             }
             let (next_file, next_buf, read_res) = match tokio::task::spawn_blocking(move || {
                 let res = read_full_chunk(&mut file, &mut buf);
@@ -870,7 +897,7 @@ impl Host {
                 Err(err) => {
                     tracing::warn!(share_id = %sid, error = %err, "shares: chunk read task failed");
                     close_session(session, SessionCloseCode::INTERNAL_ERROR, "read failed").await;
-                    return false;
+                    return ClientCloseWait::None;
                 }
             };
             file = next_file;
@@ -880,14 +907,14 @@ impl Host {
                 Err(err) => {
                     tracing::warn!(share_id = %sid, error = %err, "shares: failed reading blob");
                     close_session(session, SessionCloseCode::INTERNAL_ERROR, "read failed").await;
-                    return false;
+                    return ClientCloseWait::None;
                 }
             };
             if filled == 0 {
                 break;
             }
             if *cancel_rx.borrow() {
-                return false;
+                return ClientCloseWait::None;
             }
             if let Err(err) = session.tick_locked(unix_secs(), roster).await {
                 tracing::debug!(
@@ -895,11 +922,11 @@ impl Host {
                     error = %tendril_runtime::redact::redact_error(&err),
                     "shares: closing transfer after roster update",
                 );
-                return false;
+                return ClientCloseWait::None;
             }
             let frame = protocol::encode_chunk(seq, &buf[..filled]);
             if session.send_data(&frame).await.is_err() {
-                return false;
+                return ClientCloseWait::None;
             }
             seq = match seq.checked_add(1) {
                 Some(next) => next,
@@ -910,7 +937,7 @@ impl Host {
                         "chunk sequence overflow",
                     )
                     .await;
-                    return false;
+                    return ClientCloseWait::None;
                 }
             };
             total_sent = total_sent.saturating_add(filled as u64);
@@ -924,10 +951,14 @@ impl Host {
                 "artifact size mismatch",
             )
             .await;
-            return false;
+            return ClientCloseWait::None;
         }
 
-        session.send_data(&protocol::encode_done()).await.is_ok()
+        if session.send_data(&protocol::encode_done()).await.is_ok() {
+            ClientCloseWait::UntilDeadline
+        } else {
+            ClientCloseWait::None
+        }
     }
 }
 
@@ -1385,5 +1416,69 @@ fn core_error(err: &CoreError) -> Error {
             "tendril: {}",
             tendril_core::redact::redact_text(&other.to_string())
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CLIENT_CLOSE_WAIT, ClientCloseWait, close_wait_budget};
+    use std::time::Duration;
+
+    #[test]
+    fn close_wait_budget_uses_full_remaining_after_done() {
+        let remaining = Duration::from_secs(85);
+        assert_eq!(
+            close_wait_budget(ClientCloseWait::UntilDeadline, remaining, CLIENT_CLOSE_WAIT),
+            Some(remaining)
+        );
+    }
+
+    #[test]
+    fn close_wait_budget_caps_brief_wait_at_limit() {
+        assert_eq!(
+            close_wait_budget(
+                ClientCloseWait::Brief,
+                Duration::from_secs(85),
+                CLIENT_CLOSE_WAIT
+            ),
+            Some(CLIENT_CLOSE_WAIT)
+        );
+        let smaller = Duration::from_secs(2);
+        assert_eq!(
+            close_wait_budget(ClientCloseWait::Brief, smaller, CLIENT_CLOSE_WAIT),
+            Some(smaller)
+        );
+    }
+
+    #[test]
+    fn close_wait_budget_returns_none_when_disabled() {
+        assert_eq!(
+            close_wait_budget(
+                ClientCloseWait::None,
+                Duration::from_secs(85),
+                CLIENT_CLOSE_WAIT
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn close_wait_budget_handles_zero_remaining() {
+        assert_eq!(
+            close_wait_budget(ClientCloseWait::Brief, Duration::ZERO, CLIENT_CLOSE_WAIT),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(
+            close_wait_budget(
+                ClientCloseWait::UntilDeadline,
+                Duration::ZERO,
+                CLIENT_CLOSE_WAIT
+            ),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(
+            close_wait_budget(ClientCloseWait::None, Duration::ZERO, CLIENT_CLOSE_WAIT),
+            None
+        );
     }
 }
