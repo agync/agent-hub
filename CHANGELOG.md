@@ -4,6 +4,20 @@ All notable changes to Agent Hub are recorded in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.35.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.34.0...agent-hub-v1.35.0) (2027-01-02)
+
+
+### Features
+
+* **android:** add public Tendril share sheet and screen ([5dd4e68](https://github.com/agync/agent-hub/commit/5dd4e68611dc0c0a33060fd57676f53d8896dc00))
+* **phones:** allow public Tendril shares on paired phones ([53846fe](https://github.com/agync/agent-hub/commit/53846fe06164cedb1fe0b29452886ad58f66f5ac))
+
+
+### Bug Fixes
+
+* **shares:** wait up to transfer deadline for client close after done ([6afc859](https://github.com/agync/agent-hub/commit/6afc8599a868cbda306fd5b1e051ac031f533d89))
+* **site:** apply sandbox CSP headers to /open/frame ([d3ac546](https://github.com/agync/agent-hub/commit/d3ac5468cc3c0c9a5de108e3b3ad9f721c76b14a))
+
 ## [1.34.0](https://github.com/agync/agent-hub/compare/agent-hub-v1.33.0...agent-hub-v1.34.0) (2027-01-02)
 
 
