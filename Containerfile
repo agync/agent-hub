@@ -29,8 +29,9 @@ ARG GIT_COMMIT=
 ENV GIT_COMMIT=${GIT_COMMIT}
 
 # The image only serves, so it leaves out the client: the stdio proxy and the
-# one-shot calls run on the agents' machines, not here. It keeps phones.
-RUN cargo build --release --locked --no-default-features --features phones
+# one-shot calls run on the agents' machines, not here. It keeps phones and
+# public shares.
+RUN cargo build --release --locked --no-default-features --features phones,shares
 
 RUN mkdir -p /data && chown 65532:65532 /data
 

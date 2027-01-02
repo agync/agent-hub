@@ -197,6 +197,8 @@ net/check: ## Test the tailnet configuration path in a build without the feature
 # compiles that configuration, so without this its cfg arms rot unseen.
 serve/check: ## Compile the serve-only build the container image uses
 	cargo check --no-default-features
+	cargo check --no-default-features --features phones,shares
+	cargo check --no-default-features --features shares
 
 gate: lint lint/engine clippy fmt/check docs/check web/crypto web/units web/styles web/types plugins/check install/test net/check serve/check test ## Everything the gate runs but the browser checks
 gate/quick: fmt/check lint/engine clippy web/units plugins/check ## Fast inner loop: format, lint and client units

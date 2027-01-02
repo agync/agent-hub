@@ -42,6 +42,12 @@ pub const HUB_KEYS: &[&str] = &[
     "phones_listen",
     "phones_relay",
     "phones_wake_file",
+    "shares",
+    "shares_p2p",
+    "shares_relay",
+    "shares_relay_auth_file",
+    "shares_viewer_url",
+    "shares_display_name",
     "notify_url",
     "notify_token",
     "notify_interval_secs",
@@ -368,6 +374,229 @@ pub enum PhoneRelay {
     N0,
     /// No relay: phones reach the hub on the LAN or a tailnet only.
     Off,
+}
+
+/// Default static viewer URL wrapped around public Tendril share URIs.
+pub const DEFAULT_SHARES_VIEWER_URL: &str = "https://hub.agync.dev/open";
+
+/// Default neutral host name written into public Tendril share URIs.
+pub const DEFAULT_SHARES_DISPLAY_NAME: &str = "agent-hub";
+
+/// Maximum length in UTF-8 bytes of `HUB_SHARES_VIEWER_URL`.
+pub const SHARES_VIEWER_URL_MAX_BYTES: usize = 512;
+
+/// Maximum length in UTF-8 bytes of `HUB_SHARES_DISPLAY_NAME`.
+pub const SHARES_DISPLAY_NAME_MAX_BYTES: usize = 64;
+
+/// Whether public shares advertise Tendril's default public iroh relays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ShareP2p {
+    /// Tendril's default `n0` public relays (ciphertext only).
+    N0,
+    /// P2P relay disabled; requires `HUB_SHARES_RELAY` to mint shares.
+    Off,
+}
+
+/// How the hub serves public artifact shares through its dedicated Tendril host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shares {
+    /// Whether public shares may be minted and served at all.
+    pub enabled: bool,
+    /// Whether the share host offers Tendril's `n0` public iroh relays.
+    pub p2p: ShareP2p,
+    /// Optional custom `/v1/relay` WebSocket URL.
+    pub relay: Option<String>,
+    /// Optional path to a `0600` file holding an HMAC secret or wildcard register ticket.
+    pub relay_auth_file: Option<PathBuf>,
+    /// Static HTTPS viewer URL (or loopback HTTP in dev/tests), without query, fragment, or
+    /// trailing slash.
+    pub viewer_url: String,
+    /// Neutral display name passed into issued share URIs instead of the machine hostname.
+    pub display_name: String,
+    /// Dedicated Tendril state directory, isolated from `tendril/` used by phones.
+    pub state_dir: PathBuf,
+}
+
+fn is_loopback_url_host(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(domain)) => domain.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
+    }
+}
+
+/// Unicode format characters (general category Cf) stripped from share display names,
+/// matching `src/phones/host.rs`.
+fn is_format_or_bidi_mark(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{00AD}'
+            | '\u{0600}'..='\u{0605}'
+            | '\u{061C}'
+            | '\u{06DD}'
+            | '\u{070F}'
+            | '\u{180E}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+            | '\u{FFF9}'..='\u{FFFB}'
+            | '\u{E0001}'
+            | '\u{E0020}'..='\u{E007F}'
+    )
+}
+
+/// Normalise and validate `HUB_SHARES_RELAY`.
+pub fn parse_shares_relay(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Config(
+            "HUB_SHARES_RELAY must not be empty".to_string(),
+        ));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(Error::Config(
+            "HUB_SHARES_RELAY must not contain control characters".to_string(),
+        ));
+    }
+    if trimmed.contains('#') {
+        return Err(Error::Config(
+            "HUB_SHARES_RELAY must not contain a fragment".to_string(),
+        ));
+    }
+    let url = url::Url::parse(trimmed)
+        .map_err(|err| Error::Config(format!("HUB_SHARES_RELAY is not a URL: {err}")))?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(Error::Config(
+            "HUB_SHARES_RELAY must not carry credentials".to_string(),
+        ));
+    }
+    let path_lower = url.path().trim_end_matches('/').to_ascii_lowercase();
+    if path_lower == "/v2/relay"
+        || path_lower.starts_with("/v2/relay/")
+        || path_lower.ends_with("/v2/relay")
+        || path_lower.contains("/v2/relay/")
+    {
+        return Err(Error::Config(
+            "HUB_SHARES_RELAY must not use /v2/relay; public shares require /v1/relay".to_string(),
+        ));
+    }
+    if url.host_str().is_none_or(str::is_empty) {
+        return Err(Error::Config(
+            "HUB_SHARES_RELAY needs a host, such as wss://relay.example/v1/relay".to_string(),
+        ));
+    }
+    match url.scheme() {
+        "wss" => {}
+        "ws" if is_loopback_url_host(&url) => {}
+        "ws" => {
+            return Err(Error::Config(
+                "HUB_SHARES_RELAY must use wss:// outside loopback".to_string(),
+            ));
+        }
+        other => {
+            return Err(Error::Config(format!(
+                "HUB_SHARES_RELAY must use wss:// or loopback ws://, got '{other}'"
+            )));
+        }
+    }
+    #[cfg(all(feature = "shares", unix))]
+    {
+        tendril_runtime::check_relay_url(trimmed)
+            .map_err(|err| Error::Config(format!("HUB_SHARES_RELAY is invalid: {err}")))
+    }
+    #[cfg(not(all(feature = "shares", unix)))]
+    {
+        Ok(url.as_str().to_owned())
+    }
+}
+
+/// Normalise and validate `HUB_SHARES_VIEWER_URL`.
+pub fn parse_shares_viewer_url(raw: &str) -> Result<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Config(
+            "HUB_SHARES_VIEWER_URL must not be empty".to_string(),
+        ));
+    }
+    if trimmed.len() > SHARES_VIEWER_URL_MAX_BYTES {
+        return Err(Error::Config(format!(
+            "HUB_SHARES_VIEWER_URL must be at most {SHARES_VIEWER_URL_MAX_BYTES} bytes, got {}",
+            trimmed.len()
+        )));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(Error::Config(
+            "HUB_SHARES_VIEWER_URL must not contain control characters".to_string(),
+        ));
+    }
+    let url = url::Url::parse(trimmed)
+        .map_err(|err| Error::Config(format!("HUB_SHARES_VIEWER_URL is not a URL: {err}")))?;
+    if url.host_str().is_none_or(str::is_empty) {
+        return Err(Error::Config(
+            "HUB_SHARES_VIEWER_URL needs a host, such as https://hub.agync.dev/open".to_string(),
+        ));
+    }
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(Error::Config(
+            "HUB_SHARES_VIEWER_URL must not carry credentials".to_string(),
+        ));
+    }
+    if url.query().is_some() || url.fragment().is_some() {
+        return Err(Error::Config(
+            "HUB_SHARES_VIEWER_URL must not contain a query or fragment".to_string(),
+        ));
+    }
+    match url.scheme() {
+        "https" => {}
+        "http" if is_loopback_url_host(&url) => {}
+        "http" => {
+            return Err(Error::Config(
+                "HUB_SHARES_VIEWER_URL must use https:// outside loopback".to_string(),
+            ));
+        }
+        other => {
+            return Err(Error::Config(format!(
+                "HUB_SHARES_VIEWER_URL must use https:// or loopback http://, got '{other}'"
+            )));
+        }
+    }
+    let normalised = url.as_str().trim_end_matches('/').to_string();
+    if normalised.len() > SHARES_VIEWER_URL_MAX_BYTES {
+        return Err(Error::Config(format!(
+            "HUB_SHARES_VIEWER_URL must be at most {SHARES_VIEWER_URL_MAX_BYTES} bytes, got {}",
+            normalised.len()
+        )));
+    }
+    Ok(normalised)
+}
+
+/// Normalise and validate `HUB_SHARES_DISPLAY_NAME`.
+pub fn parse_shares_display_name(raw: &str) -> Result<String> {
+    if raw.chars().any(char::is_control) {
+        return Err(Error::Config(
+            "HUB_SHARES_DISPLAY_NAME must not contain control characters".to_string(),
+        ));
+    }
+    let cleaned: String = raw
+        .chars()
+        .filter(|ch| !is_format_or_bidi_mark(*ch))
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        return Err(Error::Config(
+            "HUB_SHARES_DISPLAY_NAME must not be empty".to_string(),
+        ));
+    }
+    if trimmed.len() > SHARES_DISPLAY_NAME_MAX_BYTES {
+        return Err(Error::Config(format!(
+            "HUB_SHARES_DISPLAY_NAME must be at most {SHARES_DISPLAY_NAME_MAX_BYTES} bytes, got {}",
+            trimmed.len()
+        )));
+    }
+    Ok(trimmed.to_string())
 }
 
 impl Tailnet {
@@ -825,6 +1054,65 @@ impl Config {
             relay,
             wake_file,
             state_dir: self.data_dir.join("tendril"),
+        })
+    }
+
+    /// Read how the hub serves public artifact shares through Tendril.
+    pub fn shares_from_env(&self) -> Result<Shares> {
+        self.shares_resolve(&|key| std::env::var(key).ok())
+    }
+
+    pub fn shares_resolve(&self, env: &dyn Fn(&str) -> Option<String>) -> Result<Shares> {
+        let loaded = load_layered_configs(env)?;
+        let files: Vec<&ParsedConfigFile> = loaded.iter().collect();
+        let value = |key: &str, default: Option<&str>| {
+            Setting::resolved(env, "hub", key, &files, default)
+                .value
+                .filter(|value| !value.is_empty())
+        };
+
+        let enabled = match value("shares", Some("on")).as_deref() {
+            None | Some("on") => true,
+            Some("off") => false,
+            Some(other) => {
+                return Err(Error::Config(format!(
+                    "HUB_SHARES must be on or off, not {other:?}"
+                )));
+            }
+        };
+        let p2p = match value("shares_p2p", Some("on")).as_deref() {
+            None | Some("on") => ShareP2p::N0,
+            Some("off") => ShareP2p::Off,
+            Some(other) => {
+                return Err(Error::Config(format!(
+                    "HUB_SHARES_P2P must be on or off, not {other:?}"
+                )));
+            }
+        };
+        let relay = match value("shares_relay", None) {
+            Some(raw) if !raw.trim().is_empty() => Some(parse_shares_relay(&raw)?),
+            _ => None,
+        };
+        let relay_auth_file = value("shares_relay_auth_file", None)
+            .map(|raw| raw.trim().to_string())
+            .filter(|raw| !raw.is_empty())
+            .map(PathBuf::from);
+        let viewer_url = match value("shares_viewer_url", Some(DEFAULT_SHARES_VIEWER_URL)) {
+            Some(raw) => parse_shares_viewer_url(&raw)?,
+            None => DEFAULT_SHARES_VIEWER_URL.to_string(),
+        };
+        let display_name = match value("shares_display_name", Some(DEFAULT_SHARES_DISPLAY_NAME)) {
+            Some(raw) => parse_shares_display_name(&raw)?,
+            None => DEFAULT_SHARES_DISPLAY_NAME.to_string(),
+        };
+        Ok(Shares {
+            enabled,
+            p2p,
+            relay,
+            relay_auth_file,
+            viewer_url,
+            display_name,
+            state_dir: self.data_dir.join("tendril-shares"),
         })
     }
 
@@ -1556,6 +1844,30 @@ pub fn generate_config_rows(env: &dyn Fn(&str) -> Option<String>) -> Result<Vec<
             "phones_wake_file",
             "HUB_PHONES_WAKE_FILE",
             None,
+            false,
+        ),
+        ("hub", "shares", "HUB_SHARES", Some("on"), false),
+        ("hub", "shares_p2p", "HUB_SHARES_P2P", Some("on"), false),
+        ("hub", "shares_relay", "HUB_SHARES_RELAY", None, false),
+        (
+            "hub",
+            "shares_relay_auth_file",
+            "HUB_SHARES_RELAY_AUTH_FILE",
+            None,
+            false,
+        ),
+        (
+            "hub",
+            "shares_viewer_url",
+            "HUB_SHARES_VIEWER_URL",
+            Some(DEFAULT_SHARES_VIEWER_URL),
+            false,
+        ),
+        (
+            "hub",
+            "shares_display_name",
+            "HUB_SHARES_DISPLAY_NAME",
+            Some(DEFAULT_SHARES_DISPLAY_NAME),
             false,
         ),
         ("hub", "notify_url", "HUB_NOTIFY_URL", None, false),
@@ -2620,5 +2932,328 @@ mod windows_path_tests {
             found[1].ends_with(".agent-hub/config.toml")
                 || found[1].ends_with(".agent-hub\\config.toml")
         );
+    }
+}
+
+#[cfg(test)]
+mod shares_tests {
+    use super::{
+        Config, DEFAULT_SHARES_DISPLAY_NAME, DEFAULT_SHARES_VIEWER_URL, HUB_KEYS,
+        SHARES_DISPLAY_NAME_MAX_BYTES, SHARES_VIEWER_URL_MAX_BYTES, ShareP2p, generate_config_rows,
+        parse_shares_display_name, parse_shares_relay, parse_shares_viewer_url,
+    };
+    use std::path::PathBuf;
+
+    fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> + use<> {
+        let pairs: Vec<(String, String)> = pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+            .collect();
+        move |key| {
+            pairs
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, value)| value.clone())
+                .or_else(|| {
+                    (key == "AGENT_HUB_SYSTEM_CONFIG")
+                        .then(|| "target/tmp/no-system-config.toml".to_string())
+                })
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = PathBuf::from("target/tmp")
+            .join(format!("config-shares-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create scratch");
+        dir
+    }
+
+    #[test]
+    fn shares_defaults_and_config_rows() {
+        let lookup = env(&[("HUB_DATA_DIR", "target/tmp/shares-default-data")]);
+        let config = Config::resolve(&lookup).expect("resolve");
+        let shares = config.shares_resolve(&lookup).expect("shares");
+        assert!(shares.enabled);
+        assert_eq!(shares.p2p, ShareP2p::N0);
+        assert_eq!(shares.relay, None);
+        assert_eq!(shares.relay_auth_file, None);
+        assert_eq!(shares.viewer_url, DEFAULT_SHARES_VIEWER_URL);
+        assert_eq!(shares.display_name, DEFAULT_SHARES_DISPLAY_NAME);
+        assert_eq!(
+            shares.state_dir,
+            PathBuf::from("target/tmp/shares-default-data").join("tendril-shares")
+        );
+
+        let rows = generate_config_rows(&lookup).expect("config rows");
+        for key in [
+            "shares",
+            "shares_p2p",
+            "shares_relay",
+            "shares_relay_auth_file",
+            "shares_viewer_url",
+            "shares_display_name",
+        ] {
+            assert!(HUB_KEYS.contains(&key), "{key} missing from HUB_KEYS");
+            let col = format!("[hub] {key}");
+            assert!(
+                rows.iter().any(|row| row.col1 == col),
+                "{col} missing from generate_config_rows"
+            );
+        }
+    }
+
+    #[test]
+    fn shares_resolve_reads_env_and_toml_with_env_precedence() {
+        let dir = scratch("toml");
+        let cfg = dir.join("config.toml");
+        std::fs::write(
+            &cfg,
+            concat!(
+                "[hub]\n",
+                "data_dir = \"target/tmp/shares-toml-data\"\n",
+                "shares = \"off\"\n",
+                "shares_p2p = \"off\"\n",
+                "shares_relay = \"wss://toml.example/v1/relay\"\n",
+                "shares_relay_auth_file = \"target/tmp/toml.auth\"\n",
+                "shares_viewer_url = \"https://toml.example/open/\"\n",
+                "shares_display_name = \"toml-hub\"\n",
+            ),
+        )
+        .expect("write config");
+        let cfg_str = cfg.to_string_lossy().into_owned();
+        let toml_only = env(&[("HUB_CONFIG", &cfg_str)]);
+        let shares = Config::resolve(&toml_only)
+            .expect("resolve")
+            .shares_resolve(&toml_only)
+            .expect("shares");
+        assert!(!shares.enabled);
+        assert_eq!(shares.p2p, ShareP2p::Off);
+        assert_eq!(shares.relay.as_deref(), Some("wss://toml.example/v1/relay"));
+        assert_eq!(
+            shares.relay_auth_file,
+            Some(PathBuf::from("target/tmp/toml.auth"))
+        );
+        assert_eq!(shares.viewer_url, "https://toml.example/open");
+        assert_eq!(shares.display_name, "toml-hub");
+
+        let overridden = env(&[
+            ("HUB_CONFIG", &cfg_str),
+            ("HUB_SHARES", "on"),
+            ("HUB_SHARES_P2P", "on"),
+            ("HUB_SHARES_RELAY", "  wss://env.example/v1/relay  "),
+            ("HUB_SHARES_RELAY_AUTH_FILE", "  target/tmp/env.auth  "),
+            ("HUB_SHARES_VIEWER_URL", "https://env.example/viewer///"),
+            ("HUB_SHARES_DISPLAY_NAME", "  env-hub  "),
+        ]);
+        let shares = Config::resolve(&overridden)
+            .expect("resolve")
+            .shares_resolve(&overridden)
+            .expect("shares");
+        assert!(shares.enabled);
+        assert_eq!(shares.p2p, ShareP2p::N0);
+        assert_eq!(shares.relay.as_deref(), Some("wss://env.example/v1/relay"));
+        assert_eq!(
+            shares.relay_auth_file,
+            Some(PathBuf::from("target/tmp/env.auth"))
+        );
+        assert_eq!(shares.viewer_url, "https://env.example/viewer");
+        assert_eq!(shares.display_name, "env-hub");
+
+        let blank_relay = env(&[
+            ("HUB_SHARES_RELAY", "   "),
+            ("HUB_SHARES_RELAY_AUTH_FILE", "   "),
+        ]);
+        let shares = Config::resolve(&blank_relay)
+            .expect("resolve")
+            .shares_resolve(&blank_relay)
+            .expect("shares");
+        assert_eq!(shares.relay, None);
+        assert_eq!(shares.relay_auth_file, None);
+
+        std::fs::remove_dir_all(&dir).expect("clean up");
+    }
+
+    #[test]
+    fn shares_rejects_invalid_toggles() {
+        let bad_enabled = env(&[("HUB_SHARES", "yes")]);
+        let err = Config::resolve(&bad_enabled)
+            .expect("resolve")
+            .shares_resolve(&bad_enabled)
+            .expect_err("refused");
+        assert!(err.to_string().contains("HUB_SHARES"), "{err}");
+
+        let bad_p2p = env(&[("HUB_SHARES_P2P", "n0")]);
+        let err = Config::resolve(&bad_p2p)
+            .expect("resolve")
+            .shares_resolve(&bad_p2p)
+            .expect_err("refused");
+        assert!(err.to_string().contains("HUB_SHARES_P2P"), "{err}");
+    }
+
+    #[test]
+    fn shares_relay_validation() {
+        assert_eq!(
+            parse_shares_relay("  wss://relay.example/v1/relay  ").expect("wss"),
+            "wss://relay.example/v1/relay"
+        );
+        for ok in [
+            "ws://localhost:8080/v1/relay",
+            "ws://127.0.0.1:8080/v1/relay",
+            "ws://[::1]:8080/v1/relay",
+            "wss://relay.example/v1/relayer",
+        ] {
+            assert_eq!(parse_shares_relay(ok).expect(ok), ok);
+        }
+        for bad in [
+            "",
+            "   ",
+            "wss://relay.example/v1/re\nlay",
+            "wss://relay.example/v1/relay#frag",
+            "wss://relay.example/v1/relay#",
+            "wss://relay.example/v2/relay",
+            "wss://relay.example/v2/relay/",
+            "wss://relay.example/prefix/v2/relay",
+            "wss://relay.example/v2/relay/ws",
+            "wss://user:pass@relay.example/v1/relay",
+            "wss://user@relay.example/v1/relay",
+            "wss://:pass@relay.example/v1/relay",
+            "ws://relay.example/v1/relay",
+            "ws://localhost.:8080/v1/relay",
+            "ws://localhost.example/v1/relay",
+            "ws://127.0.0.1.example/v1/relay",
+            "https://relay.example/v1/relay",
+            "http://127.0.0.1:8080/v1/relay",
+            "wss://",
+        ] {
+            let err = parse_shares_relay(bad).expect_err(bad);
+            assert!(err.to_string().contains("HUB_SHARES_RELAY"), "{bad}: {err}");
+        }
+    }
+
+    #[cfg(all(feature = "shares", unix))]
+    #[test]
+    fn shares_relay_delegates_to_tendril_check_relay_url() {
+        for bad in [
+            "wss://169.254.169.254/v1/relay",
+            "wss://metadata.google.internal/v1/relay",
+        ] {
+            let err = parse_shares_relay(bad).expect_err(bad);
+            assert!(err.to_string().contains("HUB_SHARES_RELAY"), "{bad}: {err}");
+        }
+    }
+
+    #[test]
+    fn shares_viewer_url_validation() {
+        for (input, expected) in [
+            ("https://hub.agync.dev/open", "https://hub.agync.dev/open"),
+            ("https://hub.agync.dev/open/", "https://hub.agync.dev/open"),
+            (
+                "https://hub.agync.dev/open///",
+                "https://hub.agync.dev/open",
+            ),
+            ("https://hub.agync.dev/", "https://hub.agync.dev"),
+            ("https://hub.agync.dev", "https://hub.agync.dev"),
+            ("http://localhost:8080/open/", "http://localhost:8080/open"),
+            ("http://127.0.0.1:8080/open/", "http://127.0.0.1:8080/open"),
+            ("http://[::1]:8080/", "http://[::1]:8080"),
+        ] {
+            assert_eq!(
+                parse_shares_viewer_url(input).expect(input),
+                expected,
+                "{input}"
+            );
+        }
+
+        let prefix = "https://hub.example/";
+        let exact = format!(
+            "{prefix}{}",
+            "a".repeat(SHARES_VIEWER_URL_MAX_BYTES - prefix.len())
+        );
+        assert_eq!(exact.len(), SHARES_VIEWER_URL_MAX_BYTES);
+        assert_eq!(parse_shares_viewer_url(&exact).expect("512 bytes"), exact);
+        let too_long = format!("{exact}a");
+        assert_eq!(too_long.len(), SHARES_VIEWER_URL_MAX_BYTES + 1);
+        assert!(parse_shares_viewer_url(&too_long).is_err());
+
+        for bad in [
+            "",
+            "   ",
+            "https://hub.agync.dev/op\nen",
+            "https://user:pass@hub.agync.dev/open",
+            "https://user@hub.agync.dev/open",
+            "https://:pass@hub.agync.dev/open",
+            "https://hub.agync.dev/open?foo=bar",
+            "https://hub.agync.dev/open?",
+            "https://hub.agync.dev/open#frag",
+            "https://hub.agync.dev/open#",
+            "http://hub.agync.dev/open",
+            "http://localhost.:8080/open",
+            "http://localhost.example/open",
+            "http://127.0.0.1.example/open",
+            "http://0.0.0.0:8080/open",
+            "javascript:alert(1)",
+            "ws://127.0.0.1:8080/open",
+            "https://",
+        ] {
+            let err = parse_shares_viewer_url(bad).expect_err(bad);
+            assert!(
+                err.to_string().contains("HUB_SHARES_VIEWER_URL"),
+                "{bad}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    fn shares_display_name_validation() {
+        assert_eq!(
+            parse_shares_display_name("  agent-hub  ").expect("trimmed"),
+            "agent-hub"
+        );
+        let marked = concat!(
+            "a\u{00AD}b\u{0600}c\u{0605}d\u{061C}e\u{06DD}f\u{070F}",
+            "g\u{180E}h\u{200B}i\u{200F}j\u{202A}k\u{202E}l\u{2060}",
+            "m\u{2064}n\u{2066}o\u{206F}p\u{FEFF}q\u{FFF9}r\u{FFFB}",
+            "s\u{E0001}t\u{E0020}u\u{E007F}v",
+        );
+        assert_eq!(
+            parse_shares_display_name(marked).expect("marks stripped"),
+            "abcdefghijklmnopqrstuv"
+        );
+        let ascii_64 = "a".repeat(SHARES_DISPLAY_NAME_MAX_BYTES);
+        assert_eq!(
+            parse_shares_display_name(&ascii_64).expect("64 ascii"),
+            ascii_64
+        );
+        let utf8_64 = "\u{00E9}".repeat(32);
+        assert_eq!(utf8_64.len(), SHARES_DISPLAY_NAME_MAX_BYTES);
+        assert_eq!(
+            parse_shares_display_name(&utf8_64).expect("64 utf8"),
+            utf8_64
+        );
+        let ascii_65 = "a".repeat(SHARES_DISPLAY_NAME_MAX_BYTES + 1);
+        let utf8_66 = "\u{00E9}".repeat(33);
+
+        for bad in [
+            "",
+            "   ",
+            "\u{200B}\u{202E}\u{FEFF}",
+            "hub\x00name",
+            "hub\tname",
+            "hub\nname",
+            "hub\rname",
+            "hub\x7fname",
+            "hub\u{0080}name",
+            "hub\u{0085}name",
+            "hub\u{009F}name",
+            ascii_65.as_str(),
+            utf8_66.as_str(),
+        ] {
+            let err = parse_shares_display_name(bad).expect_err(bad);
+            assert!(
+                err.to_string().contains("HUB_SHARES_DISPLAY_NAME"),
+                "{bad:?}: {err}"
+            );
+        }
     }
 }
