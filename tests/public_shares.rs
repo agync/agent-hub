@@ -405,8 +405,12 @@ async fn concealed_stays_scoped_to_hub_share_tokens() {
 }
 
 #[tokio::test]
-async fn operator_guards_refuse_unowned_host_cross_origin_and_phones() {
+async fn operator_guards_enforce_host_origin_and_allow_confirmed_phones() {
     let state = open("ps-guards").await;
+    projects::create(&state.db, "guard-proj", "Guard Project")
+        .await
+        .expect("create project");
+    let art = publish_plain(&state, "guard-proj", "Guard Art", b"hello").await;
     let now = agent_hub::store::now_rfc3339();
     state
         .db
@@ -414,11 +418,12 @@ async fn operator_guards_refuse_unowned_host_cross_origin_and_phones() {
         .expect("connect")
         .execute(
             "INSERT INTO devices(id, name, kind, state, check_string, paired_at, confirmed_at, wire)
-             VALUES ('dev_0000000000000001', 'Pixel', 'android', 'active', NULL, ?1, ?1, 2)",
+             VALUES ('dev_0000000000000001', 'Pixel', 'android', 'active', NULL, ?1, ?1, 2),
+                    ('dev_0000000000000002', 'Pending', 'android', 'pending', '1234', ?1, NULL, 2)",
             vec![DbValue::Text(now)],
         )
         .await
-        .expect("insert active phone");
+        .expect("insert phones");
 
     let mut evil_host = get("/api/v1/public-shares", Some(BEARER));
     evil_host
@@ -457,42 +462,53 @@ async fn operator_guards_refuse_unowned_host_cross_origin_and_phones() {
         .expect("router");
     assert_eq!(resp.status(), StatusCode::FORBIDDEN);
 
-    let mut phone_req = get("/api/v1/public-shares", None);
-    phone_req
-        .headers_mut()
-        .insert(header::HOST, "127.0.0.1:8080".parse().expect("host"));
-    phone_req.extensions_mut().insert(PhoneCaller {
-        device_id: "dev_0000000000000001".to_string(),
-    });
-    let resp = phone_router(state.clone())
-        .oneshot(phone_req)
-        .await
-        .expect("phone router");
-    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-    assert_eq!(
-        problem_body(resp).await["details"]["reason"],
-        "operator_only"
-    );
+    // Confirmed phone calls over Tendril carry `Host: hub` and no bearer/origin.
+    let phone_call = |device_id: &str, method: &str, path: &str| {
+        let mut req = request(method, path, None, None);
+        req.headers_mut()
+            .insert(header::HOST, "hub".parse().expect("host"));
+        req.extensions_mut().insert(PhoneCaller {
+            device_id: device_id.to_string(),
+        });
+        req
+    };
 
-    let mut direct_phone_req = get("/api/v1/public-shares", Some(BEARER));
-    direct_phone_req
-        .headers_mut()
-        .insert(header::HOST, "127.0.0.1:8080".parse().expect("host"));
-    let resp = agent_hub::principal::as_phone(
-        "dev_0000000000000001".to_string(),
-        router(state.clone()).oneshot(direct_phone_req),
-    )
-    .await
-    .expect("router");
-    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
-    assert_eq!(
-        problem_body(resp).await["details"]["reason"],
-        "operator_only"
-    );
+    for (method, path) in [
+        ("GET", "/api/v1/public-shares".to_string()),
+        ("GET", format!("/api/v1/artifacts/{}/public-shares", art.id)),
+        (
+            "GET",
+            format!("/api/v1/artifacts/{}/public-shares/preflight", art.id),
+        ),
+        ("DELETE", "/api/v1/public-shares".to_string()),
+    ] {
+        let resp = phone_router(state.clone())
+            .oneshot(phone_call("dev_0000000000000001", method, &path))
+            .await
+            .expect("phone router");
+        assert_eq!(
+            resp.status(),
+            StatusCode::OK,
+            "confirmed phone should reach {method} {path}"
+        );
+    }
+
+    // Pending and unknown phones are still refused before reaching any handler.
+    for bad_id in ["dev_0000000000000002", "dev_missing"] {
+        let resp = phone_router(state.clone())
+            .oneshot(phone_call(bad_id, "GET", "/api/v1/public-shares"))
+            .await
+            .expect("phone router");
+        assert_eq!(
+            resp.status(),
+            StatusCode::UNAUTHORIZED,
+            "unconfirmed phone {bad_id} must be refused"
+        );
+    }
 }
 
 #[tokio::test]
-async fn every_public_share_route_is_in_phones_guard_refused() {
+async fn every_public_share_route_is_in_phones_guard_allowed() {
     let state = open("ps-route-guard").await;
     let mut paths = agent_hub::http::route_paths();
     paths.sort_unstable();
@@ -504,12 +520,28 @@ async fn every_public_share_route_is_in_phones_guard_refused() {
             entry.1
         );
         assert!(
-            REFUSED.contains(entry),
-            "{entry:?} must be listed in phones::guard::REFUSED"
+            ALLOWED.contains(entry),
+            "{entry:?} must be listed in phones::guard::ALLOWED"
         );
         assert!(
-            !ALLOWED.contains(entry),
-            "{entry:?} must not be listed in phones::guard::ALLOWED"
+            !REFUSED.contains(entry),
+            "{entry:?} must not be listed in phones::guard::REFUSED"
+        );
+    }
+
+    // Hub `/s/{token}` link routes must stay web-only.
+    for hub_link_entry in [
+        ("GET", "/api/v1/artifacts/{id}/share"),
+        ("POST", "/api/v1/artifacts/{id}/share"),
+        ("DELETE", "/api/v1/artifacts/{id}/share"),
+    ] {
+        assert!(
+            REFUSED.contains(&hub_link_entry),
+            "{hub_link_entry:?} must remain in phones::guard::REFUSED"
+        );
+        assert!(
+            !ALLOWED.contains(&hub_link_entry),
+            "{hub_link_entry:?} must not be listed in phones::guard::ALLOWED"
         );
     }
 
@@ -1570,6 +1602,130 @@ mod tendril_e2e {
             saw_protocol_error,
             "expected PROTOCOL_ERROR close on second frame"
         );
+        hub.stop().await;
+    }
+
+    #[tokio::test]
+    async fn confirmed_phone_can_preflight_create_list_kick_and_revoke_public_shares() {
+        let hub = ShareHub::new("ps-e2e-phone").await;
+        projects::create(&hub.state.db, "phone-proj", "Phone Project")
+            .await
+            .expect("create project");
+        let art = publish_plain(&hub.test, "phone-proj", "Phone Doc", b"shared from phone").await;
+        let now = agent_hub::store::now_rfc3339();
+        hub.state
+            .db
+            .connect()
+            .expect("connect")
+            .execute(
+                "INSERT INTO devices(id, name, kind, state, check_string, paired_at, confirmed_at, wire)
+                 VALUES ('dev_0000000000000099', 'Pixel 9', 'android', 'active', NULL, ?1, ?1, 2)",
+                vec![DbValue::Text(now)],
+            )
+            .await
+            .expect("insert active phone");
+
+        let phone_req = |method: &str, path: &str, body: Option<Value>| {
+            let mut req = request(method, path, None, body);
+            req.headers_mut()
+                .insert(header::HOST, "hub".parse().expect("host"));
+            req.extensions_mut().insert(PhoneCaller {
+                device_id: "dev_0000000000000099".to_string(),
+            });
+            req
+        };
+
+        let preflight_resp = phone_router(hub.state.clone())
+            .oneshot(phone_req(
+                "GET",
+                &format!("/api/v1/artifacts/{}/public-shares/preflight", art.id),
+                None,
+            ))
+            .await
+            .expect("preflight");
+        assert_eq!(preflight_resp.status(), StatusCode::OK);
+        let preflight = json_body(preflight_resp).await;
+        assert_eq!(preflight["eligible"], true);
+
+        let create_resp = phone_router(hub.state.clone())
+            .oneshot(phone_req(
+                "POST",
+                &format!("/api/v1/artifacts/{}/public-shares", art.id),
+                Some(json!({ "audience": "claim", "max_devices": 2, "label": "from phone" })),
+            ))
+            .await
+            .expect("create");
+        assert_eq!(create_resp.status(), StatusCode::CREATED);
+        let created = json_body(create_resp).await;
+        let share_id = created["share_id"].as_str().expect("share_id").to_string();
+        let tendril_uri = created["tendril_uri"]
+            .as_str()
+            .expect("tendril_uri")
+            .to_string();
+        assert!(created["url"].as_str().is_some());
+        assert!(created["qr"]["size"].as_u64().is_some());
+
+        let visitor = EndpointIdentity::generate().expect("visitor");
+        let (meta, data, close) = fetch_artifact(&visitor, &tendril_uri, None)
+            .await
+            .expect("fetch via visitor");
+        assert!(close.is_none());
+        assert_eq!(meta["op"], "meta");
+        assert_eq!(data, b"shared from phone");
+
+        let list_resp = phone_router(hub.state.clone())
+            .oneshot(phone_req("GET", "/api/v1/public-shares", None))
+            .await
+            .expect("list all");
+        assert_eq!(list_resp.status(), StatusCode::OK);
+        let listed = json_body(list_resp).await;
+        let shares = listed["shares"].as_array().expect("shares");
+        let row = shares
+            .iter()
+            .find(|s| s["share_id"] == share_id)
+            .expect("created share present");
+        let devices = row["claimed_devices"].as_array().expect("claimed_devices");
+        assert_eq!(devices.len(), 1);
+        let claimed_id = devices[0]["device_id"].as_str().expect("device_id");
+
+        let kick_resp = phone_router(hub.state.clone())
+            .oneshot(phone_req(
+                "DELETE",
+                &format!(
+                    "/api/v1/artifacts/{}/public-shares/{share_id}/devices/{claimed_id}",
+                    art.id
+                ),
+                None,
+            ))
+            .await
+            .expect("kick");
+        assert_eq!(kick_resp.status(), StatusCode::NO_CONTENT);
+
+        let revoke_resp = phone_router(hub.state.clone())
+            .oneshot(phone_req(
+                "DELETE",
+                &format!("/api/v1/artifacts/{}/public-shares/{share_id}", art.id),
+                None,
+            ))
+            .await
+            .expect("revoke");
+        assert_eq!(revoke_resp.status(), StatusCode::NO_CONTENT);
+
+        // Hub `/s/{token}` link minting remains refused on phones.
+        let hub_link_resp = phone_router(hub.state.clone())
+            .oneshot(phone_req(
+                "POST",
+                &format!("/api/v1/artifacts/{}/share", art.id),
+                None,
+            ))
+            .await
+            .expect("hub link");
+        assert_eq!(hub_link_resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            problem_body(hub_link_resp).await["details"]["reason"],
+            "operator_only"
+        );
+
         hub.stop().await;
     }
 }

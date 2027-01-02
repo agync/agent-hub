@@ -1,8 +1,8 @@
 //! Operator REST routes for public artifact sharing through Tendril.
 //!
-//! Every route here is operator-only, bound to an owned `Host` header, and
-//! refused on paired phones ([`crate::phones::guard`]). Every mutation also
-//! requires a same-origin browser request.
+//! Available to the operator in the web app (owned `Host`, admin auth, and
+//! same-origin browser request on writes) and to confirmed paired phones over
+//! Tendril ([`crate::phones::guard`]). Hub `/s/{token}` links stay web-only.
 
 use axum::Json;
 use axum::body::Bytes;
@@ -24,10 +24,18 @@ const PHONE_MSG: &str = "public shares are managed from the web app";
 const ORIGIN_MSG: &str = "public shares are managed from the hub's own web app";
 
 fn operator(state: &AppState, headers: &HeaderMap) -> std::result::Result<(), Problem> {
+    // Requests inside `as_phone` already passed Tendril mutual auth, active
+    // device verification, and `phones::guard::ALLOWED`, and carry `Host: hub`.
+    if crate::principal::on_phone() {
+        return Ok(());
+    }
     operator_for(state, headers, HOST_MSG, PHONE_MSG)
 }
 
 fn operator_write(state: &AppState, headers: &HeaderMap) -> std::result::Result<(), Problem> {
+    if crate::principal::on_phone() {
+        return Ok(());
+    }
     operator_write_for(state, headers, HOST_MSG, PHONE_MSG, ORIGIN_MSG)
 }
 
