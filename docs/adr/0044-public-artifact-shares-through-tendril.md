@@ -178,9 +178,11 @@ Tendril share never breaks direct access on the operator's local hub.
   revoked at startup; create new links after restore.
 - Public Tendril shares are Unix-only until Windows `p2p-iroh` builds are
   verified, matching ADR 0041.
-- Management is human-only through admin REST routes refused to paired phones,
-  with same-origin and owned-host guards; there is no MCP tool for creating,
-  listing, or revoking public shares.
+- Management is human-only through operator REST routes available in the web
+  app (with same-origin and owned-host guards) and on confirmed paired phones
+  over their authenticated Tendril session; Hub `/s/:token` links remain
+  web-only, and there is no MCP tool for creating, listing, or revoking public
+  shares.
 
 ## See also
 

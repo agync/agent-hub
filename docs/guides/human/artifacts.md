@@ -97,9 +97,10 @@ to the project feed, so the thread is visible wherever it is watched.
 
 ## Sharing
 
-Open the share sheet from an artifact viewer's overflow menu. Sharing is an
-admin action done from the web app; paired phones cannot manage share links,
-and there is no MCP tool for creating or revoking them.
+Open the share sheet from an artifact viewer's overflow menu (or **Share** on
+the Android app). Public Tendril links can be created and managed from both
+the web app and confirmed paired phones. Hub links (`/s/:token`) stay web-only,
+and there is no MCP tool for creating or revoking either kind of link.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../assets/screens/share-sheet-desktop-dark.png">
@@ -241,12 +242,24 @@ artifact is compared as its text with the tags removed, and a change only in its
 has nothing to compare. The **Changed** chip on the list shows the artifacts with a version newer
 than the one you read, and each row says "you read vN".
 
-**Share** and **Save to device** are in a row's overflow and in the reader. Share opens Android's
-share sheet with the file attached; Save opens the system save screen at Downloads with the name
-filled in. Markdown goes as its `.md` source and HTML as one `.html` file, named for the title with
-hyphens and `-vN`, and the file is the version the menu names: a row hands over its latest, the
-reader the one it shows. The app asks for no storage permission. After a save the reader keeps a note
-with the file name, **Open** and **Show in Files** until you close it.
+**Share** in the reader (and on the summary bar) opens the Share sheet. At the top, **Public link
+(Tendril)** matches the web app: it runs the pre-share hygiene check (requiring explicit
+acknowledgement before minting when findings appear), defaults to **Latest version**, **7 days**,
+and **Anyone** (with **Pin to vN**, expiry presets including **No expiry**, **Limited devices**
+from 1 to 16, and an optional label), shows the one-time URL with Copy, OS Share, and a QR code,
+and lists active links with **Kick** and **Revoke**. **Hub > Public shares** lists all links
+across projects (`N of 64`) with **Kick**, **Revoke**, and **Revoke all**. Revoking a link stops
+access without deleting bytes; Hub `/s/:token` links stay web-only. Below the public-link section,
+**Share file** opens Android's share sheet with the artifact file attached. Older hubs that do not
+expose public-share routes to phones show an upgrade note and keep **Share file** working.
+
+On an artifact row's overflow, **Public link** opens the same Share sheet while **Share** and
+**Save to device** export the latest version directly: Share opens Android's share sheet with the
+file attached; Save opens the system save screen at Downloads with the name filled in. Markdown goes
+as its `.md` source and HTML as one `.html` file, named for the title with hyphens and `-vN`, and
+the file is the version the menu names: a row hands over its latest, the reader the one it shows.
+The app asks for no storage permission. After a save the reader keeps a note with the file name,
+**Open** and **Show in Files** until you close it.
 
 A protected artifact warns every time, before Share and before Save: the file you hand over is the
 decrypted text, and anyone who gets it can read it. The phone decrypts it with the project password
