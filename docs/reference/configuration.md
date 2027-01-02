@@ -153,6 +153,11 @@ configure `HUB_SHARES_RELAY` pointing at a `/v1/relay` endpoint rather than a
 custom iroh relay. That relay must be open or `register-only`, because the
 static browser viewer carries no dial credentials.
 
+Tendril's public `n0` relays cap browser downloads at roughly 50 KiB/s (~1
+minute for a 2.5 MiB artifact). Operators sharing larger artifacts or needing
+higher throughput should configure `HUB_SHARES_RELAY` pointing at a self-hosted
+`/v1/relay`.
+
 `HUB_SHARES_RELAY_AUTH_FILE` must be a regular file with mode `0600` and size
 at most 64 KiB, and its contents are wiped from memory after loading. It holds
 either a shared HMAC secret or a non-self wildcard register ticket

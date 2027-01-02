@@ -6,6 +6,14 @@ software release notes and the repository changelog.
 
 ## 2027-01-02
 
+### Public shares relay throughput note
+
+* **Update**: Noted in [Configuration](/reference/configuration.md#public-tendril-shares)
+  that Tendril's public `n0` relays cap browser downloads at roughly 50 KiB/s (~1
+  minute for a 2.5 MiB artifact) and that operators sharing larger artifacts or
+  needing higher throughput should configure `HUB_SHARES_RELAY` pointing at a
+  self-hosted `/v1/relay`.
+
 ### Public Tendril shares on paired phones
 
 * **Update**: Allowed confirmed paired phones to call the seven
