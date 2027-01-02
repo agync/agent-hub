@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex, nofollow">
+<title>Shared artifact - Agent Hub</title>
+<meta name="description" content="End-to-end encrypted artifact viewer for Agent Hub share links.">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="theme-color" content="#F3F5F2" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#111513" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Agent Hub">
+<meta property="og:title" content="Shared artifact">
+<meta property="og:description" content="Open an end-to-end encrypted artifact shared from an Agent Hub node.">
+<meta property="og:url" content="@SITE_URL@/open">
+<meta property="og:image" content="@SITE_URL@/assets/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Agent Hub shared artifact viewer.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="stylesheet" href="/open/vendor/tokens.css">
+<link rel="stylesheet" href="/open/open.css">
+</head>
+<body>
+<header class="open-bar">
+  <a class="open-brand" href="/" aria-label="Agent Hub home">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.8 6.28 15.7 17.72 15.7 Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><g class="open-brand-dots"><circle cx="12" cy="5.8" r="2.5"/><circle cx="6.28" cy="15.7" r="2.5"/><circle cx="17.72" cy="15.7" r="2.5"/></g></svg>
+  </a>
+  <div class="open-titleblock">
+    <h1 id="open-title">Shared artifact</h1>
+    <div class="open-meta">
+      <span id="open-version" class="open-badge" hidden></span>
+      <span id="open-host" class="open-host" hidden></span>
+      <span id="open-check-note" class="open-check-note" aria-live="polite" hidden></span>
+    </div>
+  </div>
+  <div class="open-actions">
+    <button id="open-refresh" type="button" class="open-btn-ghost" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+      <span>Refresh</span>
+    </button>
+    <button id="open-theme" type="button" class="open-icon-btn" aria-label="Switch to dark theme">
+      <svg data-theme-icon="light" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" hidden><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      <svg data-theme-icon="dark" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"/></svg>
+    </button>
+  </div>
+</header>
+
+<main id="open-main" class="open-main">
+  <noscript>
+    <section class="open-card" aria-labelledby="noscript-title">
+      <h2 id="noscript-title">JavaScript required</h2>
+      <p>This viewer opens end-to-end encrypted share links inside your browser. Enable JavaScript to read a shared artifact.</p>
+    </section>
+  </noscript>
+
+  <section id="state-empty" class="open-card" aria-labelledby="empty-title" hidden>
+    <div class="open-tile" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+    </div>
+    <h2 id="empty-title">Missing or invalid share link</h2>
+    <p id="empty-message">This page expects a share link in the address fragment after <code>#tendril://share</code>. The link stays in your browser and is never sent to this host.</p>
+    <p class="open-card-actions"><a class="open-btn-ghost" href="/">Agent Hub home</a></p>
+  </section>
+
+  <section id="state-loading" class="open-card" aria-labelledby="loading-title" hidden>
+    <div class="open-tile open-tile-accent" aria-hidden="true">
+      <span class="open-spinner"></span>
+    </div>
+    <h2 id="loading-title">Connecting</h2>
+    <p id="loading-host" class="open-card-meta" hidden></p>
+    <p id="loading-status" class="open-card-body" aria-live="polite">Preparing encrypted connection...</p>
+    <div class="open-card-actions">
+      <button id="loading-cancel" type="button" class="open-btn-ghost">Cancel</button>
+    </div>
+  </section>
+
+  <section id="state-gate" class="open-card" aria-labelledby="gate-title" hidden>
+    <div class="open-tile" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+    </div>
+    <h2 id="gate-title">Unlock encrypted artifact</h2>
+    <p id="gate-copy" class="open-card-body">This artifact is encrypted end to end. Enter its password to decrypt it locally in your browser. Nothing is sent anywhere.</p>
+    <p id="gate-fingerprint" class="mono open-fingerprint" hidden></p>
+    <p id="gate-notice" class="open-notice" role="status" hidden></p>
+    <form id="gate-form" class="open-form" novalidate>
+      <label for="gate-password">Password</label>
+      <input id="gate-password" type="password" autocomplete="off" spellcheck="false" required>
+      <label class="open-check">
+        <input id="gate-show" type="checkbox">
+        <span>Show password</span>
+      </label>
+      <p id="gate-error" class="open-form-error" role="alert" hidden></p>
+      <div class="open-card-actions">
+        <button id="gate-submit" type="submit" class="open-btn-primary">Unlock</button>
+      </div>
+    </form>
+  </section>
+
+  <section id="state-error" class="open-card" aria-labelledby="error-title" hidden>
+    <div class="open-tile" aria-hidden="true">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v5"/><circle cx="12" cy="16.5" r=".6" fill="currentColor"/></svg>
+    </div>
+    <h2 id="error-title">Could not open share</h2>
+    <p id="error-message" class="open-card-body"></p>
+    <p id="error-code" class="open-code" hidden></p>
+    <div class="open-card-actions">
+      <button id="error-retry" type="button" class="open-btn-primary" hidden>Retry</button>
+      <a class="open-btn-ghost" href="/">Agent Hub home</a>
+    </div>
+  </section>
+
+  <section id="state-stage" class="open-stage" aria-label="Shared artifact content" hidden>
+    <p id="stage-notice" class="open-stage-notice" role="status" hidden></p>
+    <div id="open-frame-host" class="open-frame-host"></div>
+  </section>
+</main>
+
+<script src="/open/vendor/marked.js" defer></script>
+<script type="module" src="/open/open.mjs"></script>
+</body>
+</html>

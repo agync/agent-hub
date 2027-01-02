@@ -56,6 +56,55 @@ def provision_skill(root: pathlib.Path, dist: pathlib.Path) -> None:
     copy.write_text(copy.read_text(encoding="utf-8").replace(BASE_URL, "<hub>"), encoding="utf-8")
 
 
+def assemble_open(site: pathlib.Path, root: pathlib.Path, dist: pathlib.Path, url: str) -> None:
+    """Assemble the static public share viewer under dist/open/."""
+    open_src = site / "open"
+    open_dist = dist / "open"
+    vendor_dist = open_dist / "vendor"
+    vendor_dist.mkdir(parents=True)
+
+    index_text = (open_src / "index.html").read_text(encoding="utf-8")
+    if INLINE_SCRIPT.search(index_text) or re.search(r"<style|\sstyle=", index_text):
+        sys.exit("build.py: open/index.html has an inline script or style; the policy forbids it")
+    index_text = index_text.replace("@SITE_URL@", url)
+    left = PLACEHOLDER.findall(index_text)
+    if left:
+        sys.exit(
+            f"build.py: open/index.html has unfilled placeholders: {', '.join(sorted(set(left)))}"
+        )
+    (open_dist / "index.html").write_text(index_text, encoding="utf-8")
+
+    for name in ("open.mjs", "open.css", "frame.html"):
+        source = open_src / name
+        if not source.is_file():
+            sys.exit(f"build.py: {source} is missing")
+        shutil.copy2(source, open_dist / name)
+
+    shared = (
+        (root / "web" / "crypto.mjs", vendor_dist / "crypto.mjs"),
+        (root / "web" / "tokens.css", vendor_dist / "tokens.css"),
+        (root / "web" / "vendor" / "marked.js", vendor_dist / "marked.js"),
+        (root / "web" / "vendor" / "mermaid.runtime.js", vendor_dist / "mermaid.runtime.js"),
+    )
+    for source, target in shared:
+        if not source.is_file():
+            sys.exit(f"build.py: {source} is missing")
+        shutil.copy2(source, target)
+
+    tendril_src = site / "node_modules" / "@tendril-sdk" / "web"
+    if not (tendril_src / "src" / "index.js").is_file():
+        sys.exit(
+            f"build.py: @tendril-sdk/web is missing at {tendril_src}; run `npm ci` in site/"
+        )
+    tendril_dist = vendor_dist / "tendril"
+    tendril_dist.mkdir()
+    for subdir in ("src", "pkg", "pkg-p2p"):
+        source = tendril_src / subdir
+        if not source.is_dir():
+            sys.exit(f"build.py: {source} is missing; reinstall @tendril-sdk/web via `npm ci` in site/")
+        shutil.copytree(source, tendril_dist / subdir)
+
+
 def assemble(args: argparse.Namespace) -> None:
     site = pathlib.Path(args.site)
     dist = pathlib.Path(args.dist)
@@ -89,6 +138,7 @@ def assemble(args: argparse.Namespace) -> None:
         shutil.copy2(source, dist / name)
 
     provision_skill(root, dist)
+    assemble_open(site, root, dist, url)
 
     rendered = pathlib.Path(args.render) / "docs"
     if not (rendered / "index.html").is_file():

@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 
-.PHONY: help site docs serve shots brand clean
+.PHONY: help site docs open_deps serve shots brand clean
 
 # The public origin, used for the canonical and Open Graph links.
 SITE_URL ?= https://hub.agync.dev
@@ -45,10 +45,13 @@ endif
 help: ## Show this help
 	@grep -E '^[a-zA-Z_-]+:.*?## .*$$' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-6s\033[0m %s\n", $$1, $$2}'
 
-site: docs ## Build the landing page and the docs into dist/ (the deploy directory)
+site: docs open_deps ## Build the landing page and the docs into dist/ (the deploy directory)
 	python3 -I scripts/build.py assemble --site-url "$(SITE_URL)" \
 		--fonts ../web/vendor/fonts \
 		--render $(BUILD)/render . $(DIST)
+
+open_deps: ## Install the public share viewer's Tendril web package
+	@python3 -I -c 'import json, pathlib, sys; want = json.loads(pathlib.Path("package.json").read_text())["dependencies"]["@tendril-sdk/web"]; inst = pathlib.Path("node_modules/@tendril-sdk/web/package.json"); src = pathlib.Path("node_modules/@tendril-sdk/web/src/index.js"); ok = src.is_file() and inst.is_file() and json.loads(inst.read_text()).get("version") == want; sys.exit(0 if ok else 1)' || npm ci --no-audit --no-fund
 
 docs: ## Render ../docs with the docs theme into build/render
 	$(if $(NEED_TOOLCHAIN),@test -x $(OKF_WIKI) || ./toolchain.sh)
