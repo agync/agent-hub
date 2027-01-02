@@ -21,6 +21,7 @@ pub mod notify_targets;
 pub mod page_comments;
 pub mod projects;
 pub mod prune;
+pub mod public_shares;
 pub mod questions;
 pub mod schema;
 pub mod search;

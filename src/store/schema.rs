@@ -204,6 +204,11 @@ pub const MIGRATIONS: &[Migration] = &[
         ddl: V34,
         data: None,
     },
+    Migration {
+        version: 35,
+        ddl: V35,
+        data: None,
+    },
 ];
 
 /// The highest migration version this binary knows how to produce.
@@ -1123,4 +1128,31 @@ ALTER TABLE devices ADD COLUMN wire INTEGER NOT NULL DEFAULT 1;
 const V34: &str = r#"
 DROP INDEX IF EXISTS search_fts;
 CREATE INDEX search_fts ON search_docs USING fts (title, body);
+"#;
+
+/// Version 35: public Tendril artifact shares and persisted version digests.
+///
+/// Public shares keep capability policy, expiry, and revocation metadata only;
+/// share secrets and transport seeds never enter `hub.db`. The nullable
+/// `sha256` column caches lowercase hex digests for artifact versions so share
+/// fetches verify bytes without re-hashing unchanged files.
+const V35: &str = r#"
+CREATE TABLE IF NOT EXISTS artifact_public_shares(
+  share_id TEXT PRIMARY KEY,
+  artifact_id TEXT NOT NULL REFERENCES artifacts(id) ON DELETE CASCADE,
+  pinned_version INTEGER,
+  require_protected INTEGER NOT NULL DEFAULT 0,
+  audience TEXT NOT NULL,
+  max_devices INTEGER,
+  label TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  expires_at TEXT,
+  revoked_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_artifact_public_shares_artifact
+  ON artifact_public_shares(artifact_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_artifact_public_shares_active
+  ON artifact_public_shares(revoked_at, expires_at);
+
+ALTER TABLE artifact_versions ADD COLUMN sha256 TEXT;
 "#;

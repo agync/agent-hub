@@ -235,6 +235,17 @@ pub async fn create_with_confidential(
 /// settable like any other project; only deleting it is refused, because that
 /// is the agent's lifecycle rather than a setting.
 pub async fn update(db: &Database, id: &str, changes: ProjectChanges<'_>) -> Result<Project> {
+    let (project, _) = update_returning_revoked_shares(db, id, changes).await?;
+    Ok(project)
+}
+
+/// Update a project and return any active plain public share ids revoked
+/// inside the same transaction when the project becomes confidential.
+pub async fn update_returning_revoked_shares(
+    db: &Database,
+    id: &str,
+    changes: ProjectChanges<'_>,
+) -> Result<(Project, Vec<String>)> {
     if let Some(display_name) = changes.display_name {
         validate_display_name(display_name)?;
     }
@@ -273,11 +284,18 @@ pub async fn update(db: &Database, id: &str, changes: ProjectChanges<'_>) -> Res
         );
         tx.execute(&sql, params).await.map_err(engine)?;
     }
+    let revoked_shares = if changes.confidential == Some(true) {
+        let now = crate::store::now_rfc3339();
+        crate::store::public_shares::revoke_plain_in_project_in_tx(&tx, id, &now).await?
+    } else {
+        Vec::new()
+    };
     tx.commit().await.map_err(engine)?;
 
-    get(db, id)
+    let project = get(db, id)
         .await?
-        .ok_or_else(|| Error::NotFound(format!("project {id} not found")))
+        .ok_or_else(|| Error::NotFound(format!("project {id} not found")))?;
+    Ok((project, revoked_shares))
 }
 
 /// Insert a project inside a caller's transaction.
@@ -466,6 +484,17 @@ pub(crate) fn is_quarantine(name: &str) -> bool {
 /// quarantined locations, deletes metadata rows in an immediate transaction,
 /// and then removes the quarantined files.
 pub async fn delete(db: &Database, data_dir: &Path, id: &str) -> Result<()> {
+    let _ = delete_returning_revoked_shares(db, data_dir, id).await?;
+    Ok(())
+}
+
+/// Delete a project and return the active public share ids revoked inside the
+/// same transaction.
+pub async fn delete_returning_revoked_shares(
+    db: &Database,
+    data_dir: &Path,
+    id: &str,
+) -> Result<Vec<String>> {
     let tx = super::begin_write(db).await?;
     let mut rows = tx
         .query(
@@ -505,10 +534,14 @@ pub async fn delete(db: &Database, data_dir: &Path, id: &str) -> Result<()> {
     .map_err(engine)?;
     tx.commit().await.map_err(engine)?;
 
-    finish_delete(db, data_dir, id).await
+    finish_delete_returning_revoked_shares(db, data_dir, id).await
 }
 
-pub(crate) async fn finish_delete(db: &Database, data_dir: &Path, id: &str) -> Result<()> {
+pub(crate) async fn finish_delete_returning_revoked_shares(
+    db: &Database,
+    data_dir: &Path,
+    id: &str,
+) -> Result<Vec<String>> {
     // The project's files are moved aside before its rows go, so a backup
     // snapshot taken in between would name files that are no longer there.
     // Held to the end, across the moves, the commit and the removals.
@@ -589,6 +622,8 @@ pub(crate) async fn finish_delete(db: &Database, data_dir: &Path, id: &str) -> R
     )
     .await
     .map_err(engine)?;
+    let now = crate::store::now_rfc3339();
+    let revoked_shares = crate::store::public_shares::revoke_project_in_tx(&tx, id, &now).await?;
     tx.execute(
         "DELETE FROM artifacts WHERE project_id = ?1",
         vec![Value::Text(id.to_string())],
@@ -672,12 +707,23 @@ pub(crate) async fn finish_delete(db: &Database, data_dir: &Path, id: &str) -> R
     {
         tracing::warn!(project = id, error = %err, "knowledge base directory removal failed");
     }
-    Ok(())
+    Ok(revoked_shares)
 }
 
 /// Recover any projects left in 'deleting' status and clean up orphaned generation-scoped directories.
 pub async fn recover(db: &Database, data_dir: &Path) -> Result<usize> {
+    let (recovered, _) = recover_returning_revoked_shares(db, data_dir).await?;
+    Ok(recovered)
+}
+
+/// Recover any projects left in 'deleting' status and return the count of
+/// recovered projects together with all revoked active public share ids.
+pub async fn recover_returning_revoked_shares(
+    db: &Database,
+    data_dir: &Path,
+) -> Result<(usize, Vec<String>)> {
     let mut recovered = 0;
+    let mut revoked_shares = Vec::new();
     clean_deleted_dirs(&data_dir.join("artifacts"))?;
     clean_deleted_dirs(&data_dir.join("sessions"))?;
     clean_deleted_dirs(&crate::brain::knowledge_dir(data_dir))?;
@@ -698,14 +744,18 @@ pub async fn recover(db: &Database, data_dir: &Path) -> Result<usize> {
     drop(conn);
 
     for id in deleting_ids {
-        if let Err(err) = finish_delete(db, data_dir, &id).await {
-            tracing::warn!(project = id, error = %err, "could not complete recovery of deleting project");
-        } else {
-            recovered += 1;
+        match finish_delete_returning_revoked_shares(db, data_dir, &id).await {
+            Ok(shares) => {
+                revoked_shares.extend(shares);
+                recovered += 1;
+            }
+            Err(err) => {
+                tracing::warn!(project = id, error = %err, "could not complete recovery of deleting project");
+            }
         }
     }
 
-    Ok(recovered)
+    Ok((recovered, revoked_shares))
 }
 
 fn clean_deleted_dirs(parent: &Path) -> Result<()> {
@@ -785,9 +835,19 @@ fn project_from_row(row: &turso::Row) -> Result<Project> {
 
 /// Set a project's confidential posture.
 pub async fn set_confidential(db: &Database, id: &str, confidential: bool) -> Result<()> {
-    let _turn = super::write_turn().await?;
-    let conn = super::connect(db)?;
-    conn.execute(
+    let _ = set_confidential_returning_revoked_shares(db, id, confidential).await?;
+    Ok(())
+}
+
+/// Set a project's confidential posture and return any active plain public
+/// share ids revoked inside the same transaction when enabling confidentiality.
+pub async fn set_confidential_returning_revoked_shares(
+    db: &Database,
+    id: &str,
+    confidential: bool,
+) -> Result<Vec<String>> {
+    let tx = super::begin_write(db).await?;
+    tx.execute(
         "UPDATE projects SET confidential = ?1 WHERE id = ?2",
         vec![
             Value::Integer(if confidential { 1 } else { 0 }),
@@ -796,7 +856,14 @@ pub async fn set_confidential(db: &Database, id: &str, confidential: bool) -> Re
     )
     .await
     .map_err(engine)?;
-    Ok(())
+    let revoked_shares = if confidential {
+        let now = crate::store::now_rfc3339();
+        crate::store::public_shares::revoke_plain_in_project_in_tx(&tx, id, &now).await?
+    } else {
+        Vec::new()
+    };
+    tx.commit().await.map_err(engine)?;
+    Ok(revoked_shares)
 }
 
 fn validate_display_name(display_name: &str) -> Result<()> {

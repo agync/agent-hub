@@ -59,6 +59,8 @@ pub struct Artifact {
     pub live_session: Option<String>,
     pub comments_count: i64,
     pub comments_open: i64,
+    /// Active, unexpired public Tendril shares for this artifact.
+    pub public_shares_count: i64,
     /// Who wrote it.
     pub author: crate::author::AuthorView,
     /// `hub` for the hub's own act, null for a call.
@@ -235,6 +237,7 @@ pub async fn publish_for_principal_capped(
     let protected = envelope_json.is_some();
 
     let mut created_rel: Option<String> = None;
+    let sha256 = crate::store::public_shares::sha256_hex(artifact.content);
     let writer = match principal {
         Some(p) => p.writer(artifact.session_id),
         None => artifact.writer.clone(),
@@ -315,6 +318,7 @@ pub async fn publish_for_principal_capped(
             live_session: None,
             comments_count: 0,
             comments_open: 0,
+            public_shares_count: 0,
         };
 
         tx.execute(
@@ -356,6 +360,7 @@ pub async fn publish_for_principal_capped(
             artifact.content.len() as i64,
             &rel,
             &created_at,
+            Some(&sha256),
         )
         .await?;
         index_doc(
@@ -556,6 +561,7 @@ pub async fn update_for_principal_capped(
         &current.kind,
         content,
     )?;
+    let sha256 = crate::store::public_shares::sha256_hex(content);
     let updated_at = crate::store::now_rfc3339();
     let mut promoted = None;
 
@@ -682,6 +688,7 @@ pub async fn update_for_principal_capped(
                 content.len() as i64,
                 &rel,
                 &updated_at,
+                Some(&sha256),
             )
             .await?;
         } else if version_row_exists(&tx, artifact_id, version).await? {
@@ -700,6 +707,7 @@ pub async fn update_for_principal_capped(
                 content.len() as i64,
                 &rel,
                 &updated_at,
+                Some(&sha256),
             )
             .await?;
         } else {
@@ -717,6 +725,7 @@ pub async fn update_for_principal_capped(
                 content.len() as i64,
                 &rel,
                 &updated_at,
+                Some(&sha256),
             )
             .await?;
         }
@@ -789,6 +798,7 @@ pub async fn update_for_principal_capped(
             live_session: None,
             comments_count: existing.comments_count,
             comments_open: existing.comments_open,
+            public_shares_count: existing.public_shares_count,
         }))
     }
     .await;
@@ -889,6 +899,7 @@ pub async fn draft_for_principal_capped(
         &current.kind,
         content,
     )?;
+    let sha256 = crate::store::public_shares::sha256_hex(content);
     let updated_at = crate::store::now_rfc3339();
     let mut promoted = None;
 
@@ -991,6 +1002,7 @@ pub async fn draft_for_principal_capped(
                     content.len() as i64,
                     &rel,
                     &updated_at,
+                    Some(&sha256),
                 )
                 .await?;
             } else {
@@ -1008,6 +1020,7 @@ pub async fn draft_for_principal_capped(
                     content.len() as i64,
                     &rel,
                     &updated_at,
+                    Some(&sha256),
                 )
                 .await?;
             }
@@ -1040,6 +1053,7 @@ pub async fn draft_for_principal_capped(
                 content.len() as i64,
                 &rel,
                 &updated_at,
+                Some(&sha256),
             )
             .await?;
         }
@@ -1068,6 +1082,7 @@ pub async fn draft_for_principal_capped(
             live_session: opts.session_id.map(str::to_string),
             comments_count: existing.comments_count,
             comments_open: existing.comments_open,
+            public_shares_count: existing.public_shares_count,
         })
     }
     .await;
@@ -1113,9 +1128,9 @@ pub async fn clear_idle_live(db: &Database, since: &str) -> Result<()> {
 
 /// Delete an artifact and its history.
 ///
-/// The version rows, comment rows, search row, and idempotency rows go in the
-/// same transaction as a `deleted` feed event, so a replay after the delete
-/// records fresh instead of resolving to a missing row. The blob tree is
+/// The version rows, comment rows, search row, share rows, and idempotency rows
+/// go in the same transaction as a `deleted` feed event, so a replay after the
+/// delete records fresh instead of resolving to a missing row. The blob tree is
 /// removed best effort after the commit; a missing tree is not an error.
 pub async fn delete(
     db: &Database,
@@ -1123,11 +1138,26 @@ pub async fn delete(
     actor: &crate::author::Writer,
     artifact_id: &str,
 ) -> Result<Artifact> {
+    let (artifact, _) = delete_returning_revoked_shares(db, data_dir, actor, artifact_id).await?;
+    Ok(artifact)
+}
+
+/// Delete an artifact and return the active public share ids revoked inside
+/// the same transaction so callers can withdraw them from Tendril post-commit.
+pub async fn delete_returning_revoked_shares(
+    db: &Database,
+    data_dir: &Path,
+    actor: &crate::author::Writer,
+    artifact_id: &str,
+) -> Result<(Artifact, Vec<String>)> {
     let writer = actor;
     let tx = super::begin_write(db).await?;
     let existing = row_on(&tx, artifact_id)
         .await?
         .ok_or_else(|| Error::NotFound(format!("artifact {artifact_id} not found")))?;
+    let now = crate::store::now_rfc3339();
+    let revoked_shares =
+        crate::store::public_shares::revoke_artifact_in_tx(&tx, artifact_id, &now).await?;
 
     tx.execute(
         "DELETE FROM artifact_versions WHERE artifact_id = ?1",
@@ -1196,7 +1226,7 @@ pub async fn delete(
         tracing::warn!(artifact = artifact_id, error = %err, "artifact tree removal failed");
     }
     drop(removing);
-    Ok(existing)
+    Ok((existing, revoked_shares))
 }
 
 /// Read only the project an artifact belongs to, for authorization before
@@ -1307,11 +1337,17 @@ pub async fn get_at_version(
     )
     .view(None);
     let origin = text_at(&row, 20)?;
+    drop(rows);
+    drop(conn);
     let bytes = blob::read_named(
         data_dir,
         &path,
         &format!("artifact {artifact_id} version {version} content"),
     )?;
+    let counts =
+        crate::store::public_shares::count_active_by_artifact(db, &[artifact_id.to_string()])
+            .await?;
+    let public_shares_count = counts.get(artifact_id).copied().unwrap_or(0);
     Ok((
         Artifact {
             id: artifact_id.to_string(),
@@ -1336,6 +1372,7 @@ pub async fn get_at_version(
             live_session,
             comments_count,
             comments_open,
+            public_shares_count,
         },
         bytes,
     ))
@@ -1389,6 +1426,20 @@ pub async fn squash_versions(
     artifact_id: &str,
     version: i64,
 ) -> Result<usize> {
+    let (removed, _) =
+        squash_versions_returning_revoked_shares(db, data_dir, artifact_id, version).await?;
+    Ok(removed)
+}
+
+/// Squash versions older than `version` and return both the count of removed
+/// version blobs and the active pinned public share ids revoked in the same
+/// transaction.
+pub async fn squash_versions_returning_revoked_shares(
+    db: &Database,
+    data_dir: &Path,
+    artifact_id: &str,
+    version: i64,
+) -> Result<(usize, Vec<String>)> {
     if version < 1 {
         return Err(Error::InvalidArgument(format!(
             "artifact version must be 1 or more, got {version}"
@@ -1462,6 +1513,10 @@ pub async fn squash_versions(
     )
     .await
     .map_err(engine)?;
+    let now = crate::store::now_rfc3339();
+    let revoked_shares =
+        crate::store::public_shares::revoke_pinned_below_in_tx(&tx, artifact_id, version, &now)
+            .await?;
 
     tx.commit().await.map_err(engine)?;
 
@@ -1473,7 +1528,7 @@ pub async fn squash_versions(
     }
     drop(removing);
 
-    Ok(removed)
+    Ok((removed, revoked_shares))
 }
 
 /// List a project's artifacts, optionally filtered by session, most recently updated first.
@@ -1527,6 +1582,9 @@ pub async fn list_with_session(
     while let Some(row) = rows.next().await.map_err(engine)? {
         artifacts.push(artifact_from_row(&row)?);
     }
+    drop(rows);
+    drop(conn);
+    attach_public_shares_counts(db, &mut artifacts).await?;
     Ok(artifacts)
 }
 
@@ -1561,6 +1619,9 @@ pub async fn list_for_session(db: &Database, session_id: &str) -> Result<Vec<Art
     while let Some(row) = rows.next().await.map_err(engine)? {
         artifacts.push(artifact_from_row(&row)?);
     }
+    drop(rows);
+    drop(conn);
+    attach_public_shares_counts(db, &mut artifacts).await?;
     Ok(artifacts)
 }
 
@@ -1591,8 +1652,16 @@ async fn row_on(conn: &turso::Connection, artifact_id: &str) -> Result<Option<Ar
         )
         .await
         .map_err(engine)?;
-    match rows.next().await.map_err(engine)? {
-        Some(row) => Ok(Some(artifact_from_row(&row)?)),
+    let next = rows.next().await.map_err(engine)?;
+    drop(rows);
+    match next {
+        Some(row) => {
+            let mut artifact = artifact_from_row(&row)?;
+            artifact.public_shares_count =
+                crate::store::public_shares::count_active_for_artifact_on(conn, &artifact.id)
+                    .await?;
+            Ok(Some(artifact))
+        }
         None => Ok(None),
     }
 }
@@ -1619,6 +1688,18 @@ async fn version_row_exists(
     Ok(rows.next().await.map_err(engine)?.is_some())
 }
 
+async fn attach_public_shares_counts(db: &Database, artifacts: &mut [Artifact]) -> Result<()> {
+    if artifacts.is_empty() {
+        return Ok(());
+    }
+    let ids: Vec<String> = artifacts.iter().map(|a| a.id.clone()).collect();
+    let counts = crate::store::public_shares::count_active_by_artifact(db, &ids).await?;
+    for artifact in artifacts {
+        artifact.public_shares_count = counts.get(&artifact.id).copied().unwrap_or(0);
+    }
+    Ok(())
+}
+
 /// Rewrite the row of a version in place: a live write, or the seal that turns
 /// it into an immutable one. Kept beside `insert_version` so the two column
 /// lists cannot drift.
@@ -1636,11 +1717,12 @@ async fn update_version(
     size_bytes: i64,
     path: &str,
     created_at: &str,
+    sha256: Option<&str>,
 ) -> Result<()> {
     tx.execute(
         "UPDATE artifact_versions SET title = ?1, description = ?2, kind = ?3, label = ?4,
-             encrypted = ?5, envelope = ?6, size_bytes = ?7, path = ?8, created_at = ?9
-         WHERE artifact_id = ?10 AND version = ?11",
+             encrypted = ?5, envelope = ?6, size_bytes = ?7, path = ?8, created_at = ?9, sha256 = ?10
+         WHERE artifact_id = ?11 AND version = ?12",
         vec![
             Value::Text(title.to_string()),
             Value::Text(description.to_string()),
@@ -1651,6 +1733,7 @@ async fn update_version(
             Value::Integer(size_bytes),
             Value::Text(path.to_string()),
             Value::Text(created_at.to_string()),
+            optional_text(sha256),
             Value::Text(artifact_id.to_string()),
             Value::Integer(version),
         ],
@@ -1675,11 +1758,12 @@ async fn insert_version(
     size_bytes: i64,
     path: &str,
     created_at: &str,
+    sha256: Option<&str>,
 ) -> Result<()> {
     tx.execute(
         "INSERT INTO artifact_versions(artifact_id, version, title, description, kind, label, encrypted, envelope, size_bytes, path, created_at,
-            author_kind, member_id, agent, session_id, actor, origin)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+            author_kind, member_id, agent, session_id, actor, origin, sha256)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)",
         vec![
             Value::Text(artifact_id.to_string()),
             Value::Integer(version),
@@ -1698,6 +1782,7 @@ async fn insert_version(
             optional_text(writer.author.session()),
             Value::Text(writer.actor().to_string()),
             optional_text(writer.origin.as_column()),
+            optional_text(sha256),
         ],
     )
     .await
@@ -1879,6 +1964,7 @@ fn artifact_from_row(row: &Row) -> Result<Artifact> {
         actor: text_at(row, 13)?,
         comments_count: int_at(row, 14)?,
         comments_open: int_at(row, 15)?,
+        public_shares_count: 0,
         live_version: opt_int_at(row, 16)?,
         live_rev: int_at(row, 17)?,
         live_session: text_at(row, 18)?,
