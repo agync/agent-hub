@@ -8,13 +8,13 @@
 //! someone adds it here. A handler the phone reaches resolves the caller as
 //! the operator on that phone ([`crate::principal::as_phone`]).
 //!
-//! [`REFUSED`] names the routes refused on purpose, so the test that walks
-//! every route can tell a decision from an oversight. Among them are the
-//! operator's controls (members, tokens, grants, phones, notify targets,
-//! renaming, declassifying or deleting a project, backups), share links and
-//! viewer passes. Approving a joining machine, with the grants it asked for,
-//! stays allowed by the owner's choice: the member token it issues outlives
-//! unpairing the phone that approved it.
+//! The operator's controls (members, tokens, grants, phones, notify targets,
+//! renaming, declassifying or deleting a project, backups), Hub share links
+//! (`/s/{token}`) and viewer passes stay refused. Public Tendril artifact
+//! shares (`/api/v1/.../public-shares*`) are allowed on confirmed phones so
+//! mobile matches the web app. Approving a joining machine, with the grants it
+//! asked for, stays allowed by the owner's choice: the member token it issues
+//! outlives unpairing the phone that approved it.
 
 use axum::Router;
 use axum::extract::{MatchedPath, Request, State};
@@ -85,6 +85,18 @@ pub const ALLOWED: &[(&str, &str)] = &[
     ("GET", "/api/v1/artifacts/{id}/raw"),
     ("GET", "/api/v1/artifacts/{id}/comments"),
     ("POST", "/api/v1/artifacts/{id}/comments"),
+    // Public Tendril artifact shares are allowed on confirmed phones;
+    // Hub `/s/{token}` links and viewer passes stay refused below.
+    ("GET", "/api/v1/artifacts/{id}/public-shares/preflight"),
+    ("GET", "/api/v1/artifacts/{id}/public-shares"),
+    ("POST", "/api/v1/artifacts/{id}/public-shares"),
+    ("DELETE", "/api/v1/artifacts/{id}/public-shares/{share_id}"),
+    (
+        "DELETE",
+        "/api/v1/artifacts/{id}/public-shares/{share_id}/devices/{device_id}",
+    ),
+    ("GET", "/api/v1/public-shares"),
+    ("DELETE", "/api/v1/public-shares"),
     ("GET", "/artifacts/{id}"),
     ("GET", "/artifacts/{id}/frame"),
     ("GET", "/api/v1/members"),
@@ -120,21 +132,11 @@ pub const REFUSED: &[(&str, &str)] = &[
     ("PATCH", "/api/v1/projects/{id}"),
     ("DELETE", "/api/v1/projects/{id}"),
     ("POST", "/api/v1/backups"),
-    // Share links and viewer passes: links that keep working after the
-    // phone is unpaired, and that the app has no use for.
+    // Hub share links and viewer passes: links served directly by the hub's
+    // HTTP listener remain web-only.
     ("GET", "/api/v1/artifacts/{id}/share"),
     ("POST", "/api/v1/artifacts/{id}/share"),
     ("DELETE", "/api/v1/artifacts/{id}/share"),
-    ("GET", "/api/v1/artifacts/{id}/public-shares/preflight"),
-    ("GET", "/api/v1/artifacts/{id}/public-shares"),
-    ("POST", "/api/v1/artifacts/{id}/public-shares"),
-    ("DELETE", "/api/v1/artifacts/{id}/public-shares/{share_id}"),
-    (
-        "DELETE",
-        "/api/v1/artifacts/{id}/public-shares/{share_id}/devices/{device_id}",
-    ),
-    ("GET", "/api/v1/public-shares"),
-    ("DELETE", "/api/v1/public-shares"),
     ("GET", "/api/v1/artifacts/{id}/viewer-pass"),
     ("GET", "/s/{token}"),
     ("GET", "/s/{token}/frame"),
