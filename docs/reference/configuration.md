@@ -92,6 +92,12 @@ took effect.
 | `phones_listen` | `HUB_PHONES_LISTEN` | the bind address, port `47319` (`0.0.0.0:47319` in the container) | The direct TCP address phones dial on the LAN or a tailnet; the host starts on the first Add a phone, or at start once a phone is paired |
 | `phones_relay` | `HUB_PHONES_RELAY` | `n0` | `n0` also offers Tendril's public relay route, which carries ciphertext only, for Wire v1 and Wire v2 phones; `off` keeps phones to the LAN and tailnet |
 | `phones_wake_file` | `HUB_PHONES_WAKE_FILE` | unset | A private (`0600`) JSON file of Tendril wake configuration keys, checked at start and kept for a later wake provider; nothing sends a wake yet. A wake URL naming a link-local or metadata address, or a cleartext `http` URL that is not loopback, stops the phone host from starting |
+| `shares` | `HUB_SHARES` | `on` | Whether public artifact sharing through Tendril is enabled; `off` disables public Tendril shares and starts no share host. Unix only until Windows `p2p-iroh` builds are verified |
+| `shares_p2p` | `HUB_SHARES_P2P` | `on` | `on` offers Tendril's public `n0` relay routes (ciphertext only, Pkarr and port mapping off); `off` disables them and requires `shares_relay` to mint public shares |
+| `shares_relay` | `HUB_SHARES_RELAY` | unset | Optional self-hosted Tendril relay URL (`wss://.../v1/relay`, open or `register-only`; loopback `ws://` allowed for development). Rejects `/v2/relay`, credentials, and `#` fragments |
+| `shares_relay_auth_file` | `HUB_SHARES_RELAY_AUTH_FILE` | unset | Optional `0600` regular file (at most 64 KiB) holding an HMAC secret or a non-self wildcard (`target_pub == "*"`, non-dial role) register ticket for `shares_relay` |
+| `shares_viewer_url` | `HUB_SHARES_VIEWER_URL` | `https://hub.agync.dev/open` | Static HTTPS viewer base URL placed before `#tendril://share?...`; `https://` (or loopback `http://` for development), no query or `#`, at most 512 UTF-8 bytes |
+| `shares_display_name` | `HUB_SHARES_DISPLAY_NAME` | `agent-hub` | Neutral host label placed in issued `tendril://share` links instead of the machine hostname; 1 to 64 UTF-8 bytes, no control characters, format and bidi marks stripped |
 | `notify_url` | `HUB_NOTIFY_URL` | unset | An `http` or `https` URL the hub POSTs a fixed, contentless sentence to when something starts waiting on the human; unset sends none. Other targets are added in the app. It may not carry credentials, and any path or query is hidden when the configuration is printed |
 | `notify_token` | `HUB_NOTIFY_TOKEN` | unset | Sent to the notify target as `Authorization: Bearer`; masked wherever the configuration is printed |
 | `notify_interval_secs` | `HUB_NOTIFY_INTERVAL_SECS` | `60` | Least time between two sends to one notify target, for every target; items inside it become one trailing send; 1 to 86400 seconds |
@@ -135,6 +141,23 @@ failure behaviour.
 the serving hub writes an online backup. The hub refuses a value inside the data
 directory, and checks again with symlinks resolved before each backup.
 [Back up and restore](/operate/backup-and-restore.md) has the procedure.
+
+### Public Tendril shares
+
+Public artifact sharing runs on an isolated Tendril 0.9.0 host under
+`tendril-shares/` in the data directory (see
+[ADR 0044](/adr/0044-public-artifact-shares-through-tendril.md)). Because
+browser P2P hint dials are restricted to the default `n0` public relays, an
+operator who wants to route shares through a custom self-hosted relay must
+configure `HUB_SHARES_RELAY` pointing at a `/v1/relay` endpoint rather than a
+custom iroh relay. That relay must be open or `register-only`, because the
+static browser viewer carries no dial credentials.
+
+`HUB_SHARES_RELAY_AUTH_FILE` must be a regular file with mode `0600` and size
+at most 64 KiB, and its contents are wiped from memory after loading. It holds
+either a shared HMAC secret or a non-self wildcard register ticket
+(`target_pub == "*"`, role other than dial). If `HUB_SHARES_P2P=off` and
+`HUB_SHARES_RELAY` is unset, minting a public share is refused.
 
 ## `[client]`
 

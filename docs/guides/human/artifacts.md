@@ -97,14 +97,79 @@ to the project feed, so the thread is visible wherever it is watched.
 
 ## Sharing
 
-A plain artifact is shared from the viewer's overflow menu. Sharing issues one
-unguessable link, pinned to the version that was active when you made it; while
-it is live, the unauthenticated artifact address returns 404, so the link alone
-governs access. Creating a fresh link rotates the token and invalidates the old
-one. **Revoke link** withdraws the link and restores the owner's own address;
-the revoked token stays dead. Sharing and revoking are admin actions, done from
-the app; an agent's workflow is publish, version, and protect, and there is no
-agent tool for a link.
+Open the share sheet from an artifact viewer's overflow menu. Sharing is an
+admin action done from the web app; paired phones cannot manage share links,
+and there is no MCP tool for creating or revoking them.
+
+The sheet offers two kinds of link:
+
+- **Public link (Tendril)** is the primary option for private, LAN, or tailnet
+  hubs. It exposes no HTTP port and needs no public reverse proxy: recipients
+  open a static HTTPS viewer (`https://hub.agync.dev/open` by default), where
+  the link secret stays in the URL fragment and never reaches the static host.
+  The browser connects to your hub over end-to-end encrypted Tendril relays,
+  fetches the artifact, verifies its SHA-256 digest, and renders it inside an
+  isolated sandboxed frame with no network access.
+- **Hub link (`/s/:token`)** serves directly from your hub over HTTP for
+  deployments that already expose `HUB_PUBLIC_URL`, or for direct LAN and
+  tailnet links with Open Graph preview cards. It issues one unguessable link
+  pinned to the active version; while it is live, the unauthenticated
+  `/artifacts/:id` address returns 404 so the link alone governs access.
+  Creating a fresh hub link rotates the token and invalidates the old one.
+  **Revoke link** withdraws it and restores `/artifacts/:id`; the revoked token
+  stays dead. Public Tendril links never hide `/artifacts/:id` on your local
+  hub.
+
+### Public link options
+
+- **Version:** **Latest version** is the default and updates automatically
+  whenever a new version is sealed (live drafts are never served). Choose
+  **Pin to vN** to keep a link on one sealed snapshot.
+- **Who can open:** **Anyone with the link** (`any`, default) uses an anonymous
+  ephemeral browser key with no browser storage. **Limited devices** (`claim`)
+  caps the link at 1 to 16 devices (default 3) so you can **Kick** one device
+  without revoking the link for the others.
+- **Expiry:** 7 days by default, with presets for 1 hour, 24 hours, 30 days,
+  and no expiry.
+- **One-time URL display:** The full link is shown only when created. The hub
+  never stores the share key or transport seed in `hub.db` or backups; if you
+  lose a link, revoke it and create a new one.
+- **Pre-share hygiene check:** Before creating a plain public link, the hub
+  scans the title, description, and content for home directory paths, private
+  network addresses, credential shapes, and internal project or host names.
+  Review and acknowledge any findings before minting. Protected artifacts skip
+  this scan because the hub holds only ciphertext.
+- **Confidential projects:** Plain public Tendril links are forbidden on
+  confidential projects. Only protected (browser-encrypted) artifacts may be
+  shared publicly from them. Turning a project confidential revokes its active
+  plain public links, and a link created for a protected version or inside a
+  confidential project refuses to serve any later plaintext version.
+- **Comments:** Never included in public Tendril links.
+- **Protected password handling:** On the static viewer, the decryption
+  password stays in memory for that tab only and is never saved to browser
+  storage. If a refreshed `latest` version uses a different password, the
+  viewer clears the old one and prompts again.
+
+While any public Tendril link is active on an artifact, the artifact stage and
+the artifacts list show a quiet **Public** indicator. Open **Settings > Public
+shares** to inspect all live links across projects (`N of 64` active share
+limit), **Kick** a claimed device, **Revoke** one link, or **Revoke all**.
+
+### Self-hosting the viewer and backups
+
+The static viewer consists of `/open` and `/open/frame.html` with strict CSP
+headers and no server-side code. To self-host it, serve those static assets
+over HTTPS and set `HUB_SHARES_VIEWER_URL` (see
+[Configuration](/reference/configuration.md)).
+
+The `tendril-shares/` directory is excluded from backups (matching `tendril/`
+for phones), so backups never carry live public share keys. Restoring on a new
+node or without `tendril-shares/` marks previously active public link rows as
+revoked on startup; create new links after restoring.
+
+A link works only while the hub is running. See
+[ADR 0044](/adr/0044-public-artifact-shares-through-tendril.md) for the
+transport and sandbox design.
 
 ## Protected artifacts
 

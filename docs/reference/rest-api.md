@@ -97,6 +97,13 @@ GET    /api/v1/artifacts/:id/viewer-pass
 POST   /api/v1/artifacts/:id/share
 DELETE /api/v1/artifacts/:id/share
 GET    /api/v1/artifacts/:id/share
+GET    /api/v1/artifacts/:id/public-shares/preflight?version=N
+GET    /api/v1/artifacts/:id/public-shares
+POST   /api/v1/artifacts/:id/public-shares
+DELETE /api/v1/artifacts/:id/public-shares/:share_id
+DELETE /api/v1/artifacts/:id/public-shares/:share_id/devices/:device_id
+GET    /api/v1/public-shares
+DELETE /api/v1/public-shares
 DELETE /api/v1/artifacts/:id
 GET    /api/v1/artifacts/:id/comments
 POST   /api/v1/artifacts/:id/comments
@@ -122,7 +129,9 @@ GET    /s/:token/og.svg
 The artifact content route accepts `?version=N` to read one snapshot, or
 `?live=1` for the version an agent is writing when its number is not known. The
 listing and content routes carry thread counts across every version
-(`comments_count` and `comments_open`, defaulting to 0); the versions route
+(`comments_count` and `comments_open`, defaulting to 0) and
+`public_shares_count` (the number of active, unexpired public Tendril shares on
+the artifact); the versions route
 lists the immutable history oldest first; the live route is a liveness read the
 content route cannot express, returning `{state, version, live_rev, actor,
 session_id}` where `state` is `live`, `idle` or `sealed`; the raw route returns
@@ -150,6 +159,24 @@ and a frame navigation carries no bearer token, so the app mints the pass and
 carries it in the frame address; that is the whole reason the pass exists. Agents
 have no MCP tool to create or revoke a link, so their artifact workflow is
 publish, version and protect, and the human shares.
+
+### Public Tendril shares
+
+Public Tendril share routes require the admin token, an owned `Host` header,
+and (on mutations) a same-origin browser request (`Sec-Fetch-Site: same-origin`
+or matching `Origin`), matching the device routes. Every route is refused to
+paired phones with `403` and `operator_only`. Unlike `/s/:token` links, public
+Tendril shares never hide `/artifacts/:id` on the local hub.
+
+| Route | Request and response |
+|---|---|
+| `GET /api/v1/artifacts/:id/public-shares/preflight?version=N` | Runs policy and outbound hygiene checks for `?version=N` (or the latest sealed version when omitted). Returns `{eligible, blocked_reason, protected, confidential, resolved_version, skipped, skip_reason, findings, findings_truncated}`. Each finding has `{category, line, snippet}` with at most 20 redacted findings. Protected artifacts set `skipped: true` and `skip_reason: "encrypted"`; plain artifacts in confidential projects set `eligible: false`, `skipped: true`, and `skip_reason: "policy_blocked"`. |
+| `GET /api/v1/artifacts/:id/public-shares` | Lists public Tendril shares for one artifact: `{enabled, available, reason, viewer_url, active_total, max_active, shares}` where `max_active` is `64`. Each share carries `{share_id, artifact_id, pinned_version, require_protected, audience, max_devices, label, created_at, expires_at, revoked_at, active_sessions, claimed_devices}`, with `claimed_devices` entries `{device_id, name, claimed_at, kicked}`. |
+| `POST /api/v1/artifacts/:id/public-shares` | Creates a public Tendril share. Body: optional `{pin_version, ttl_secs, audience, max_devices, label}`. Defaults: `pin_version: null` (latest sealed version), `ttl_secs: 604800` (7 days; `null` for no expiry), `audience: "any"` (`"claim"` accepts `max_devices` from 1 to 16, defaulting to `3`). `label` is capped at 64 UTF-8 bytes without control characters. Returns `201 Created` with `{share_id, url, tendril_uri, qr: {size, path}, pinned_version, resolved_version, require_protected, audience, max_devices, label, created_at, expires_at, warnings}`. `url` and `tendril_uri` carry the secret fragment once and are never retrievable again. Returns `403` when confidentiality policy blocks a plain artifact, `409 Conflict` when the 64-share cap is reached, and `503` when built without `shares`, on unsupported platforms, or when public shares are disabled (`HUB_SHARES=off`); missing transport or invalid relay auth returns a config error. |
+| `DELETE /api/v1/artifacts/:id/public-shares/:share_id` | Marks `revoked_at` in `hub.db` first, then withdraws the share in Tendril (close code `1008`). Returns `204 No Content`. |
+| `DELETE /api/v1/artifacts/:id/public-shares/:share_id/devices/:device_id` | Kicks one claimed device from a `claim` share without revoking the link. Returns `204 No Content`. |
+| `GET /api/v1/public-shares` | Lists all public Tendril shares across the hub with the same top-level envelope (`{enabled, available, reason, viewer_url, active_total, max_active, shares}`). Each item carries the same share fields (`share_id`, `artifact_id`, `pinned_version`, `require_protected`, `audience`, `max_devices`, `label`, `created_at`, `expires_at`, `revoked_at`, `active_sessions`, `claimed_devices`) plus `project_id`, `artifact_title`, and `current_version`. |
+| `DELETE /api/v1/public-shares` | Revokes every active public Tendril share on the hub and withdraws them in Tendril. Returns `{revoked}`. |
 
 ## Resource links
 
@@ -389,7 +416,7 @@ storage and prune with its undo, search, resolve, the event stream and
 `devices/me` (read, and unpair itself). The frame page of an artifact a share link hides answers the
 phone as it answers the operator's viewer. Every other route is `403` with the reason `operator_only`,
 among them members, tokens, grants, devices, notify targets, project changes
-and deletes, backups, share links and viewer passes. A phone's
+and deletes, backups, share links, public Tendril shares and viewer passes. A phone's
 `enrol/:id/approve` is refused with `operator_only` when it renames the member,
 sets `share`, or lists a project the enrolment did not ask for. A request from a phone
 unpaired meanwhile is `401` with `device_unpaired`.

@@ -71,3 +71,5 @@ consequences, and is not edited after the fact except to mark it superseded.
   answered ask
 * [0043](0043-nudges-ask-an-agent-without-answering.md) - Nudges ask an agent
   without answering
+* [0044](0044-public-artifact-shares-through-tendril.md) - Public artifact
+  shares through Tendril

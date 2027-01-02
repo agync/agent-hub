@@ -134,6 +134,34 @@ enrolment.
   read the artifact or recover the password. Withdrawing a protected artifact
   means deleting it.
 
+### Public Tendril artifact shares
+
+A private or tailnet hub can also share individual artifacts publicly through a
+dedicated Tendril 0.9.0 share host (`tendril-shares/`), separate from the
+phones host (`tendril/`). It has its own identity, disables pairing, attaches
+no phone router, and opens no direct TCP listener.
+
+- **Human-only control:** Creating, listing, kicking devices on, and revoking
+  public shares are admin REST operations refused to paired phones, with no MCP
+  tool. Agents publish, version, and protect; the operator decides what leaves
+  the hub.
+- **Confidentiality and non-downgrade:** Plain public Tendril shares are
+  forbidden on confidential projects; only protected (encrypted) artifacts may
+  be shared from them. Making a project confidential revokes its plain public
+  shares, and a share created on a protected version or inside a confidential
+  project never serves a plaintext version later.
+- **Zero-trust viewer boundary:** Links open a static HTTPS viewer with the
+  `tendril://share` URI in the URL fragment, so the secret never reaches the
+  static host. Untrusted HTML and rendered Markdown run inside an isolated
+  opaque-origin frame with no network access (`connect-src 'none'`). Internal
+  hub metadata and comments are never sent on the wire.
+- **Relay exception:** By default, shares use Tendril's public `n0` relays for
+  ciphertext-only transport, the same vendor-cloud exception made for phones in
+  [ADR 0041](/adr/0041-phones-pair-and-connect-through-tendril.md). Set
+  `HUB_SHARES_P2P=off` with a self-hosted `HUB_SHARES_RELAY`, or
+  `HUB_SHARES=off` to turn public shares off. See
+  [ADR 0044](/adr/0044-public-artifact-shares-through-tendril.md).
+
 ## What is not a goal
 
 Isolation between tenants, defence against someone who already holds a token,

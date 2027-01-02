@@ -4,6 +4,23 @@ This log tracks the evolution of the knowledge base: page additions,
 deprecations, and structural refactors. It is deliberately decoupled from
 software release notes and the repository changelog.
 
+## 2027-01-02
+
+### Public artifact shares through Tendril 0.9.0
+
+* **Decision**: Added [ADR 0044](/adr/0044-public-artifact-shares-through-tendril.md)
+  and indexed it in [ADR index](/adr/index.md), covering the isolated
+  `tendril-shares/` host, `any` and `claim` audiences, latest-version default
+  with optional pinning, `artifact-share/v1` streaming framed to the 32 KiB
+  Wire v2 bucket, confidentiality and non-downgrade gates, cascade revocation,
+  zero-trust static HTTPS viewer isolation, and coexistence with `/s/:token`.
+* **Update**: Updated [Artifacts](/guides/human/artifacts.md),
+  [Operating model](/architecture/operating-model.md),
+  [Configuration](/reference/configuration.md), and
+  [REST API](/reference/rest-api.md) with the user workflow, trust boundary,
+  six `HUB_SHARES*` settings, seven admin-only public share endpoints, and
+  `public_shares_count`.
+
 ## 2027-01-01
 
 ### Android voice settings support downloadable Kokoro and TinyASR packs
