@@ -101,6 +101,11 @@ Open the share sheet from an artifact viewer's overflow menu. Sharing is an
 admin action done from the web app; paired phones cannot manage share links,
 and there is no MCP tool for creating or revoking them.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/screens/share-sheet-desktop-dark.png">
+  <img src="../../assets/screens/share-sheet-desktop-light.png" alt="The artifact share sheet with Public link defaults above Hub link and an active public link.">
+</picture>
+
 The sheet offers two kinds of link:
 
 - **Public link (Tendril)** is the primary option for private, LAN, or tailnet
@@ -154,6 +159,11 @@ While any public Tendril link is active on an artifact, the artifact stage and
 the artifacts list show a quiet **Public** indicator. Open **Settings > Public
 shares** to inspect all live links across projects (`N of 64` active share
 limit), **Kick** a claimed device, **Revoke** one link, or **Revoke all**.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../assets/screens/public-shares-desktop-dark.png">
+  <img src="../../assets/screens/public-shares-desktop-light.png" alt="Settings > Public shares with active links, claimed devices, Kick, Revoke, and Revoke all.">
+</picture>
 
 ### Self-hosting the viewer and backups
 

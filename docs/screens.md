@@ -291,6 +291,20 @@ The pages under [Guides](/guides/index.md) explain what each screen does.
   <img src="assets/screens/phones-code-phone-light.png" alt="Settings > Phones with a pairing code, the QR picture above the code.">
 </picture>
 
+### Public shares, desktop
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/public-shares-desktop-dark.png">
+  <img src="assets/screens/public-shares-desktop-light.png" alt="Settings > Public shares with active links, claimed devices, Kick, Revoke, and Revoke all.">
+</picture>
+
+### Public shares, phone
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/public-shares-phone-dark.png">
+  <img src="assets/screens/public-shares-phone-light.png" alt="Settings > Public shares on a phone with active links, Kick, Revoke, and Revoke all.">
+</picture>
+
 ### Connect an agent, desktop
 
 <picture>
@@ -389,4 +403,18 @@ The pages under [Guides](/guides/index.md) explain what each screen does.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/screens/revert-phone-dark.png">
   <img src="assets/screens/revert-phone-light.png" alt="Revert, showing the version a revert would put back.">
+</picture>
+
+### Share an artifact, desktop
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/share-sheet-desktop-dark.png">
+  <img src="assets/screens/share-sheet-desktop-light.png" alt="The artifact share sheet with Public link defaults above Hub link and an active public link.">
+</picture>
+
+### Share an artifact, phone
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/share-sheet-phone-dark.png">
+  <img src="assets/screens/share-sheet-phone-light.png" alt="The artifact share sheet on a phone with Public link defaults above Hub link and an active public link.">
 </picture>

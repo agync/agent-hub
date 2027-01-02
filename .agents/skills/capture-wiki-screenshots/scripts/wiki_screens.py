@@ -27,7 +27,9 @@ import shutil
 import sys
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -233,6 +235,7 @@ def captures(seeded: dict, older_version: int) -> list[tuple[str, str, str]]:
         ("access", "main .access-screen, main .form-row-title", "access"),
         ("connect", "main .connect .connect-field", "connect"),
         ("phones", "main .phones .phones-add", "phones"),
+        ("public-shares", "main .pub-shares-screen .pub-share-row", "public-shares"),
         ("more", "main .more-screen .more-row", "more"),
         # The member's own stage: its token, its live sessions and the agents it
         # has run, over the two members the identity seed adds.
@@ -385,29 +388,135 @@ def shot(page, stem: str, width: str, theme: str) -> Path:
     return path
 
 
-def capture(page, route: str, selector: str, stem: str, width: str, theme: str) -> Path:
+def _iso_offset(**delta) -> str:
+    return (datetime.now(timezone.utc) + timedelta(**delta)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _public_shares_payload(seeded: dict) -> dict:
+    """Deterministic active public shares for Settings > Public shares."""
+    project = seeded["project_id"]
+    now_iso = _iso_offset(hours=-2)
+    exp_7d = _iso_offset(days=7)
+    exp_30d = _iso_offset(days=30)
+    return {
+        "enabled": True,
+        "available": True,
+        "reason": None,
+        "viewer_url": "https://hub.agync.dev/open",
+        "active_total": 2,
+        "max_active": 64,
+        "shares": [
+            {
+                "share_id": "shr_0000000000000001",
+                "project_id": project,
+                "artifact_id": seeded["artifact_id"],
+                "artifact_title": harness.ARTIFACT_TITLE,
+                "pinned_version": None,
+                "current_version": 2,
+                "require_protected": False,
+                "audience": "any",
+                "max_devices": None,
+                "label": "Release review",
+                "created_at": now_iso,
+                "expires_at": exp_7d,
+                "revoked_at": None,
+                "active_sessions": 0,
+                "claimed_devices": [],
+            },
+            {
+                "share_id": "shr_0000000000000002",
+                "project_id": project,
+                "artifact_id": seeded["artifact_id"],
+                "artifact_title": "Docs sweep report",
+                "pinned_version": 1,
+                "current_version": 1,
+                "require_protected": False,
+                "audience": "claim",
+                "max_devices": 3,
+                "label": "External reviewer",
+                "created_at": now_iso,
+                "expires_at": exp_30d,
+                "revoked_at": None,
+                "active_sessions": 1,
+                "claimed_devices": [
+                    {
+                        "device_id": "dev_0000000000000001",
+                        "name": "Laptop",
+                        "claimed_at": _iso_offset(minutes=-35),
+                        "kicked": False,
+                    }
+                ],
+            },
+        ],
+    }
+
+
+def _artifact_public_shares_payload(seeded: dict) -> dict:
+    """Deterministic active share for the Artifact Share sheet."""
+    return {
+        "enabled": True,
+        "available": True,
+        "reason": None,
+        "viewer_url": "https://hub.agync.dev/open",
+        "active_total": 1,
+        "max_active": 64,
+        "shares": [
+            {
+                "share_id": "shr_0000000000000001",
+                "artifact_id": seeded["artifact_id"],
+                "pinned_version": None,
+                "require_protected": False,
+                "audience": "any",
+                "max_devices": None,
+                "label": "Release review",
+                "created_at": _iso_offset(hours=-2),
+                "expires_at": _iso_offset(days=7),
+                "revoked_at": None,
+                "active_sessions": 0,
+                "claimed_devices": [],
+            }
+        ],
+    }
+
+
+def capture(
+    page, route: str, selector: str, stem: str, width: str, theme: str, seeded: dict | None = None
+) -> Path:
     """Navigate to a route, wait for its own content, and photograph it."""
     # Away first, so a route equal to the current one still repaints. Home is
     # the default, so it is the one route a bare reset cannot reach.
-    page.evaluate("location.hash = '#/settings'")
-    page.wait_for_selector("main .form-row-title, main .row .title", timeout=10000)
-    page.evaluate(f"location.hash = '#/{route}'")
-    page.wait_for_selector(selector, timeout=15000)
-    # A screen whose own content is framed waits on that frame, so the shot is
-    # never taken while the document is still loading.
-    ready = READY.get(stem)
-    if ready:
-        ready(page)
-    # The screen's fetches may still be settling after its first selector. The
-    # app exposes no "painted" flag, so the shot waits on the browser's own
-    # paint rather than a fixed sleep; two frames is enough for a hash route to
-    # finish laying out.
-    page.evaluate(
-        "() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
-    )
-    if page.query_selector("main .error"):
-        raise AssertionError(f"{stem}: the screen rendered an error card")
-    return shot(page, stem, width, theme)
+    intercept = None
+    if stem == "public-shares" and seeded is not None:
+        payload = json.dumps(_public_shares_payload(seeded))
+
+        def _fulfill(req) -> None:
+            req.fulfill(status=200, content_type="application/json", body=payload)
+
+        intercept = ("**/api/v1/public-shares", _fulfill)
+        page.route(*intercept)
+    try:
+        page.evaluate("location.hash = '#/settings'")
+        page.wait_for_selector("main .form-row-title, main .row .title", timeout=10000)
+        page.evaluate(f"location.hash = '#/{route}'")
+        page.wait_for_selector(selector, timeout=15000)
+        # A screen whose own content is framed waits on that frame, so the shot is
+        # never taken while the document is still loading.
+        ready = READY.get(stem)
+        if ready:
+            ready(page)
+        # The screen's fetches may still be settling after its first selector. The
+        # app exposes no "painted" flag, so the shot waits on the browser's own
+        # paint rather than a fixed sleep; two frames is enough for a hash route to
+        # finish laying out.
+        page.evaluate(
+            "() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+        )
+        if page.query_selector("main .error"):
+            raise AssertionError(f"{stem}: the screen rendered an error card")
+        return shot(page, stem, width, theme)
+    finally:
+        if intercept is not None:
+            page.unroute(*intercept)
 
 
 def capture_who(page, project: str, width: str, theme: str) -> Path:
@@ -465,6 +574,50 @@ def capture_phone_code(page, width: str, theme: str) -> Path:
     # Close the code, so the next width starts from the same screen.
     page.evaluate("""() => document.querySelector('[data-action="phones-close"]')?.click()""")
     return path
+
+
+def capture_share_sheet(page, seeded: dict, width: str, theme: str) -> Path:
+    """Open the Artifact Share sheet with one active public link and capture it."""
+    artifact_id = seeded["artifact_id"]
+    encoded = urllib.parse.quote(artifact_id, safe="")
+    project = seeded["project_id"]
+    pattern = f"**/api/v1/artifacts/{encoded}/public-shares"
+    payload = json.dumps(_artifact_public_shares_payload(seeded))
+
+    def _fulfill(req) -> None:
+        req.fulfill(status=200, content_type="application/json", body=payload)
+
+    page.route(pattern, _fulfill)
+    try:
+        page.evaluate("location.hash = '#/settings'")
+        page.wait_for_selector("main .form-row-title, main .row .title", timeout=10000)
+        page.evaluate(f"location.hash = '#/artifacts/{encoded}?project={project}'")
+        page.wait_for_selector('.shell.has-selection[data-segment="artifacts"] #hub-frame', timeout=15000)
+        page.wait_for_selector(".hub-share-sheet", state="attached", timeout=10000)
+        opened = page.evaluate(
+            """() => {
+                 const trigger = document.querySelector('.shell-stage [data-action="stage-more"]');
+                 const share = document.querySelector('[data-action="stage-share"]');
+                 if (!trigger || !share) return false;
+                 trigger.click();
+                 share.click();
+                 return true;
+               }"""
+        )
+        if not opened:
+            raise AssertionError("share-sheet: could not open Share sheet from overflow menu")
+        page.wait_for_selector(".hub-share-sheet:not([hidden])", timeout=10000)
+        page.wait_for_selector(".hub-share-sheet .pub-share-create", timeout=10000)
+        page.wait_for_selector(".hub-share-sheet .pub-share-row", timeout=10000)
+        page.evaluate(
+            "() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+        )
+        path = shot(page, "share-sheet", width, theme)
+        page.keyboard.press("Escape")
+        page.wait_for_selector(".hub-share-sheet", state="hidden", timeout=5000)
+        return path
+    finally:
+        page.unroute(pattern, _fulfill)
 
 
 def open_dialog(page, opener: str) -> None:
@@ -610,7 +763,7 @@ def run() -> int:
                     page.goto(f"http://127.0.0.1:{port}/", wait_until="load")
                     for route, selector, stem in captures(seeded, older_version):
                         try:
-                            written.append(capture(page, route, selector, stem, width, theme))
+                            written.append(capture(page, route, selector, stem, width, theme, seeded))
                         except AssertionError as problem:
                             failures.append(f"{width} {theme}: {problem}")
                         except Exception as problem:  # playwright timeout, etc.
@@ -625,6 +778,10 @@ def run() -> int:
                         written.append(capture_phone_code(page, width, theme))
                     except Exception as problem:  # playwright timeout, etc.
                         failures.append(f"{width} {theme} #phones-code: {type(problem).__name__}: {problem}")
+                    try:
+                        written.append(capture_share_sheet(page, seeded, width, theme))
+                    except Exception as problem:  # playwright timeout, etc.
+                        failures.append(f"{width} {theme} #share-sheet: {type(problem).__name__}: {problem}")
                     for stem, route, ready, opener, widths in dialogs(seeded, older_version):
                         if width not in widths:
                             continue

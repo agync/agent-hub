@@ -6,6 +6,15 @@ software release notes and the repository changelog.
 
 ## 2027-01-02
 
+### Public shares and share sheet screenshots
+
+* **Add**: Captured `public-shares` and `share-sheet` at desktop and phone
+  widths in both light and dark themes in `docs/assets/screens/` via
+  `wiki_screens.py`, and embedded them in [Product tour](/screens.md) and
+  [Artifacts](/guides/human/artifacts.md).
+* **Refresh**: Refreshed `settings` captures at both widths in both themes to
+  show the **Public shares** row.
+
 ### Public artifact shares through Tendril 0.9.0
 
 * **Decision**: Added [ADR 0044](/adr/0044-public-artifact-shares-through-tendril.md)
